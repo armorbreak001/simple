@@ -1,0 +1,9 @@
+packages:
+  - "packages/*"
+  - "workers/*"
+  - "spikes"
+allowBuilds:
+  bufferutil: true
+  esbuild: true
+  spawn-sync: true
+  utf-8-validate: true

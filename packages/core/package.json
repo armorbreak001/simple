@@ -1,0 +1,14 @@
+{
+  "name": "@simple/core",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "main": "src/index.ts",
+  "types": "src/index.ts",
+  "dependencies": {
+    "viem": "^2.55.0",
+    "permissionless": "^0.3.7",
+    "@noble/hashes": "^1.7.0",
+    "@noble/curves": "^1.8.0"
+  }
+}

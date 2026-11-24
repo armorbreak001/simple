@@ -1,0 +1,10 @@
+{
+  "name": "simple",
+  "private": true,
+  "description": "Simple — a friendly stablecoin wallet for normal people",
+  "scripts": {
+    "dev": "pnpm --filter extension dev",
+    "build": "pnpm --filter extension build",
+    "test": "vitest"
+  }
+}
