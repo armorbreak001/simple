@@ -435,8 +435,17 @@ Both tokens expose `eip712Domain()` (ERC-5267) for runtime discovery of domain p
 - The proxy uses a simple `fetch` to `https://rpc.radiustech.xyz` with the JSON-RPC payload.
 - Only Radius chain is supported. DApps on other chains will get errors.
 
+### Unlock-first flow (v0.5.1)
+- When a dApp calls `eth_requestAccounts` and the wallet is locked, **don't reject immediately**. Open the popup → unlock screen → then approval → return accounts. MetaMask does the same. Rejecting with "Wallet is locked" just shows the user a "Connection error" in the dApp with no way to fix it.
+- After unlock AND after onboarding (new wallet), always re-check `GET_PENDING_APPROVAL` before navigating to home. Otherwise the dApp's pending connect request is lost.
+- The fallback popup window (`chrome.windows.create`) needs a query param (e.g. `?approve=1`) so it knows it's an approval context and can auto-close after approve/reject.
+
 ### Mistakes specific to dApp provider
 22. **Ran browser APIs at module level in a WXT entrypoint.** `window.dispatchEvent(new CustomEvent(...))` in `inpage.ts` crashed the build because WXT's linkedom can't handle `eventPhase`. Everything in an unlisted script must be inside `defineUnlistedScript(() => { ... })`.
+23. **`getUnlockedKeys()` called but never defined.** `personal_sign` and `eth_signTypedData_v4` handlers called a function that didn't exist — would crash at runtime. The build succeeded because WXT uses esbuild which skips type checking. Lesson: always run `tsc --noEmit` or check for undefined references before shipping signing flows.
+24. **Set `script.type="module"` on injected IIFE.** The WXT-built `inpage.js` is an IIFE, not an ES module. Setting `type="module"` defers execution (like `defer`), which could delay the EIP-6963 announcement past when dApps scan for wallets. Remove it — the default `text/javascript` executes immediately.
+25. **Rejected `eth_requestAccounts` immediately when locked.** Threw error 4100 ("Wallet is locked") without opening the popup. DApps like Uniswap show a generic "Connection error" with no path to recovery. The correct flow: open popup → let user unlock → show approval → return accounts.
+26. **Content script didn't handle `chrome.runtime.lastError`.** If the service worker was dead or unresponsive, the callback got `undefined` and the inpage resolved with `undefined` instead of an error. DApps received garbage instead of a proper JSON-RPC error.
 
 ## CWS packaging notes (v0.4.0)
 
