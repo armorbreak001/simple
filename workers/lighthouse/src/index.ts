@@ -80,6 +80,9 @@ app.post("/fund", async (c) => {
     return c.json({ ok: false, reason: "already_funded" }, 409);
   }
 
+  // Derive the recipient's SimpleAccount address (funds go to SA, not EOA)
+  const recipientSA = await deriveRecipientSA(address, c.env);
+
   // Check funder balance
   const funderSA = await getFunderSA(c.env);
   const balance = await getSbcBalance(funderSA, c.env.RADIUS_RPC);
@@ -89,14 +92,14 @@ app.post("/fund", async (c) => {
     return c.json({ ok: false, reason: "depleted" }, 503);
   }
 
-  // Build and submit sponsored UserOp
+  // Build and submit sponsored UserOp — send to the recipient's SA
   try {
-    const txHash = await sendDrip(c.env, funderSA, address, dripAmount);
+    const txHash = await sendDrip(c.env, funderSA, recipientSA, dripAmount);
 
-    // Mark as funded
+    // Mark as funded (keyed by EOA for dedup)
     await c.env.FUNDED.put(`funded:${address.toLowerCase()}`, new Date().toISOString());
 
-    return c.json({ ok: true, txHash, amount: dripAmount.toString() });
+    return c.json({ ok: true, txHash, amount: dripAmount.toString(), recipientSA });
   } catch (e) {
     console.error("[Lighthouse] Fund error:", (e as Error).message);
     return c.json({ ok: false, reason: "send_failed", error: (e as Error).message }, 500);
@@ -208,6 +211,21 @@ function getDripAmount(env: Env): bigint {
 function getPrivateKey(env: Env): Hex {
   const key = env.LIGHTHOUSE_KEY;
   return (key.startsWith("0x") ? key : `0x${key}`) as Hex;
+}
+
+/** Derive a recipient EOA's SimpleAccount address on Radius */
+async function deriveRecipientSA(eoaAddress: Hex, env: Env): Promise<Hex> {
+  const client = createPublicClient({
+    chain: radius,
+    transport: http(env.RADIUS_RPC),
+  });
+  const address = await client.readContract({
+    address: FACTORY,
+    abi: factoryAbi,
+    functionName: "getAddress",
+    args: [eoaAddress, 0n],
+  });
+  return address as Hex;
 }
 
 /** Derive the funder's SimpleAccount address on Radius */
