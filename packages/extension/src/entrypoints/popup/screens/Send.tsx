@@ -1,8 +1,10 @@
-import { useState, useEffect, useCallback } from "react";
-import { ArrowLeft, Check } from "lucide-react";
+import { useState, useEffect, useCallback, useRef } from "react";
+import { ArrowLeft, Check, Loader2 } from "lucide-react";
 import { getAddress, parseUnits } from "viem";
+import { resolveDirectoryAddress, isDirectoryAddress, DirectoryError, type DirectoryResult } from "@simple/core";
 
 type SendStep = "form" | "review" | "sending" | "sent";
+type ResolveState = "idle" | "resolving" | "resolved" | "error";
 
 /** EIP-55 checksum validation for mixed-case addresses */
 function validateAddress(raw: string): { valid: boolean; checksummed: string; warning?: string } {
@@ -53,20 +55,72 @@ export function Send({
   const [addressWarning, setAddressWarning] = useState("");
   const [checksummedAddress, setChecksummedAddress] = useState("");
 
+  // Directory resolution state
+  const [resolveState, setResolveState] = useState<ResolveState>("idle");
+  const [resolvedResult, setResolvedResult] = useState<DirectoryResult | null>(null);
+  const [resolveError, setResolveError] = useState("");
+  const resolveTimerRef = useRef<ReturnType<typeof setTimeout>>();
+
   // $100+ delay state
   const [confirmCountdown, setConfirmCountdown] = useState(0);
 
-  const addressCheck = validateAddress(recipient);
+  const isDirectory = isDirectoryAddress(recipient);
+  const addressCheck = isDirectory ? { valid: false, checksummed: recipient } : validateAddress(recipient);
 
+  // Directory resolution — use resolved destination for review
+  const effectiveAddress = resolvedResult?.destination ?? "";
   const canProceedToReview =
     amount &&
     isAmountWithinBalance(amount, balance) &&
-    addressCheck.valid;
+    (isDirectory
+      ? resolveState === "resolved" && !!effectiveAddress
+      : addressCheck.valid);
+
+  // Debounced Directory resolution
+  useEffect(() => {
+    if (!isDirectory || recipient.length < 2) {
+      setResolveState("idle");
+      setResolvedResult(null);
+      setResolveError("");
+      return;
+    }
+
+    clearTimeout(resolveTimerRef.current);
+    setResolveState("idle");
+
+    resolveTimerRef.current = setTimeout(async () => {
+      setResolveState("resolving");
+      setResolveError("");
+      setResolvedResult(null);
+
+      try {
+        const result = await resolveDirectoryAddress(recipient);
+        setResolvedResult(result);
+        setResolveState("resolved");
+      } catch (e) {
+        setResolveState("error");
+        if (e instanceof DirectoryError) {
+          switch (e.code) {
+            case "NOT_FOUND": setResolveError("Username not found"); break;
+            case "DISCOVERY_ERROR": setResolveError("No Directory service found for this domain"); break;
+            case "NO_ROUTES": setResolveError("Recipient doesn't accept SBC on Radius"); break;
+            case "NETWORK_ERROR": setResolveError("Could not reach directory — check connection"); break;
+            default: setResolveError(e.message);
+          }
+        } else {
+          setResolveError("Could not verify routing — try again");
+        }
+      }
+    }, 500);
+
+    return () => clearTimeout(resolveTimerRef.current);
+  }, [recipient, isDirectory]);
 
   const handleReview = useCallback(() => {
     if (!canProceedToReview) return;
-    setChecksummedAddress(addressCheck.checksummed);
-    setAddressWarning(addressCheck.warning ?? "");
+    // Use resolved destination for Directory addresses, checksummed for raw 0x
+    setChecksummedAddress(isDirectory ? effectiveAddress : addressCheck.checksummed);
+    setAddressWarning(isDirectory ? "" : (addressCheck.warning ?? ""));
     setError("");
 
     // Start 3-second countdown for amounts > $100
@@ -78,7 +132,7 @@ export function Send({
     }
 
     setStep("review");
-  }, [canProceedToReview, addressCheck, amount]);
+  }, [canProceedToReview, addressCheck, amount, isDirectory, effectiveAddress]);
 
   // Countdown timer for $100+ sends
   useEffect(() => {
@@ -141,7 +195,14 @@ export function Send({
             </div>
             <div>
               <p className="text-xs text-text-secondary mb-1">To</p>
-              <p className="text-sm font-mono break-all">{checksummedAddress}</p>
+              {resolvedResult ? (
+                <>
+                  <p className="text-sm font-medium">{resolvedResult.directoryAddress}</p>
+                  <p className="text-xs text-text-secondary font-mono mt-0.5">{checksummedAddress}</p>
+                </>
+              ) : (
+                <p className="text-sm font-mono break-all">{checksummedAddress}</p>
+              )}
               {addressWarning && (
                 <p className="text-xs text-warning mt-1">{addressWarning}</p>
               )}
@@ -222,12 +283,32 @@ export function Send({
           </label>
           <input
             type="text"
-            placeholder="Wallet address"
+            placeholder="Address, @username, or user@domain"
             value={recipient}
             onChange={(e) => setRecipient(e.target.value)}
-            className="w-full px-4 py-3.5 bg-surface border border-border rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-accent/30 focus:border-accent transition-all font-mono"
+            className={`w-full px-4 py-3.5 bg-surface border rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-accent/30 focus:border-accent transition-all ${
+              isDirectory ? "" : "font-mono"
+            } ${
+              resolveState === "resolved" ? "border-green-300" :
+              resolveState === "error" ? "border-danger" : "border-border"
+            }`}
           />
-          {recipient && !addressCheck.valid && addressCheck.warning && (
+          {/* Directory resolution feedback */}
+          {isDirectory && resolveState === "resolving" && (
+            <p className="text-xs text-text-secondary mt-1.5 px-1 flex items-center gap-1">
+              <Loader2 size={12} className="animate-spin" /> Resolving…
+            </p>
+          )}
+          {isDirectory && resolveState === "resolved" && resolvedResult && (
+            <p className="text-xs text-green-600 mt-1.5 px-1 flex items-center gap-1">
+              <Check size={12} /> {resolvedResult.directoryAddress} → {resolvedResult.destination.slice(0, 6)}…{resolvedResult.destination.slice(-4)} ({resolvedResult.currency} on {resolvedResult.chain === "radius" ? "Radius" : resolvedResult.chain})
+            </p>
+          )}
+          {isDirectory && resolveState === "error" && (
+            <p className="text-xs text-danger mt-1.5 px-1">{resolveError}</p>
+          )}
+          {/* Raw address validation */}
+          {!isDirectory && recipient && !addressCheck.valid && addressCheck.warning && (
             <p className="text-xs text-danger mt-1 px-1">{addressCheck.warning}</p>
           )}
         </div>
