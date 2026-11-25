@@ -22,6 +22,7 @@ vi.mock("viem", () => ({
     },
     getGasPrice: () => Promise.resolve(1000000n),
   }),
+  defineChain: (cfg: Record<string, unknown>) => cfg,
   http: () => ({}),
   encodeFunctionData: () => "0xmockdata",
   erc20Abi: [],

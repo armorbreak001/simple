@@ -12,12 +12,20 @@ import { Hono } from "hono";
 import { cors } from "hono/cors";
 import {
   createPublicClient,
+  defineChain,
   encodeFunctionData,
   erc20Abi,
   http,
   parseAbi,
   type Hex,
 } from "viem";
+
+const radius = defineChain({
+  id: 723487,
+  name: "Radius",
+  nativeCurrency: { name: "RUSD", symbol: "RUSD", decimals: 18 },
+  rpcUrls: { default: { http: ["https://rpc.radiustech.xyz"] } },
+});
 
 interface Env {
   FUNDED: KVNamespace;
@@ -208,6 +216,7 @@ async function getFunderSA(env: Env): Promise<Hex> {
   const owner = privateKeyToAccount(getPrivateKey(env));
 
   const client = createPublicClient({
+    chain: radius,
     transport: http(env.RADIUS_RPC),
   });
 
@@ -223,7 +232,7 @@ async function getFunderSA(env: Env): Promise<Hex> {
 
 /** Read SBC balance for an address */
 async function getSbcBalance(address: Hex, rpcUrl: string): Promise<bigint> {
-  const client = createPublicClient({ transport: http(rpcUrl) });
+  const client = createPublicClient({ chain: radius, transport: http(rpcUrl) });
   const balance = await client.readContract({
     address: SBC_ADDRESS,
     abi: erc20Abi,
@@ -233,6 +242,47 @@ async function getSbcBalance(address: Hex, rpcUrl: string): Promise<bigint> {
   return balance;
 }
 
+/**
+ * Create a signed fetch for relay auth.
+ * Attaches X-Simple-Address, X-Simple-Timestamp, X-Simple-Signature headers.
+ */
+function createSignedRelayFetch(
+  relayUrl: string,
+  privateKey: Hex,
+  saAddress: Hex,
+): typeof fetch {
+  return async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const { privateKeyToAccount } = await import("viem/accounts");
+    const account = privateKeyToAccount(privateKey);
+    const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : (input as Request).url;
+
+    if (!url.startsWith(relayUrl)) {
+      return fetch(input, init);
+    }
+
+    const timestamp = Date.now().toString();
+    const pathname = new URL(url).pathname;
+    const bodyStr = typeof init?.body === "string" ? init.body : null;
+    let bodyHash = "empty";
+    if (bodyStr) {
+      const encoded = new TextEncoder().encode(bodyStr);
+      const hashBuffer = await crypto.subtle.digest("SHA-256", encoded);
+      bodyHash = Array.from(new Uint8Array(hashBuffer))
+        .map((b) => b.toString(16).padStart(2, "0"))
+        .join("");
+    }
+    const message = `simple:${timestamp}:${pathname}:${bodyHash}`;
+    const signature = await account.signMessage({ message });
+
+    const headers = new Headers(init?.headers);
+    headers.set("X-Simple-Address", saAddress);
+    headers.set("X-Simple-Timestamp", timestamp);
+    headers.set("X-Simple-Signature", signature);
+
+    return fetch(input, { ...init, headers });
+  };
+}
+
 /** Build a sponsored UserOp to transfer SBC and submit via relay */
 async function sendDrip(env: Env, funderSA: Hex, recipient: Hex, amount: bigint): Promise<Hex> {
   const { privateKeyToAccount } = await import("viem/accounts");
@@ -240,8 +290,10 @@ async function sendDrip(env: Env, funderSA: Hex, recipient: Hex, amount: bigint)
   const { createBundlerClient, createPaymasterClient } = await import("viem/account-abstraction");
 
   const owner = privateKeyToAccount(getPrivateKey(env));
+  const signedFetch = createSignedRelayFetch(env.RELAY_URL, getPrivateKey(env), funderSA);
 
   const client = createPublicClient({
+    chain: radius,
     transport: http(env.RADIUS_RPC),
   });
 
@@ -254,11 +306,12 @@ async function sendDrip(env: Env, funderSA: Hex, recipient: Hex, amount: bigint)
   });
 
   const gasPrice = await client.getGasPrice();
-  const paymaster = createPaymasterClient({ transport: http(env.RELAY_URL) });
+  const relayTransport = http(env.RELAY_URL, { fetchFn: signedFetch });
+  const paymaster = createPaymasterClient({ transport: relayTransport });
   const bundler = createBundlerClient({
     account,
     client,
-    transport: http(env.RELAY_URL),
+    transport: relayTransport,
     paymaster,
     userOperation: {
       estimateFeesPerGas: async () => ({
@@ -276,6 +329,11 @@ async function sendDrip(env: Env, funderSA: Hex, recipient: Hex, amount: bigint)
 
   const userOpHash = await bundler.sendUserOperation({
     calls: [{ to: SBC_ADDRESS, data: callData, value: 0n }],
+    preVerificationGas: 25_000n,
+    verificationGasLimit: 240_000n,
+    callGasLimit: 150_000n,
+    paymasterVerificationGasLimit: 60_000n,
+    paymasterPostOpGasLimit: 30_000n,
   });
 
   // Poll for receipt (up to 30s)

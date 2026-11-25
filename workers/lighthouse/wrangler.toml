@@ -8,12 +8,15 @@ compatibility_date = "2026-11-24"
 [[kv_namespaces]]
 binding = "FUNDED"
 id = "placeholder-create-via-wrangler"
+preview_id = "lighthouse-funded-preview"
 
 [[kv_namespaces]]
 binding = "REPORTS"
 id = "placeholder-create-via-wrangler-reports"
+preview_id = "lighthouse-reports-preview"
 
 [vars]
 RADIUS_RPC = "https://rpc.radiustech.xyz"
 RELAY_URL = "https://simple-relay.brale-net.workers.dev/rpc/radius"
-# DRIP_AMOUNT: override via env var to adjust without redeploying (default: 110000 = $0.11)
+# DRIP_AMOUNT in SBC micro-units (6 decimals). Default: 110000 = $0.11. Set to 10000 = $0.01 for testing.
+DRIP_AMOUNT = "10000"
