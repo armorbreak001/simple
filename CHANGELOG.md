@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.5.0 — 2026-11-25
+
+### dApp connectivity (EIP-6963 + EIP-1193)
+- **EIP-6963 provider announcement.** Simple now announces itself via `eip6963:announceProvider` so dApps like Uniswap, Aave, and others detect it in their wallet selection modals. Metadata: `name: "Simple"`, `rdns: "xyz.stablecoin.simple"`.
+- **EIP-1193 JSON-RPC provider.** Injected `window.ethereum`-compatible provider with `request()`, `on()`, `removeListener()`. Supports `eth_requestAccounts`, `eth_accounts`, `eth_chainId`, `personal_sign`, `eth_signTypedData_v4`, `wallet_switchEthereumChain`, and read-only RPC proxying.
+- **Content script bridge.** `content.ts` runs at `document_start` in the ISOLATED world, injects `inpage.js` as a web-accessible resource, and bridges `window.postMessage` ↔ `chrome.runtime.sendMessage` between the page context and the background service worker.
+- **Approval UI.** New `Approve.tsx` screen handles three request types:
+  - **Connect** — "example.com wants to see your wallet address" → Connect / Cancel
+  - **Sign message** — decoded hex message preview → Sign / Cancel
+  - **Sign typed data** — JSON preview of EIP-712 data → Sign / Cancel
+- **Connected origins persistence.** Approved dApp origins stored in `chrome.storage.local`. Subsequent requests from connected origins skip the connect approval.
+- **Background dApp handler.** `DAPP_REQUEST` / `DAPP_APPROVE` / `DAPP_REJECT` / `GET_PENDING_APPROVAL` message handlers. Opens popup for user approval, queues the pending request, resolves or rejects when the user responds.
+- **Read-only RPC proxying.** Methods like `eth_blockNumber`, `eth_getBalance`, `eth_call`, `eth_estimateGas`, and `eth_getTransactionReceipt` are forwarded to the Radius RPC without requiring approval.
+- **Chain support.** Reports `chainId: 0xb09ff` (723487, Radius). `wallet_switchEthereumChain` returns an error for unsupported chains.
+
+### Icon
+- Restored original green rounded-square icon with the thinner `$` glyph (from commit `00abb4d`).
+
 ## 0.4.0 — 2026-11-25
 
 ### Security hardening

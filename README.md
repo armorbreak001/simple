@@ -20,7 +20,7 @@ Simple is a Chrome/Brave browser extension that lets normal people hold, send, a
 
 ## Status
 
-**v0.4.0 — Chrome Web Store (Unlisted) release.** Security hardened: real EIP-191 relay auth, mnemonic via session storage only, URL allowlist, all host permissions declared. 98 tests passing. Gasless settlement working on mainnet. Zero blockchain jargon in the UI.
+**v0.5.0 — dApp connectivity.** Simple now shows up in wallet detection modals (Uniswap, Aave, etc.) via EIP-6963 provider announcement. Connect, sign message, and sign typed data approval flows. Security hardened: real EIP-191 relay auth, mnemonic via session storage only, URL allowlist, all host permissions declared. 98 tests passing. Gasless settlement working on mainnet. Zero blockchain jargon in the UI.
 
 See `BRAIN.md` for everything we've learned and `CHANGELOG.md` for what's changed.
 
@@ -97,10 +97,22 @@ Teenage Engineering meets finance. Every decision serves simplicity:
 - **Calm errors.** Validation is inline and human: "Exceeds balance ($1.22)", not "insufficient funds error 0x…".
 - **No debug in production.** Debug UI is behind `import.meta.env.DEV` or removed before commit. Never wire debug data through the production state tree.
 
+## dApp connectivity
+
+Simple implements EIP-6963 (Multi Injected Provider Discovery) and EIP-1193 (JSON-RPC Provider). DApps detect Simple automatically through the standard wallet detection protocol.
+
+| Component | What it does |
+|-----------|-------------|
+| **Inpage provider** | Injected into every page. Announces via `eip6963:announceProvider`. Implements `request()`, `on()`, `removeListener()`. |
+| **Content script** | Bridges page ↔ background via `window.postMessage` ↔ `chrome.runtime`. |
+| **Approval popup** | Connect, Sign Message, Sign Typed Data — each gets a clean approval screen. |
+
+Supported methods: `eth_requestAccounts`, `eth_accounts`, `eth_chainId`, `personal_sign`, `eth_signTypedData_v4`, `wallet_switchEthereumChain`, plus read-only RPC proxying to Radius.
+
 ## Security
 
 - Keys encrypted at rest, zeroed from memory after signing
 - Paymaster and swap API keys never in the extension, only in Worker secrets
 - Calldata inspection: relay validates every UserOp against an allowlist of selectors and target contracts
 - Auth headers (address + timestamp + signature) on every relay request
-- No `window.ethereum` provider — no dapp attack surface in v1
+- dApp provider requires explicit user approval for connect and signing — no auto-approve

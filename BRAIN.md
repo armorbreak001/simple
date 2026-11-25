@@ -114,7 +114,7 @@ Sources: Rabby (open source), MetaMask (open source), Phantom (interviews and bu
 3. **Validate every sender.** Check `sender.id` matches the extension's own ID. Check `sender.url` for origin. Never trust message content for the sender's identity.
 4. **Rabby's `BroadcastChannelMessage`** for cross-world communication within the same page, and `PortMessage` via `chrome.runtime.connect()` for content script ↔ background.
 5. **Origin-based dApp permissions.** Rabby requires password re-entry for non-whitelisted transactions.
-6. **For Simple:** v1 has no `window.ethereum` provider and no dApp integration. No content scripts inject anything. The only message path is popup ↔ service worker. This eliminates most of the attack surface that MetaMask and Rabby have to defend.
+6. **For Simple (v0.5.0+):** we now have an EIP-6963 provider with a three-layer bridge (inpage → content script → background). The content script validates `sender.id` on chrome.runtime messages. The inpage script uses a unique `SIMPLE_WALLET_` message prefix to avoid collisions. Connect approval is required per-origin; signing approval is required for every request. Read-only RPCs are proxied without approval.
 
 ### Content Security Policy
 
@@ -149,7 +149,7 @@ Sources: Rabby (open source), MetaMask (open source), Phantom (interviews and bu
 
 1. **WalletProbe study (2025):** tested 39 wallet extensions. All could be abused. 12 supported `eth_sign` without warnings, 29 missed approvals, 33 showed non-compliant data without warning.
 2. **Rabby simulates every transaction** and shows the user what will change before signing.
-3. **For Simple:** v1 only signs SBC `transfer` calls. The relay Worker enforces this with calldata inspection. There is no arbitrary signing, no dApp provider, no `eth_sign`. The attack surface is narrow by design.
+3. **For Simple (v0.5.0+):** the relay Worker still enforces calldata inspection for UserOps (only allowlisted selectors/targets). The dApp provider supports `personal_sign` and `eth_signTypedData_v4` with user approval — but does NOT support `eth_sign` (deprecated, blind signing). Every signing request shows the decoded message in the approval popup. The relay is a separate layer: even if a dApp tricks the user into signing something, the relay rejects UserOps with disallowed calldata.
 
 ### Clipboard and input security
 
@@ -397,6 +397,46 @@ Both tokens expose `eip712Domain()` (ERC-5267) for runtime discovery of domain p
     - **Proof:** `factory.getAddress(0x56a775..., 0)` → `0x52b6ce2a...` ✅ (the deployed SA with funds).
 20. **Relay auth was not cryptographically verified.** `verifySignedRequest` only checked that headers existed (`X-Simple-Address`, `X-Simple-Timestamp`, `X-Simple-Signature`) and that the timestamp was fresh. The "signature" was just `${address}:${timestamp}` — no actual crypto. Any non-browser caller (curl, scripts) could bypass CORS and abuse the paymaster at will. Fix (v0.4.0): EIP-191 personal_sign over `simple:{timestamp}:{pathname}:{sha256(body)}`. Relay recovers the signer via `viem.verifyMessage` and rejects if it doesn't match the declared address.
 21. **Sent mnemonic over chrome.runtime.sendMessage.** `CREATE_WALLET` returned `{ ok: true, mnemonic, ... }` to the popup via the runtime messaging channel. While this channel is extension-internal, it's a security code smell — the mnemonic should touch as few transport surfaces as possible. Fix (v0.4.0): store in `chrome.storage.session` (memory-only, `TRUSTED_CONTEXTS`), popup reads from session storage, clears after backup verification.
+
+## dApp provider (EIP-6963 + EIP-1193, learned 2026-11-25)
+
+### Architecture: three-layer bridge
+1. **Inpage script** (`inpage.js`) — runs in the MAIN world (page context). Dispatches `eip6963:announceProvider` and implements the EIP-1193 provider interface. Communicates with the content script via `window.postMessage`.
+2. **Content script** (`content.ts`) — runs in the ISOLATED world at `document_start`. Injects `inpage.js` via `<script src>` from `web_accessible_resources`. Bridges `window.postMessage` ↔ `chrome.runtime.sendMessage`.
+3. **Background service worker** — receives `DAPP_REQUEST` messages, routes to approval popup or proxies to RPC.
+
+### WXT entrypoint gotchas
+- **WXT executes all entrypoints during build discovery** using linkedom (a Node DOM shim). Code that calls `window.dispatchEvent`, `document.createElement`, or other real browser APIs at the module level WILL crash the build with errors like `Cannot set property eventPhase of [object Event]`.
+- **Fix:** wrap ALL inpage code inside `defineUnlistedScript(() => { ... })`. The function body only runs at runtime, not during discovery.
+- **Content scripts** must use `defineContentScript({ ... })` with the `main()` function. Never put browser API calls outside the `main()` body.
+- **`web_accessible_resources`** must list the built filename (e.g. `inpage.js`), not the source filename. WXT compiles `src/entrypoints/inpage.ts` → `.output/chrome-mv3/inpage.js`.
+
+### EIP-6963 provider announcement
+- Wallets dispatch a `CustomEvent("eip6963:announceProvider", { detail: { info, provider } })` on `window`.
+- DApps dispatch `eip6963:requestProvider` and wallets re-announce when they hear it.
+- **Info fields:** `uuid` (unique per session), `name`, `icon` (data URI), `rdns` (reverse domain, e.g. `xyz.stablecoin.simple`).
+- The icon MUST be a data URI (not a URL). DApps display it inline.
+- Multiple wallets can coexist — that's the whole point of EIP-6963 vs the old `window.ethereum` race.
+
+### Approval flow
+- `handleDappRequest()` in the background checks connected origins first. If the origin is already connected, `eth_requestAccounts` resolves immediately.
+- For signing requests (`personal_sign`, `eth_signTypedData_v4`), approval is always required — even for connected origins.
+- The popup opens via `chrome.windows.create({ type: "popup" })`. The approval screen reads the pending request via `GET_PENDING_APPROVAL` message.
+- After the user approves/rejects, the popup sends `DAPP_APPROVE` / `DAPP_REJECT`, which resolves a stored Promise in the background and relays the result back through the content script to the inpage provider.
+- **Race condition risk:** if the service worker dies between storing the pending approval and the user responding, the Promise is lost. For v0.5.0 this is acceptable; a production fix would persist pending requests in `chrome.storage.session`.
+
+### Connected origins
+- Stored in `chrome.storage.local` as a string array under `connectedOrigins`.
+- Origin is the full `location.origin` from the content script (e.g. `https://app.uniswap.org`).
+- Connecting an origin means it can call `eth_accounts` and `eth_requestAccounts` without a popup. It does NOT auto-approve signing.
+
+### Read-only RPC proxying
+- Methods like `eth_blockNumber`, `eth_getBalance`, `eth_call`, `eth_estimateGas`, `eth_getTransactionReceipt`, `eth_getCode`, `eth_getTransactionCount`, `eth_gasPrice` are forwarded to the Radius RPC endpoint without user approval.
+- The proxy uses a simple `fetch` to `https://rpc.radiustech.xyz` with the JSON-RPC payload.
+- Only Radius chain is supported. DApps on other chains will get errors.
+
+### Mistakes specific to dApp provider
+22. **Ran browser APIs at module level in a WXT entrypoint.** `window.dispatchEvent(new CustomEvent(...))` in `inpage.ts` crashed the build because WXT's linkedom can't handle `eventPhase`. Everything in an unlisted script must be inside `defineUnlistedScript(() => { ... })`.
 
 ## CWS packaging notes (v0.4.0)
 
