@@ -1,10 +1,11 @@
 name = "simple-directory"
 main = "src/index.ts"
 compatibility_date = "2026-11-24"
+account_id = "d97e26cb5b43acf96255fe4f991af30e"
 
 # Secrets (set via `wrangler secret put`):
 #   DIRECTORY_SIGNING_KEY — Ed25519 private key (base64), generated once offline
 
 [[kv_namespaces]]
 binding = "DIRECTORY"
-id = "placeholder-create-via-wrangler"
+id = "a3e72131e90b48949f7951b31b034073"

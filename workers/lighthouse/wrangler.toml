@@ -1,18 +1,19 @@
 name = "simple-lighthouse"
 main = "src/index.ts"
 compatibility_date = "2026-11-24"
+account_id = "d97e26cb5b43acf96255fe4f991af30e"
 
 # Secrets (set via `wrangler secret put`):
 #   LIGHTHOUSE_KEY — hex-encoded secp256k1 private key for the funder EOA
 
 [[kv_namespaces]]
 binding = "FUNDED"
-id = "placeholder-create-via-wrangler"
+id = "ad50afaa5c1b46d38ca99f45dcff07d7"
 preview_id = "lighthouse-funded-preview"
 
 [[kv_namespaces]]
 binding = "REPORTS"
-id = "placeholder-create-via-wrangler-reports"
+id = "68763b2897934eb18bb0af72c6071585"
 preview_id = "lighthouse-reports-preview"
 
 [vars]
