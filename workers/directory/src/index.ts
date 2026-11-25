@@ -1,0 +1,325 @@
+/**
+ * Simple Directory Node — Directory protocol (DRS) implementation.
+ *
+ * POST /resolve   — resolve a username@domain to a signed routing contract
+ * POST /register  — register a username (EIP-191 auth)
+ * GET  /.well-known/directory.json — capability manifest
+ *
+ * Ed25519 signing key stored as Cloudflare secret (DIRECTORY_SIGNING_KEY).
+ * Usernames stored in KV: name:{username} -> walletAddress, addr:{address} -> username.
+ */
+import { Hono } from "hono";
+import { cors } from "hono/cors";
+
+interface Env {
+  DIRECTORY: KVNamespace;
+  DIRECTORY_SIGNING_KEY: string; // base64-encoded Ed25519 private key (32 bytes)
+}
+
+const app = new Hono<{ Bindings: Env }>();
+
+app.use("*", cors());
+
+// ── Capability manifest ──
+app.get("/.well-known/directory.json", (c) => {
+  return c.json({
+    version: "1.0",
+    capabilities: [
+      { value_type: "SBC", transfer_type: "radius" },
+    ],
+  });
+});
+
+// ── Resolve ──
+app.post("/resolve", async (c) => {
+  const body = await c.req.json<{ address: string }>().catch(() => null);
+  if (!body?.address || !body.address.includes("@")) {
+    return c.json(
+      { type: "about:blank", title: "Bad Request", status: 400, detail: "Missing or invalid address" },
+      400,
+    );
+  }
+
+  const [username] = body.address.split("@");
+  if (!username) {
+    return c.json(
+      { type: "about:blank", title: "Bad Request", status: 400, detail: "Invalid address format" },
+      400,
+    );
+  }
+
+  const walletAddress = await c.env.DIRECTORY.get(`name:${username.toLowerCase()}`);
+  if (!walletAddress) {
+    return c.json(
+      { type: "about:blank", title: "Not Found", status: 404, detail: "ADDRESS_NOT_FOUND" },
+      404,
+    );
+  }
+
+  const now = Math.floor(Date.now() / 1000);
+  const ttl = 300;
+
+  const contract = {
+    version: "1.0",
+    address: body.address,
+    routes: [
+      {
+        destination: walletAddress,
+        transfer_type: "radius",
+        value_type: "SBC",
+      },
+    ],
+    created_at: now,
+    expires_at: now + ttl,
+  };
+
+  // JSON-canonicalize (RFC 8785 — sort keys deterministically)
+  const canonicalized = canonicalize(contract);
+
+  // Ed25519 sign
+  const signature = await ed25519Sign(canonicalized, c.env.DIRECTORY_SIGNING_KEY);
+
+  return c.json({
+    ...contract,
+    signature,
+  });
+});
+
+// ── Register ──
+app.post("/register", async (c) => {
+  const body = await c.req.json<{
+    username: string;
+    walletAddress: string;
+    signature: string;
+  }>().catch(() => null);
+
+  if (!body?.username || !body?.walletAddress || !body?.signature) {
+    return c.json(
+      { type: "about:blank", title: "Bad Request", status: 400, detail: "Missing required fields" },
+      400,
+    );
+  }
+
+  const { username, walletAddress, signature } = body;
+
+  // Validate username format
+  if (username.length < 3 || username.length > 20) {
+    return c.json(
+      { type: "about:blank", title: "Bad Request", status: 400, detail: "Username must be 3-20 characters" },
+      400,
+    );
+  }
+  if (!/^[a-z0-9_]+$/.test(username)) {
+    return c.json(
+      { type: "about:blank", title: "Bad Request", status: 400, detail: "Lowercase letters, numbers, and underscores only" },
+      400,
+    );
+  }
+
+  // Validate wallet address format
+  if (!/^0x[0-9a-fA-F]{40}$/.test(walletAddress)) {
+    return c.json(
+      { type: "about:blank", title: "Bad Request", status: 400, detail: "Invalid wallet address" },
+      400,
+    );
+  }
+
+  // Verify EIP-191 signature
+  const message = `Register @${username} for ${walletAddress}`;
+  const recoveredAddress = await recoverEip191Address(message, signature);
+
+  if (recoveredAddress.toLowerCase() !== walletAddress.toLowerCase()) {
+    return c.json(
+      { type: "about:blank", title: "Unauthorized", status: 401, detail: "Signature does not match wallet address" },
+      401,
+    );
+  }
+
+  // Check if username is taken
+  const existing = await c.env.DIRECTORY.get(`name:${username}`);
+  if (existing) {
+    return c.json(
+      { type: "about:blank", title: "Conflict", status: 409, detail: "Username taken" },
+      409,
+    );
+  }
+
+  // Check if address already has a username (1 registration per address)
+  const existingName = await c.env.DIRECTORY.get(`addr:${walletAddress.toLowerCase()}`);
+  if (existingName) {
+    return c.json(
+      { type: "about:blank", title: "Conflict", status: 409, detail: "Address already registered" },
+      409,
+    );
+  }
+
+  // Store both mappings
+  await c.env.DIRECTORY.put(`name:${username}`, walletAddress);
+  await c.env.DIRECTORY.put(`addr:${walletAddress.toLowerCase()}`, username);
+
+  return c.json({ ok: true, username, walletAddress });
+});
+
+// ── Reverse lookup (address -> username) ──
+app.get("/reverse/:address", async (c) => {
+  const address = c.req.param("address");
+  if (!/^0x[0-9a-fA-F]{40}$/.test(address)) {
+    return c.json(
+      { type: "about:blank", title: "Bad Request", status: 400, detail: "Invalid address" },
+      400,
+    );
+  }
+
+  const username = await c.env.DIRECTORY.get(`addr:${address.toLowerCase()}`);
+  if (!username) {
+    return c.json(
+      { type: "about:blank", title: "Not Found", status: 404, detail: "No username for this address" },
+      404,
+    );
+  }
+
+  return c.json({ username, address });
+});
+
+export default app;
+
+// ── Helpers ──
+
+/** RFC 8785 JSON Canonicalization — deterministic key ordering */
+function canonicalize(obj: unknown): string {
+  if (obj === null || typeof obj !== "object") {
+    return JSON.stringify(obj);
+  }
+  if (Array.isArray(obj)) {
+    return "[" + obj.map(canonicalize).join(",") + "]";
+  }
+  const sorted = Object.keys(obj as Record<string, unknown>).sort();
+  const pairs = sorted.map(
+    (k) => JSON.stringify(k) + ":" + canonicalize((obj as Record<string, unknown>)[k]),
+  );
+  return "{" + pairs.join(",") + "}";
+}
+
+/** Ed25519 sign using Web Crypto API */
+async function ed25519Sign(message: string, privateKeyBase64: string): Promise<string> {
+  const privateKeyBytes = base64ToBytes(privateKeyBase64);
+
+  // Import as PKCS#8 for Ed25519
+  // Web Crypto expects PKCS#8 wrapping for Ed25519 raw keys
+  const pkcs8 = wrapEd25519PrivateKey(privateKeyBytes);
+
+  const key = await crypto.subtle.importKey(
+    "pkcs8",
+    pkcs8,
+    { name: "Ed25519" },
+    false,
+    ["sign"],
+  );
+
+  const data = new TextEncoder().encode(message);
+  const sig = await crypto.subtle.sign("Ed25519", key, data);
+  return bytesToBase64(new Uint8Array(sig));
+}
+
+/** Recover the signer address from an EIP-191 personal_sign signature */
+async function recoverEip191Address(message: string, signature: string): Promise<string> {
+  // EIP-191 prefix
+  const prefix = `\x19Ethereum Signed Message:\n${message.length}`;
+  const prefixed = new TextEncoder().encode(prefix + message);
+
+  // Hash with keccak256
+  const msgHash = await keccak256(prefixed);
+
+  // Parse signature (r, s, v)
+  const sigBytes = hexToBytes(signature.startsWith("0x") ? signature.slice(2) : signature);
+  if (sigBytes.length !== 65) throw new Error("Invalid signature length");
+
+  const r = sigBytes.slice(0, 32);
+  const s = sigBytes.slice(32, 64);
+  let v = sigBytes[64];
+  if (v < 27) v += 27;
+
+  // ecrecover using secp256k1
+  const pubkey = await ecrecover(msgHash, v, r, s);
+  const addrHash = await keccak256(pubkey.slice(1)); // remove 0x04 prefix
+  const address = "0x" + bytesToHex(addrHash.slice(12));
+  return address;
+}
+
+/** Keccak-256 hash (using the native crypto API isn't available for keccak, so we use a minimal implementation) */
+async function keccak256(data: Uint8Array): Promise<Uint8Array> {
+  // Cloudflare Workers support keccak256 via the DigestStream or we can use a small implementation
+  // Using the crypto.subtle won't work for keccak, so we implement a minimal one
+  return keccak256Impl(data);
+}
+
+/** ecrecover — recover public key from signature */
+async function ecrecover(msgHash: Uint8Array, v: number, r: Uint8Array, s: Uint8Array): Promise<Uint8Array> {
+  // We need secp256k1 ecrecover. In a CF Worker we can use the built-in or a small library.
+  // For robustness, we use the pure-JS implementation from @noble/curves (available via viem dep)
+  // But since this Worker doesn't depend on viem, we'll use a minimal approach.
+  // Actually, let's just verify via the standard approach using the secp256k1 recovery.
+  
+  // Import secp256k1 from @noble/curves (we'll add it as a dependency)
+  const { secp256k1 } = await import("@noble/curves/secp256k1");
+  const recoveryBit = v - 27;
+  const sig = new secp256k1.Signature(
+    BigInt("0x" + bytesToHex(r)),
+    BigInt("0x" + bytesToHex(s)),
+  ).addRecoveryBit(recoveryBit);
+  const pubkey = sig.recoverPublicKey(msgHash);
+  return pubkey.toRawBytes(false); // uncompressed
+}
+
+// ── Keccak-256 minimal implementation ──
+// Using @noble/hashes which is a pure-JS implementation
+async function keccak256Impl(data: Uint8Array): Promise<Uint8Array> {
+  const { keccak_256 } = await import("@noble/hashes/sha3");
+  return keccak_256(data);
+}
+
+// ── Binary helpers ──
+
+function base64ToBytes(b64: string): Uint8Array {
+  const binary = atob(b64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = "";
+  for (const b of bytes) binary += String.fromCharCode(b);
+  return btoa(binary);
+}
+
+function hexToBytes(hex: string): Uint8Array {
+  const bytes = new Uint8Array(hex.length / 2);
+  for (let i = 0; i < hex.length; i += 2) {
+    bytes[i / 2] = parseInt(hex.substring(i, i + 2), 16);
+  }
+  return bytes;
+}
+
+function bytesToHex(bytes: Uint8Array): string {
+  return Array.from(bytes)
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+/** Wrap a raw 32-byte Ed25519 private key into PKCS#8 DER format */
+function wrapEd25519PrivateKey(raw: Uint8Array): Uint8Array {
+  // PKCS#8 header for Ed25519 (OID 1.3.101.112)
+  const header = new Uint8Array([
+    0x30, 0x2e, // SEQUENCE (46 bytes)
+    0x02, 0x01, 0x00, // INTEGER 0 (version)
+    0x30, 0x05, // SEQUENCE (5 bytes)
+    0x06, 0x03, 0x2b, 0x65, 0x70, // OID 1.3.101.112 (Ed25519)
+    0x04, 0x22, // OCTET STRING (34 bytes)
+    0x04, 0x20, // OCTET STRING (32 bytes) — the actual key
+  ]);
+  const pkcs8 = new Uint8Array(header.length + raw.length);
+  pkcs8.set(header);
+  pkcs8.set(raw, header.length);
+  return pkcs8;
+}

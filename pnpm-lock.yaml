@@ -135,6 +135,28 @@ importers:
         specifier: ^7.0.2
         version: 7.0.2
 
+  workers/directory:
+    dependencies:
+      '@noble/curves':
+        specifier: ^1.8.0
+        version: 1.9.7
+      '@noble/hashes':
+        specifier: ^1.7.0
+        version: 1.8.0
+      hono:
+        specifier: ^4.7.0
+        version: 4.13.21
+    devDependencies:
+      '@cloudflare/workers-types':
+        specifier: ^4.20250124.0
+        version: 4.20260702.1
+      typescript:
+        specifier: ^5.8.0
+        version: 5.9.3
+      wrangler:
+        specifier: ^4.0.0
+        version: 4.166.0(@cloudflare/workers-types@4.20260702.1)(@types/node@26.6.6)(bufferutil@4.2.0)(utf-8-validate@6.1.0)(vitest@5.1.1(@types/node@26.6.6)(vite@6.4.6(@types/node@26.6.6)(jiti@2.7.0)(tsx@4.23.15)))
+
   workers/relay:
     dependencies:
       hono:
