@@ -2,17 +2,6 @@ import { useState } from "react";
 import { ArrowLeft, Copy, Check } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
 
-const CHAINS = {
-  radius: { name: "Direct" },
-  base: { name: "Base" },
-};
-type Chain = keyof typeof CHAINS;
-
-const INSTRUCTIONS: Record<Chain, string> = {
-  radius: "Send dollars to this address. They'll appear in your balance instantly.",
-  base: "Send USDC or stablecoins on Base. They'll be converted and added to your balance automatically.",
-};
-
 export function Receive({
   addresses,
   onBack,
@@ -20,11 +9,8 @@ export function Receive({
   addresses: { radius: string; base: string; eoa: string } | null;
   onBack: () => void;
 }) {
-  const [chain, setChain] = useState<Chain>("radius");
   const [copied, setCopied] = useState(false);
-
-  // Base uses EOA so auto-settle can sign from it directly
-  const address = chain === "base" ? (addresses?.eoa ?? "") : (addresses?.[chain] ?? "");
+  const address = addresses?.eoa ?? "";
 
   const handleCopy = () => {
     if (!address) return;
@@ -44,25 +30,6 @@ export function Receive({
           <ArrowLeft size={20} />
         </button>
         <h1 className="text-lg font-semibold">Receive</h1>
-      </div>
-
-      {/* Chain picker */}
-      <div className="px-6 pt-4 pb-2">
-        <div className="flex gap-2">
-          {(Object.keys(CHAINS) as Chain[]).map((c) => (
-            <button
-              key={c}
-              onClick={() => setChain(c)}
-              className={`flex-1 py-2 px-3 rounded-lg text-sm font-medium transition-all ${
-                chain === c
-                  ? "bg-[rgb(var(--color-text))] text-white"
-                  : "bg-surface text-text-secondary hover:bg-gray-100"
-              }`}
-            >
-              {CHAINS[c].name}
-            </button>
-          ))}
-        </div>
       </div>
 
       {/* QR and address */}
@@ -98,7 +65,11 @@ export function Receive({
       <div className="px-6 pb-8">
         <div className="bg-surface border border-border rounded-xl p-4">
           <p className="text-sm text-text-secondary leading-relaxed">
-            {INSTRUCTIONS[chain]}
+            Send USDC or stablecoins to this address on Base. They'll be
+            converted and added to your balance automatically.
+          </p>
+          <p className="text-xs text-text-secondary/60 mt-2">
+            Most stablecoins on Base are accepted.
           </p>
         </div>
       </div>

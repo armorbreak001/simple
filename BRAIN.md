@@ -263,6 +263,15 @@ Sources: Rabby (open source), MetaMask (open source), Phantom (interviews and bu
 - Until settlement completes, unsettled funds are NOT shown in the balance.
 - This keeps the UI dead simple: one balance, in dollars.
 
+### One address for receiving = EOA
+- The user sees ONE receive address: the EOA. Same address on every EVM chain.
+- The SA is infrastructure for gasless sends — not a user-facing address.
+- Deposits to the EOA on any chain are auto-settled to SBC on Radius:
+  - **On Base:** auto-settle picks up USDC/SBC → escrow → solver fills on Radius.
+  - **On Radius:** consolidation (EIP-3009) moves EOA→SA automatically.
+- No chain picker needed. No "Direct" vs "Base" tabs. Just one address.
+- **Filter note:** only SBC is displayed as balance on Radius. If other assets appear on Radius, they'd need to be swapped. SBC is the only meaningful asset there today, but we should filter by contract address and ticker, not assume.
+
 ### Auto-settle loop
 - `tryAutoSettle` runs every 20 seconds in the background service worker.
 - **Step 1:** Radius EOA→SA consolidation (EIP-3009 `transferWithAuthorization`).
