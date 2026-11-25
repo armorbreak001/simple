@@ -20,7 +20,7 @@ Simple is a Chrome/Brave browser extension that lets normal people hold, send, a
 
 ## Status
 
-**v0.5.0 — dApp connectivity.** Simple now shows up in wallet detection modals (Uniswap, Aave, etc.) via EIP-6963 provider announcement. Connect, sign message, and sign typed data approval flows. Security hardened: real EIP-191 relay auth, mnemonic via session storage only, URL allowlist, all host permissions declared. 98 tests passing. Gasless settlement working on mainnet. Zero blockchain jargon in the UI.
+**v0.5.1 — dApp connectivity, tested on Uniswap.** Simple shows up in wallet detection modals and connects successfully. Unlock-first flow: if the wallet is locked when a dApp requests access, the popup opens for unlock → then approval → connected. EIP-6963 provider announcement + EIP-1193 JSON-RPC provider with connect, sign message, and sign typed data approval flows. 98 tests passing. Gasless settlement working on mainnet.
 
 See `BRAIN.md` for everything we've learned and `CHANGELOG.md` for what's changed.
 
@@ -108,6 +108,8 @@ Simple implements EIP-6963 (Multi Injected Provider Discovery) and EIP-1193 (JSO
 | **Approval popup** | Connect, Sign Message, Sign Typed Data — each gets a clean approval screen. |
 
 Supported methods: `eth_requestAccounts`, `eth_accounts`, `eth_chainId`, `personal_sign`, `eth_signTypedData_v4`, `wallet_switchEthereumChain`, plus read-only RPC proxying to Radius.
+
+**Tested on:** Uniswap (app.uniswap.org) — wallet detected via EIP-6963, connect flow works end-to-end including unlock-first when wallet is locked.
 
 ## Security
 

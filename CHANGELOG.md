@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.5.1 — 2026-11-25
+
+### dApp connection bugfixes (tested on Uniswap)
+- **Unlock-first flow.** `eth_requestAccounts` no longer rejects immediately when the wallet is locked. Opens the popup → unlock screen → approval screen → returns accounts. Same flow works after fresh onboarding (create wallet → approve).
+- **Added missing `getUnlockedKeys()`.** Function was called for `personal_sign` and `eth_signTypedData_v4` but never defined — would have crashed at runtime. Now derives keys from the encrypted vault via the session AES key.
+- **Removed `script.type="module"` from inpage injection.** The built `inpage.js` is an IIFE, not ESM. Module attribute deferred execution and could cause timing issues with EIP-6963 provider announcement.
+- **Content script error handling.** `chrome.runtime.lastError` and missing responses from the service worker now return a proper JSON-RPC error (`-32603`) instead of silently resolving with `undefined`.
+- **Post-unlock approval check.** After unlocking, the popup now checks for pending dApp approvals and navigates to the approval screen if one exists.
+- **Standalone approval window.** Fallback `chrome.windows.create` popup passes `?approve=1` so the window context handles approval and auto-closes correctly.
+
 ## 0.5.0 — 2026-11-25
 
 ### dApp connectivity (EIP-6963 + EIP-1193)
