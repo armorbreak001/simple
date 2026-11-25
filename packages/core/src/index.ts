@@ -79,3 +79,11 @@ export {
   type SweepResult,
 } from "./sweep";
 
+export {
+  SIMPLE_DIRECTORY_URL,
+  resolveDirectoryAddress,
+  isDirectoryAddress,
+  DirectoryError,
+  type DirectoryResult,
+} from "./directory";
+
