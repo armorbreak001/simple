@@ -21,7 +21,9 @@ export const CHAINS = {
       decimals: 6,
     },
     entryPoint: "0xfA15FF1e8e3a66737fb161e4f9Fa8935daD7B04F" as const,
-    simpleAccountFactory: "0x7d8fB3E53d345601a02C3214e314f28668510b03" as const,
+    // SimpleAccount factory: use permissionless default (0x91E60e06...)
+    // NOT the Radius-documented factory (0x7d8fB3E5...) which produces different SA addresses.
+    // The wallet was created with the default and the SA is deployed with it.
     accountType: "simple" as const,
     legacyGas: true,
   },

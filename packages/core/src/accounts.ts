@@ -41,7 +41,6 @@ export async function deriveAddresses(
     client: radiusClient,
     owner,
     entryPoint: { address: CHAINS.radius.entryPoint, version: "0.7" },
-    factoryAddress: CHAINS.radius.simpleAccountFactory,
   });
 
   // Base: Kernel v3.1
@@ -77,6 +76,5 @@ export async function getRadiusAccount(evmPrivateKey: Hex) {
     client,
     owner,
     entryPoint: { address: CHAINS.radius.entryPoint, version: "0.7" },
-    factoryAddress: CHAINS.radius.simpleAccountFactory,
   });
 }

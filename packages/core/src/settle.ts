@@ -471,7 +471,6 @@ export async function consolidateEoaToSimpleAccount(
       client: radiusClient,
       owner: account,
       entryPoint: { address: CHAINS.radius.entryPoint, version: "0.7" },
-      factoryAddress: CHAINS.radius.simpleAccountFactory,
     });
 
     const gasPrice = await radiusClient.getGasPrice();
