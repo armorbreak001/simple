@@ -5,6 +5,8 @@ export default defineConfig({
     include: [
       "packages/core/src/**/*.test.ts",
       "workers/relay/src/**/*.test.ts",
+      "workers/directory/src/**/*.test.ts",
+      "workers/lighthouse/src/**/*.test.ts",
     ],
   },
 });
