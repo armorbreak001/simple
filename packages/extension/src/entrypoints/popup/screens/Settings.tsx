@@ -1,5 +1,5 @@
-import { useState, useCallback } from "react";
-import { ArrowLeft, Lock, Loader2, Check, AlertCircle } from "lucide-react";
+import { useState, useCallback, useEffect } from "react";
+import { ArrowLeft, Lock, Loader2, Check, AlertCircle, Bot, Copy, Trash2 } from "lucide-react";
 
 const USERNAME_REGEX = /^[a-z0-9_]+$/;
 const USERNAME_MIN = 3;
@@ -133,6 +133,9 @@ export function Settings({
           )}
         </div>
 
+        {/* Agent Wallet */}
+        <AgentWalletSection />
+
         {/* Lock wallet */}
         <div>
           <button
@@ -144,6 +147,139 @@ export function Settings({
           </button>
         </div>
       </div>
+    </div>
+  );
+}
+
+// ── Agent Wallet Sub-section ──
+
+type AgentState = { hasAgent: false } | { hasAgent: true; eoa: string; radius: string; createdAt: string };
+type AgentAction = "idle" | "generating" | "copying" | "revoking";
+
+function AgentWalletSection() {
+  const [agentState, setAgentState] = useState<AgentState | null>(null);
+  const [action, setAction] = useState<AgentAction>("idle");
+  const [copied, setCopied] = useState(false);
+  const [error, setError] = useState("");
+
+  const loadAgentState = useCallback(() => {
+    chrome.runtime.sendMessage({ type: "GET_AGENT_STATE" }, (res: AgentState) => {
+      setAgentState(res ?? { hasAgent: false });
+    });
+  }, []);
+
+  useEffect(() => {
+    loadAgentState();
+  }, [loadAgentState]);
+
+  const handleGenerate = useCallback(() => {
+    setAction("generating");
+    setError("");
+    chrome.runtime.sendMessage(
+      { type: "GENERATE_AGENT_WALLET" },
+      (res: { ok: boolean; error?: string }) => {
+        if (res?.ok) {
+          loadAgentState();
+        } else {
+          setError(res?.error ?? "Failed to generate agent wallet");
+        }
+        setAction("idle");
+      },
+    );
+  }, [loadAgentState]);
+
+  const handleCopyPrompt = useCallback(() => {
+    setAction("copying");
+    setError("");
+    chrome.runtime.sendMessage(
+      { type: "GET_AGENT_PROMPT" },
+      (res: { ok: boolean; prompt?: string; error?: string }) => {
+        if (res?.ok && res.prompt) {
+          navigator.clipboard.writeText(res.prompt).then(() => {
+            setCopied(true);
+            setTimeout(() => setCopied(false), 2000);
+          });
+        } else {
+          setError(res?.error ?? "Could not build prompt");
+        }
+        setAction("idle");
+      },
+    );
+  }, []);
+
+  const handleRevoke = useCallback(() => {
+    setAction("revoking");
+    chrome.runtime.sendMessage({ type: "REVOKE_AGENT_WALLET" }, () => {
+      setAgentState({ hasAgent: false });
+      setAction("idle");
+    });
+  }, []);
+
+  if (!agentState) return null;
+
+  return (
+    <div>
+      <label className="block text-sm font-medium text-text-secondary mb-2">
+        Agent Wallet
+      </label>
+
+      {!agentState.hasAgent ? (
+        <button
+          onClick={handleGenerate}
+          disabled={action === "generating"}
+          className="w-full flex items-center gap-3 py-3 px-4 bg-surface border border-border rounded-xl hover:bg-gray-100 transition-colors active:scale-[0.98] disabled:opacity-40"
+        >
+          {action === "generating" ? (
+            <Loader2 size={16} className="animate-spin text-text-secondary" />
+          ) : (
+            <Bot size={16} className="text-text-secondary" />
+          )}
+          <span className="text-sm font-medium">
+            {action === "generating" ? "Generating…" : "Generate Agent Wallet"}
+          </span>
+        </button>
+      ) : (
+        <div className="space-y-2">
+          {/* Agent address */}
+          <div className="bg-surface border border-border rounded-xl p-3">
+            <div className="flex items-center gap-2 mb-1">
+              <Bot size={14} className="text-accent" />
+              <span className="text-xs font-medium text-text-secondary">Agent EOA</span>
+            </div>
+            <p className="text-xs font-mono text-text break-all">{agentState.eoa}</p>
+          </div>
+
+          {/* Copy prompt */}
+          <button
+            onClick={handleCopyPrompt}
+            disabled={action !== "idle"}
+            className="w-full flex items-center gap-3 py-2.5 px-4 bg-[rgb(var(--color-text))] text-white rounded-xl font-medium text-sm disabled:opacity-40 hover:opacity-90 transition-opacity active:scale-[0.98]"
+          >
+            {copied ? (
+              <Check size={14} />
+            ) : (
+              <Copy size={14} />
+            )}
+            {copied ? "Copied!" : "Copy Agent Prompt"}
+          </button>
+
+          {/* Revoke */}
+          <button
+            onClick={handleRevoke}
+            disabled={action !== "idle"}
+            className="w-full flex items-center justify-center gap-2 py-2.5 px-4 text-danger bg-surface border border-border rounded-xl text-sm font-medium hover:bg-red-50 transition-colors active:scale-[0.98] disabled:opacity-40"
+          >
+            <Trash2 size={14} />
+            Revoke Agent Wallet
+          </button>
+        </div>
+      )}
+
+      {error && (
+        <p className="text-xs text-danger mt-1.5 px-1 flex items-center gap-1">
+          <AlertCircle size={12} /> {error}
+        </p>
+      )}
     </div>
   );
 }
