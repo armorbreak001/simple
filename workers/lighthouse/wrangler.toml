@@ -1,0 +1,15 @@
+name = "simple-lighthouse"
+main = "src/index.ts"
+compatibility_date = "2026-11-24"
+
+# Secrets (set via `wrangler secret put`):
+#   LIGHTHOUSE_KEY — hex-encoded secp256k1 private key for the funder EOA
+
+[[kv_namespaces]]
+binding = "FUNDED"
+id = "placeholder-create-via-wrangler"
+
+[vars]
+RADIUS_RPC = "https://rpc.radiustech.xyz"
+RELAY_URL = "https://simple-relay.brale-net.workers.dev/rpc/radius"
+# DRIP_AMOUNT: override via env var to adjust without redeploying (default: 110000 = $0.11)

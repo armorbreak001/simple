@@ -157,6 +157,28 @@ importers:
         specifier: ^4.0.0
         version: 4.166.0(@cloudflare/workers-types@4.20260702.1)(@types/node@26.6.6)(bufferutil@4.2.0)(utf-8-validate@6.1.0)(vitest@5.1.1(@types/node@26.6.6)(vite@6.4.6(@types/node@26.6.6)(jiti@2.7.0)(tsx@4.23.15)))
 
+  workers/lighthouse:
+    dependencies:
+      hono:
+        specifier: ^4.7.0
+        version: 4.13.21
+      permissionless:
+        specifier: ^0.3.7
+        version: 0.3.7(viem@2.58.6(bufferutil@4.2.0)(typescript@5.9.3)(utf-8-validate@6.1.0)(zod@4.6.7))
+      viem:
+        specifier: ^2.58.6
+        version: 2.58.6(bufferutil@4.2.0)(typescript@5.9.3)(utf-8-validate@6.1.0)(zod@4.6.7)
+    devDependencies:
+      '@cloudflare/workers-types':
+        specifier: ^4.20250124.0
+        version: 4.20260702.1
+      typescript:
+        specifier: ^5.8.0
+        version: 5.9.3
+      wrangler:
+        specifier: ^4.0.0
+        version: 4.166.0(@cloudflare/workers-types@4.20260702.1)(@types/node@26.6.6)(bufferutil@4.2.0)(utf-8-validate@6.1.0)(vitest@5.1.1(@types/node@26.6.6)(vite@6.4.6(@types/node@26.6.6)(jiti@2.7.0)(tsx@4.23.15)))
+
   workers/relay:
     dependencies:
       hono:
@@ -6295,6 +6317,10 @@ snapshots:
   permissionless@0.3.7(viem@2.58.4(bufferutil@4.2.0)(typescript@7.0.2)(utf-8-validate@6.1.0)(zod@4.6.7)):
     dependencies:
       viem: 2.58.4(bufferutil@4.2.0)(typescript@7.0.2)(utf-8-validate@6.1.0)(zod@4.6.7)
+
+  permissionless@0.3.7(viem@2.58.6(bufferutil@4.2.0)(typescript@5.9.3)(utf-8-validate@6.1.0)(zod@4.6.7)):
+    dependencies:
+      viem: 2.58.6(bufferutil@4.2.0)(typescript@5.9.3)(utf-8-validate@6.1.0)(zod@4.6.7)
 
   permissionless@0.5.2(typescript@7.0.2)(viem@2.58.4(bufferutil@4.2.0)(typescript@7.0.2)(utf-8-validate@6.1.0)(zod@4.6.7)):
     dependencies:
