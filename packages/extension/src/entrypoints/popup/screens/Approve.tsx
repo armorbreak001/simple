@@ -9,26 +9,35 @@ interface PendingApproval {
 
 export function Approve({ onDone }: { onDone: () => void }) {
   const [approval, setApproval] = useState<PendingApproval | null>(null);
+  const isStandaloneWindow = new URLSearchParams(window.location.search).get("approve") === "1";
+
+  const finish = () => {
+    setApproval(null);
+    if (isStandaloneWindow) {
+      window.close();
+    } else {
+      onDone();
+    }
+  };
 
   useEffect(() => {
     chrome.runtime.sendMessage({ type: "GET_PENDING_APPROVAL" }, (res: PendingApproval | null) => {
       setApproval(res);
-      if (!res) onDone(); // No pending approval, go back to normal UI
+      if (!res) finish();
     });
-  }, [onDone]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const handleApprove = () => {
     if (!approval) return;
     chrome.runtime.sendMessage({ type: "DAPP_APPROVE", approvalId: approval.id, data: true });
-    setApproval(null);
-    onDone();
+    finish();
   };
 
   const handleReject = () => {
     if (!approval) return;
     chrome.runtime.sendMessage({ type: "DAPP_REJECT", approvalId: approval.id });
-    setApproval(null);
-    onDone();
+    finish();
   };
 
   if (!approval) {

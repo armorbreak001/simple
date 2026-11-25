@@ -16,7 +16,6 @@ export default defineContentScript({
     // Inject the inpage provider script into the page context
     const script = document.createElement("script");
     script.src = chrome.runtime.getURL("/inpage.js");
-    script.type = "module";
     (document.head || document.documentElement).appendChild(script);
     script.onload = () => script.remove();
 
@@ -31,6 +30,21 @@ export default defineContentScript({
       chrome.runtime.sendMessage(
         { type: "DAPP_REQUEST", id, method, params, origin },
         (response) => {
+          // Handle disconnected or dead service worker
+          if (chrome.runtime.lastError || !response) {
+            window.postMessage(
+              {
+                type: "SIMPLE_PROVIDER_RESPONSE",
+                id,
+                error: {
+                  code: -32603,
+                  message: chrome.runtime.lastError?.message ?? "Extension not ready",
+                },
+              },
+              window.location.origin,
+            );
+            return;
+          }
           window.postMessage(
             { type: "SIMPLE_PROVIDER_RESPONSE", id, ...response },
             window.location.origin,

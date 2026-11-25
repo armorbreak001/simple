@@ -52,10 +52,17 @@ export function App() {
     chrome.runtime.sendMessage({ type: "ACTIVITY" });
   }, []);
 
-  // Check for pending dApp approvals on mount
+  // Check for pending dApp approvals on mount (or if opened via ?approve=1)
   useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const isApprovalWindow = params.get("approve") === "1";
+
     chrome.runtime.sendMessage({ type: "GET_PENDING_APPROVAL" }, (res: unknown) => {
       if (res) setScreen("approve");
+      else if (isApprovalWindow) {
+        // Opened as a fallback window but approval was already handled — close
+        window.close();
+      }
     });
   }, []);
 
@@ -106,7 +113,11 @@ export function App() {
       <Onboarding
         onCreated={async () => {
           await refreshState();
-          setScreen("home");
+          // Check if a dApp triggered this popup
+          chrome.runtime.sendMessage({ type: "GET_PENDING_APPROVAL" }, (res: unknown) => {
+            if (res) setScreen("approve");
+            else setScreen("home");
+          });
         }}
       />
     );
@@ -117,7 +128,11 @@ export function App() {
       <Unlock
         onUnlocked={async () => {
           await refreshState();
-          setScreen("home");
+          // Check if a dApp is waiting for approval (e.g. user clicked connect while locked)
+          chrome.runtime.sendMessage({ type: "GET_PENDING_APPROVAL" }, (res: unknown) => {
+            if (res) setScreen("approve");
+            else setScreen("home");
+          });
         }}
       />
     );

@@ -670,6 +670,16 @@ async function tryAutoSettle() {
 
 // ── dApp provider (EIP-6963 / EIP-1193) ──
 
+/** Derive private keys from the unlocked vault (for signing only, zero after use) */
+async function getUnlockedKeys(): Promise<DerivedKeys> {
+  const { aesKey } = await chrome.storage.session.get("aesKey");
+  if (!aesKey) throw Object.assign(new Error("Wallet is locked"), { code: 4100 });
+  const { vault } = (await chrome.storage.local.get("vault")) as { vault: VaultCiphertext };
+  if (!vault) throw Object.assign(new Error("No wallet found"), { code: 4100 });
+  const mnemonic = await decryptVaultWithKey(vault, aesKey);
+  return deriveKeys(mnemonic);
+}
+
 /** Connected origins — persisted in chrome.storage.local */
 async function getConnectedOrigins(): Promise<Set<string>> {
   const { connectedOrigins } = await chrome.storage.local.get("connectedOrigins");
@@ -727,7 +737,7 @@ async function requestApproval(method: string, params: unknown, origin: string):
     chrome.action.openPopup().catch(() => {
       // If openPopup fails (e.g., user has popup pinned), try a window
       chrome.windows.create({
-        url: chrome.runtime.getURL("popup.html"),
+        url: chrome.runtime.getURL("popup.html?approve=1"),
         type: "popup",
         width: 400,
         height: 600,
@@ -750,18 +760,34 @@ async function handleDappRequest(
 
   switch (method) {
     case "eth_requestAccounts": {
-      if (!isUnlocked || !eoaAddress) {
+      // If already unlocked and already connected, return immediately
+      if (isUnlocked && eoaAddress) {
+        const connected = await getConnectedOrigins();
+        if (connected.has(origin)) {
+          return [eoaAddress];
+        }
+      }
+
+      // If no wallet exists at all, reject
+      const { vault: v } = await chrome.storage.local.get("vault");
+      if (!v && !eoaAddress) {
+        throw Object.assign(new Error("No wallet found. Open Simple to create one."), { code: 4100 });
+      }
+
+      // Request user approval — popup opens, handles unlock-first-then-approve
+      await requestApproval("eth_requestAccounts", { origin }, origin);
+
+      // After approval, re-read state (user may have unlocked during the flow)
+      const { addresses: postAddrs } = await chrome.storage.local.get("addresses");
+      const { aesKey: postKey } = await chrome.storage.session.get("aesKey");
+      if (!postKey || !postAddrs?.eoa) {
         throw Object.assign(new Error("Wallet is locked"), { code: 4100 });
       }
+
       const connected = await getConnectedOrigins();
-      if (connected.has(origin)) {
-        return [eoaAddress];
-      }
-      // Request user approval to connect
-      await requestApproval("eth_requestAccounts", { origin }, origin);
       connected.add(origin);
       await saveConnectedOrigins(connected);
-      return [eoaAddress];
+      return [postAddrs.eoa];
     }
 
     case "eth_accounts": {
