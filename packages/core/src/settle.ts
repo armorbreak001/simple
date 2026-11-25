@@ -20,6 +20,7 @@ import {
   type Hex,
   parseAbi,
 } from "viem";
+import { getRadiusAccount } from "./accounts";
 import { base } from "viem/chains";
 import { privateKeyToAccount } from "viem/accounts";
 import { createBundlerClient, createPaymasterClient } from "viem/account-abstraction";
@@ -467,11 +468,7 @@ export async function consolidateEoaToSimpleAccount(
   // 4. Build and submit a sponsored UserOp from the SA
   try {
 
-    const saAccount = await toSimpleSmartAccount({
-      client: radiusClient,
-      owner: account,
-      entryPoint: { address: CHAINS.radius.entryPoint, version: "0.7" },
-    });
+    const saAccount = await getRadiusAccount(evmPrivateKey);
 
     const gasPrice = await radiusClient.getGasPrice();
     const paymaster = createPaymasterClient({ transport: http(relayUrl) });
