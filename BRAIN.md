@@ -158,6 +158,49 @@ Sources: Rabby (open source), MetaMask (open source), Phantom (interviews and bu
 3. **Heap snapshots:** an attacker with DevTools access can snapshot the popup's heap and search for secrets. Zero buffers and avoid keeping secrets in React state.
 4. **For Simple:** the seed phrase is shown once at creation, with a copy button that clears the clipboard after 60 seconds. It's never stored in React state — it's rendered from a ref and zeroed immediately after the user dismisses the screen.
 
+## Production UI principles (established 2026-11-25, v0.3.0)
+
+### Design language: Teenage Engineering simplicity
+The UI should look like it ships from Teenage Engineering. Wildly simple. No excess.
+
+### Content rules (enforced across every screen)
+| User sees | Never show |
+|-----------|-----------|
+| `$1.22` | "1.22 SBC", "1.22 USDC" |
+| "Processing deposit…" | "Settling $0.33 SBC from Base…" |
+| "Send stablecoins to this address" | "Send on Base or Dollar Network" |
+| "Received" / "Sent" | "Transfer", "ERC-20" |
+| "Deposit" (solver fill) | "From 0x7577…" (solver address) |
+| One receive address | Chain picker tabs |
+| EOA address in dropdown | SA address |
+| "$" icon | 🔒, 💰, or other emoji |
+
+### Visual rules
+- **No shadows** on cards or QR codes. Flat, clean borders only.
+- **No emoji** in UI. Use text or SVG icons.
+- **Hidden browser chrome:** number input spinners hidden via CSS.
+- **Fixed dimensions:** `height: 540px` (not `min-height`), `overflow: hidden` on body. Extension popups don't scroll.
+- **Tailwind over inline styles.** Replace `style={{ maxHeight: "240px" }}` with `max-h-60`.
+- **Consistent branding:** `$` text logo in accent color. Same font, same weight, every screen.
+- **Calm validation:** inline red text ("Exceeds balance ($X.XX)"), never modal alerts.
+- **Sent confirmation:** 2.5s dismiss (not 2s — feels rushed).
+
+### Debug hygiene
+- **Never wire debug data through the production state tree.** No `_activityDebug` props, no debug storage writes, no yellow boxes.
+- **Rule:** debug UI behind `import.meta.env.DEV` or removed before commit.
+- If you need to debug in prod: `console.warn` only. It doesn't ship in the UI.
+
+### Activity display
+- **Hide Base chain activity entirely** — it's settlement plumbing (escrow opens, approvals).
+- **Hide sends to infrastructure addresses** (solver, escrows, settlement contract).
+- **Relabel solver fills as "Deposit"** with text "Settled from deposit".
+- **Show only:** receives to SA, user-initiated sends, deposits.
+
+### Settling indicator
+- One string: `"processing"` in storage.
+- UI renders it as "Processing deposit…" with a spinner.
+- Never include chain names, token symbols, or dollar amounts in the settling message.
+
 ## Smart contract capabilities (verified on-chain, 2026-11-25)
 
 ### SBC on Radius — `0x33ad9e4BD16B69B5BFdED37D8B5D9fF9aba014Fb`

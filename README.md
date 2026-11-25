@@ -14,7 +14,7 @@ Simple is a Chrome/Brave browser extension that lets normal people hold, send, a
 
 ## Status
 
-**v0.2.0 — gasless settlement working on mainnet.** The extension creates wallets, shows a dollar balance (SBC on Radius), sends for free, and auto-settles deposits from Base → Radius. USDC settlement proven on mainnet. The relay Worker enforces calldata policy with auth headers.
+**v0.3.0 — production-audited, pixel-perfect.** Gasless settlement working on mainnet. Zero blockchain jargon in the UI — no chain names, no token tickers, no technical labels. One receive address (EOA) for all chains. Auto-settles deposits from Base → Radius in the background.
 
 See `BRAIN.md` for everything we've learned and `CHANGELOG.md` for what's changed.
 
@@ -79,6 +79,17 @@ Load the built extension in Chrome: `chrome://extensions` → Developer mode →
 - **Receives:** deposits on Base or Radius are auto-settled to SBC on Radius via the swap venue (swap.stablecoin.xyz) and ERC-7683 cross-chain escrow. Solver fills on Radius within ~5-60s.
 - **Keys:** BIP-39 mnemonic → BIP-44 derivation. EVM key at `m/44'/60'/0'/0/0`, Solana at `m/44'/501'/0'/0'`. Encrypted with AES-256-GCM, unlocked via WebAuthn PRF (Touch ID) or password fallback.
 - **Relay:** Cloudflare Worker at `simple-relay.brale-net.workers.dev`. Proxies bundler/paymaster RPCs with calldata policy enforcement. Validates auth headers on every request. Allows only allowlisted token operations (transfer, transferFrom, approve, permit) and escrow operations (open, openFor).
+
+## Design principles
+
+Teenage Engineering meets finance. Every decision serves simplicity:
+
+- **One balance.** The number at the top is your dollars. That's it.
+- **One address.** Your receive address is the same on every chain. No chain picker.
+- **Zero jargon.** No "Base", "Radius", "SBC", "gas", "token", "network" anywhere the user can see. Deposits say "Processing deposit…", not "Settling $0.33 SBC from Base…".
+- **No excess.** No shadows, no extra icons, no emoji, no decorative elements. Flat, clean borders. Every pixel earns its place.
+- **Calm errors.** Validation is inline and human: "Exceeds balance ($1.22)", not "insufficient funds error 0x…".
+- **No debug in production.** Debug UI is behind `import.meta.env.DEV` or removed before commit. Never wire debug data through the production state tree.
 
 ## Security
 

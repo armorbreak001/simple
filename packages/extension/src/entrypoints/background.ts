@@ -326,7 +326,7 @@ async function handleLock() {
 
 // ── GET_STATE ──
 async function handleGetState() {
-  const { vault, balance, addresses, accounts, activeIndex, activity, settling, pendingSend, _activityDebug } = await chrome.storage.local.get([
+  const { vault, balance, addresses, accounts, activeIndex, activity, settling, pendingSend } = await chrome.storage.local.get([
     "vault",
     "balance",
     "addresses",
@@ -335,7 +335,6 @@ async function handleGetState() {
     "activity",
     "settling",
     "pendingSend",
-    "_activityDebug",
   ]);
 
   const validVault = vault && typeof vault.ct === "string";
@@ -354,7 +353,6 @@ async function handleGetState() {
     activity: validVault ? (activity ?? []) : [],
     settling: validVault ? (settling ?? null) : null,
     pendingSend: validVault ? (pendingSend ?? null) : null,
-    _activityDebug: _activityDebug ?? null,
   };
 }
 
@@ -493,24 +491,18 @@ async function pollActivity() {
       "addresses",
       "activity",
     ]);
-    if (!addresses?.radius) {
-      await chrome.storage.local.set({ _activityDebug: { ts: Date.now(), msg: "no addresses.radius" } });
-      return;
-    }
+    if (!addresses?.radius) return;
 
     const items = await getActivity(
       addresses.radius,
       addresses.eoa,
       cachedActivity ?? [],
     );
-    await chrome.storage.local.set({
-      activity: items,
-      _activityDebug: { ts: Date.now(), count: items.length, addr: addresses.radius },
-    });
+    await chrome.storage.local.set({ activity: items });
   } catch (e) {
     const err = e instanceof Error ? e.message : String(e);
     console.warn("[Simple] Activity poll failed:", err);
-    await chrome.storage.local.set({ _activityDebug: { ts: Date.now(), error: err } }).catch(() => {});
+    // Error already logged above
   }
 }
 
