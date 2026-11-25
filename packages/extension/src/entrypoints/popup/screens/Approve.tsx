@@ -1,0 +1,184 @@
+import { useState, useEffect } from "react";
+
+interface PendingApproval {
+  id: string;
+  method: string;
+  params: Record<string, unknown>;
+  origin: string;
+}
+
+export function Approve({ onDone }: { onDone: () => void }) {
+  const [approval, setApproval] = useState<PendingApproval | null>(null);
+
+  useEffect(() => {
+    chrome.runtime.sendMessage({ type: "GET_PENDING_APPROVAL" }, (res: PendingApproval | null) => {
+      setApproval(res);
+      if (!res) onDone(); // No pending approval, go back to normal UI
+    });
+  }, [onDone]);
+
+  const handleApprove = () => {
+    if (!approval) return;
+    chrome.runtime.sendMessage({ type: "DAPP_APPROVE", approvalId: approval.id, data: true });
+    setApproval(null);
+    onDone();
+  };
+
+  const handleReject = () => {
+    if (!approval) return;
+    chrome.runtime.sendMessage({ type: "DAPP_REJECT", approvalId: approval.id });
+    setApproval(null);
+    onDone();
+  };
+
+  if (!approval) {
+    return (
+      <div className="flex items-center justify-center h-screen">
+        <div className="w-6 h-6 border-2 border-accent border-t-transparent rounded-full animate-spin" />
+      </div>
+    );
+  }
+
+  const originDisplay = (() => {
+    try { return new URL(approval.origin).hostname; } catch { return approval.origin; }
+  })();
+
+  // ── Connect request ──
+  if (approval.method === "eth_requestAccounts") {
+    return (
+      <div className="flex flex-col h-screen">
+        <div className="flex-1 flex flex-col items-center justify-center px-8 text-center">
+          <div className="w-14 h-14 bg-accent/10 rounded-2xl flex items-center justify-center mb-5">
+            <span className="text-2xl font-bold text-accent">$</span>
+          </div>
+          <h1 className="text-xl font-semibold mb-2">Connect wallet</h1>
+          <p className="text-sm text-text-secondary leading-relaxed mb-2">
+            <span className="font-medium text-text-primary">{originDisplay}</span>
+          </p>
+          <p className="text-sm text-text-secondary leading-relaxed mb-8">
+            wants to see your wallet address.
+          </p>
+
+          <div className="w-full space-y-3">
+            <button
+              onClick={handleApprove}
+              className="w-full py-3.5 bg-[rgb(var(--color-text))] text-white rounded-xl font-medium text-base hover:opacity-90 transition-opacity active:scale-[0.98]"
+            >
+              Connect
+            </button>
+            <button
+              onClick={handleReject}
+              className="w-full py-3.5 border border-border rounded-xl font-medium text-base text-text-secondary hover:bg-surface transition-colors active:scale-[0.98]"
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // ── Sign message request ──
+  if (approval.method === "personal_sign") {
+    const message = approval.params.message as string;
+    let displayMessage = message;
+    try {
+      if (message.startsWith("0x")) {
+        // Try to decode hex to UTF-8
+        const bytes = [];
+        for (let i = 2; i < message.length; i += 2) {
+          bytes.push(parseInt(message.slice(i, i + 2), 16));
+        }
+        displayMessage = new TextDecoder().decode(new Uint8Array(bytes));
+      }
+    } catch { /* keep hex */ }
+
+    return (
+      <div className="flex flex-col h-screen">
+        <div className="flex-1 flex flex-col items-center px-8 pt-8">
+          <div className="w-14 h-14 bg-accent/10 rounded-2xl flex items-center justify-center mb-5">
+            <span className="text-2xl font-bold text-accent">$</span>
+          </div>
+          <h1 className="text-xl font-semibold mb-2">Sign message</h1>
+          <p className="text-sm text-text-secondary mb-4">
+            <span className="font-medium text-text-primary">{originDisplay}</span> wants you to sign:
+          </p>
+          <div className="w-full bg-surface border border-border rounded-xl p-4 mb-6 max-h-48 overflow-y-auto">
+            <p className="text-sm font-mono text-text-primary break-all whitespace-pre-wrap">
+              {displayMessage.slice(0, 500)}
+              {displayMessage.length > 500 && "…"}
+            </p>
+          </div>
+        </div>
+        <div className="px-8 pb-8 space-y-3">
+          <button
+            onClick={handleApprove}
+            className="w-full py-3.5 bg-[rgb(var(--color-text))] text-white rounded-xl font-medium text-base hover:opacity-90 transition-opacity active:scale-[0.98]"
+          >
+            Sign
+          </button>
+          <button
+            onClick={handleReject}
+            className="w-full py-3.5 border border-border rounded-xl font-medium text-base text-text-secondary hover:bg-surface transition-colors active:scale-[0.98]"
+          >
+            Cancel
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  // ── Sign typed data request ──
+  if (approval.method === "eth_signTypedData_v4") {
+    const typedData = approval.params.typedData as Record<string, unknown>;
+    return (
+      <div className="flex flex-col h-screen">
+        <div className="flex-1 flex flex-col items-center px-8 pt-8">
+          <div className="w-14 h-14 bg-accent/10 rounded-2xl flex items-center justify-center mb-5">
+            <span className="text-2xl font-bold text-accent">$</span>
+          </div>
+          <h1 className="text-xl font-semibold mb-2">Sign typed data</h1>
+          <p className="text-sm text-text-secondary mb-4">
+            <span className="font-medium text-text-primary">{originDisplay}</span> wants you to sign:
+          </p>
+          <div className="w-full bg-surface border border-border rounded-xl p-4 mb-6 max-h-48 overflow-y-auto">
+            <p className="text-xs font-mono text-text-primary break-all whitespace-pre-wrap">
+              {JSON.stringify(typedData.message ?? typedData, null, 2).slice(0, 800)}
+            </p>
+          </div>
+        </div>
+        <div className="px-8 pb-8 space-y-3">
+          <button
+            onClick={handleApprove}
+            className="w-full py-3.5 bg-[rgb(var(--color-text))] text-white rounded-xl font-medium text-base hover:opacity-90 transition-opacity active:scale-[0.98]"
+          >
+            Sign
+          </button>
+          <button
+            onClick={handleReject}
+            className="w-full py-3.5 border border-border rounded-xl font-medium text-base text-text-secondary hover:bg-surface transition-colors active:scale-[0.98]"
+          >
+            Cancel
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  // ── Fallback for unknown methods ──
+  return (
+    <div className="flex flex-col h-screen">
+      <div className="flex-1 flex flex-col items-center justify-center px-8 text-center">
+        <h1 className="text-xl font-semibold mb-2">Unknown request</h1>
+        <p className="text-sm text-text-secondary mb-4">{approval.method}</p>
+        <p className="text-sm text-text-secondary mb-8">from {originDisplay}</p>
+        <button
+          onClick={handleReject}
+          className="w-full py-3.5 border border-border rounded-xl font-medium text-base text-text-secondary"
+        >
+          Dismiss
+        </button>
+      </div>
+    </div>
+  );
+}

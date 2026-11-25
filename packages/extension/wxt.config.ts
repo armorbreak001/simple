@@ -26,6 +26,12 @@ export default defineConfig({
     content_security_policy: {
       extension_pages: "script-src 'self'; object-src 'none';",
     },
+    web_accessible_resources: [
+      {
+        resources: ["inpage.js"],
+        matches: ["<all_urls>"],
+      },
+    ],
   },
   vite: () => ({
     esbuild: {

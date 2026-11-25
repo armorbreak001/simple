@@ -4,8 +4,9 @@ import { Send } from "./screens/Send";
 import { Receive } from "./screens/Receive";
 import { Onboarding } from "./screens/Onboarding";
 import { Unlock } from "./screens/Unlock";
+import { Approve } from "./screens/Approve";
 
-export type Screen = "onboarding" | "unlock" | "home" | "send" | "receive";
+export type Screen = "onboarding" | "unlock" | "home" | "send" | "receive" | "approve";
 
 interface ActivityItem {
   id: string;
@@ -49,6 +50,13 @@ export function App() {
   // Report user activity for auto-lock timer
   const reportActivity = useCallback(() => {
     chrome.runtime.sendMessage({ type: "ACTIVITY" });
+  }, []);
+
+  // Check for pending dApp approvals on mount
+  useEffect(() => {
+    chrome.runtime.sendMessage({ type: "GET_PENDING_APPROVAL" }, (res: unknown) => {
+      if (res) setScreen("approve");
+    });
   }, []);
 
   useEffect(() => {
@@ -116,6 +124,8 @@ export function App() {
   }
 
   switch (screen) {
+    case "approve":
+      return <Approve onDone={() => setScreen("home")} />;
     case "send":
       return (
         <Send

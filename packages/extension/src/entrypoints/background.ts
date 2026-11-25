@@ -127,6 +127,29 @@ export default defineBackground(() => {
       case "CLEAR_TEMP_MNEMONIC":
         chrome.storage.session.remove("tempMnemonic");
         return false;
+
+      // ── dApp provider requests (EIP-1193 via content script) ──
+      case "DAPP_REQUEST":
+        handleDappRequest(
+          msg.method as string,
+          msg.params as unknown,
+          msg.origin as string,
+        ).then((result) => sendResponse({ result }))
+          .catch((e: Error) => sendResponse({ error: { code: (e as unknown as Record<string, unknown>).code ?? 4001, message: e.message } }));
+        return true;
+
+      // Popup approves/rejects a pending dApp request
+      case "DAPP_APPROVE":
+        resolvePendingApproval(msg.approvalId as string, true, msg.data as unknown);
+        return false;
+
+      case "DAPP_REJECT":
+        resolvePendingApproval(msg.approvalId as string, false);
+        return false;
+
+      case "GET_PENDING_APPROVAL":
+        sendResponse(getPendingApproval());
+        return false;
     }
   });
 
@@ -642,5 +665,201 @@ async function tryAutoSettle() {
     await setSettling(null);
   } finally {
     settleInProgress = false;
+  }
+}
+
+// ── dApp provider (EIP-6963 / EIP-1193) ──
+
+/** Connected origins — persisted in chrome.storage.local */
+async function getConnectedOrigins(): Promise<Set<string>> {
+  const { connectedOrigins } = await chrome.storage.local.get("connectedOrigins");
+  return new Set(connectedOrigins ?? []);
+}
+
+async function saveConnectedOrigins(origins: Set<string>) {
+  await chrome.storage.local.set({ connectedOrigins: [...origins] });
+}
+
+/** Pending approval — opened as a popup window for user to approve/reject */
+interface PendingApproval {
+  id: string;
+  method: string;
+  params: unknown;
+  origin: string;
+  resolve: (value: unknown) => void;
+  reject: (error: Error) => void;
+}
+
+let pendingApproval: PendingApproval | null = null;
+
+function getPendingApproval() {
+  if (!pendingApproval) return null;
+  return {
+    id: pendingApproval.id,
+    method: pendingApproval.method,
+    params: pendingApproval.params,
+    origin: pendingApproval.origin,
+  };
+}
+
+function resolvePendingApproval(approvalId: string, approved: boolean, data?: unknown) {
+  if (!pendingApproval || pendingApproval.id !== approvalId) return;
+  if (approved) {
+    pendingApproval.resolve(data);
+  } else {
+    const err = new Error("User rejected the request");
+    (err as unknown as Record<string, unknown>).code = 4001;
+    pendingApproval.reject(err);
+  }
+  pendingApproval = null;
+}
+
+async function requestApproval(method: string, params: unknown, origin: string): Promise<unknown> {
+  if (pendingApproval) {
+    throw Object.assign(new Error("Another request is pending"), { code: -32002 });
+  }
+
+  return new Promise((resolve, reject) => {
+    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    pendingApproval = { id, method, params, origin, resolve, reject };
+
+    // Open the popup for user approval
+    chrome.action.openPopup().catch(() => {
+      // If openPopup fails (e.g., user has popup pinned), try a window
+      chrome.windows.create({
+        url: chrome.runtime.getURL("popup.html"),
+        type: "popup",
+        width: 400,
+        height: 600,
+        focused: true,
+      });
+    });
+  });
+}
+
+/** Handle a dApp JSON-RPC request from the content script */
+async function handleDappRequest(
+  method: string,
+  params: unknown,
+  origin: string,
+): Promise<unknown> {
+  const { addresses } = await chrome.storage.local.get("addresses");
+  const { aesKey } = await chrome.storage.session.get("aesKey");
+  const isUnlocked = !!aesKey;
+  const eoaAddress = addresses?.eoa;
+
+  switch (method) {
+    case "eth_requestAccounts": {
+      if (!isUnlocked || !eoaAddress) {
+        throw Object.assign(new Error("Wallet is locked"), { code: 4100 });
+      }
+      const connected = await getConnectedOrigins();
+      if (connected.has(origin)) {
+        return [eoaAddress];
+      }
+      // Request user approval to connect
+      await requestApproval("eth_requestAccounts", { origin }, origin);
+      connected.add(origin);
+      await saveConnectedOrigins(connected);
+      return [eoaAddress];
+    }
+
+    case "eth_accounts": {
+      if (!isUnlocked || !eoaAddress) return [];
+      const connected = await getConnectedOrigins();
+      return connected.has(origin) ? [eoaAddress] : [];
+    }
+
+    case "eth_chainId":
+      return "0xb09df"; // Radius: 723487
+
+    case "net_version":
+      return "723487";
+
+    case "personal_sign": {
+      if (!isUnlocked || !eoaAddress) {
+        throw Object.assign(new Error("Wallet is locked"), { code: 4100 });
+      }
+      const connected = await getConnectedOrigins();
+      if (!connected.has(origin)) {
+        throw Object.assign(new Error("Not connected"), { code: 4100 });
+      }
+      const [message] = params as [string, string];
+      // Request user approval
+      await requestApproval("personal_sign", { message, origin }, origin);
+      // Sign the message
+      const keys = await getUnlockedKeys();
+      try {
+        const { privateKeyToAccount } = await import("viem/accounts");
+        const account = privateKeyToAccount(keys.evmPrivateKeyHex);
+        const hexMsg = message.startsWith("0x") ? message : `0x${Buffer.from(message).toString("hex")}`;
+        const sig = await account.signMessage({ message: { raw: hexMsg as `0x${string}` } });
+        return sig;
+      } finally {
+        zeroKeys(keys);
+      }
+    }
+
+    case "eth_signTypedData_v4": {
+      if (!isUnlocked || !eoaAddress) {
+        throw Object.assign(new Error("Wallet is locked"), { code: 4100 });
+      }
+      const connected = await getConnectedOrigins();
+      if (!connected.has(origin)) {
+        throw Object.assign(new Error("Not connected"), { code: 4100 });
+      }
+      const [, typedDataJson] = params as [string, string];
+      const typedData = JSON.parse(typedDataJson);
+      await requestApproval("eth_signTypedData_v4", { typedData, origin }, origin);
+      const keys = await getUnlockedKeys();
+      try {
+        const { privateKeyToAccount } = await import("viem/accounts");
+        const account = privateKeyToAccount(keys.evmPrivateKeyHex);
+        const sig = await account.signTypedData({
+          domain: typedData.domain,
+          types: typedData.types,
+          primaryType: typedData.primaryType,
+          message: typedData.message,
+        });
+        return sig;
+      } finally {
+        zeroKeys(keys);
+      }
+    }
+
+    case "wallet_switchEthereumChain": {
+      const [{ chainId }] = params as [{ chainId: string }];
+      if (chainId !== "0xb09df") {
+        throw Object.assign(new Error("Simple only supports Radius (chainId 723487)"), { code: 4902 });
+      }
+      return null;
+    }
+
+    case "wallet_addEthereumChain": {
+      throw Object.assign(new Error("Simple only supports Radius"), { code: 4902 });
+    }
+
+    // Read-only RPC methods — proxy to Radius
+    case "eth_blockNumber":
+    case "eth_getBalance":
+    case "eth_getCode":
+    case "eth_getTransactionCount":
+    case "eth_getTransactionByHash":
+    case "eth_getTransactionReceipt":
+    case "eth_call":
+    case "eth_estimateGas":
+    case "eth_gasPrice": {
+      const res = await fetch("https://rpc.radiustech.xyz", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ jsonrpc: "2.0", method, params, id: 1 }),
+      });
+      const json = await res.json() as { result?: unknown; error?: { message: string; code: number } };
+      if (json.error) throw Object.assign(new Error(json.error.message), { code: json.error.code });
+      return json.result;
+    }
+
+    default:
+      throw Object.assign(new Error(`Unsupported method: ${method}`), { code: 4200 });
   }
 }
