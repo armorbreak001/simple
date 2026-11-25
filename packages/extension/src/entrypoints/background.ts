@@ -113,17 +113,9 @@ export default defineBackground(() => {
         resetAutoLockTimer();
         return false;
 
-      case "ADD_ACCOUNT":
-        handleAddAccount().then(sendResponse).catch((e: Error) =>
-          sendResponse({ ok: false, error: e.message }),
-        );
-        return true;
-
-      case "SWITCH_ACCOUNT":
-        handleSwitchAccount(msg.index as number).then(sendResponse).catch((e: Error) =>
-          sendResponse({ ok: false, error: e.message }),
-        );
-        return true;
+      case "POPUP_OPENED":
+        chrome.action.setBadgeText({ text: "" });
+        return false;
 
       case "UPGRADE_PASSWORD":
         handleUpgradePassword(msg.oldPassword as string, msg.newPassword as string).then(sendResponse).catch((e: Error) =>
@@ -234,8 +226,6 @@ async function handleCreateWallet(password: string) {
 
     await chrome.storage.local.set({
       vault,
-      accounts: [{ index: 0, addresses }],
-      activeIndex: 0,
       addresses,
       balance: "0.00",
     });
@@ -277,8 +267,6 @@ async function handleImportWallet(mnemonic: string, password: string) {
 
     await chrome.storage.local.set({
       vault,
-      accounts: [{ index: 0, addresses }],
-      activeIndex: 0,
       addresses,
       balance: "0.00",
     });
@@ -309,7 +297,7 @@ async function handleUnlock(password: string) {
   const decision = canAttempt(lockout, Date.now());
 
   if (decision.wipe) {
-    await chrome.storage.local.remove(["vault", "balance", "addresses", "accounts", "activeIndex", "activity", "settling", "pendingSettle", "pendingSend", "lockout"]);
+    await chrome.storage.local.remove(["vault", "balance", "addresses", "activity", "settling", "pendingSettle", "pendingSend", "lockout"]);
     await chrome.storage.session.remove("aesKey");
     setSignedFetchConfig(null);
     return { ok: false, error: "Too many failed attempts. Wallet wiped for security." };
@@ -346,7 +334,7 @@ async function handleUnlock(password: string) {
     await setLockout(newLockout);
 
     if (newLockout.fails >= 10) {
-      await chrome.storage.local.remove(["vault", "balance", "addresses", "accounts", "activeIndex", "activity", "settling", "pendingSettle", "pendingSend", "lockout"]);
+      await chrome.storage.local.remove(["vault", "balance", "addresses", "activity", "settling", "pendingSettle", "pendingSend", "lockout"]);
       await chrome.storage.session.remove("aesKey");
       setSignedFetchConfig(null);
       return { ok: false, error: "Too many failed attempts. Wallet wiped for security." };
@@ -366,12 +354,10 @@ async function handleLock() {
 
 // ── GET_STATE ──
 async function handleGetState() {
-  const { vault, balance, addresses, accounts, activeIndex, activity, settling, pendingSend } = await chrome.storage.local.get([
+  const { vault, balance, addresses, activity, settling, pendingSend } = await chrome.storage.local.get([
     "vault",
     "balance",
     "addresses",
-    "accounts",
-    "activeIndex",
     "activity",
     "settling",
     "pendingSend",
@@ -379,7 +365,7 @@ async function handleGetState() {
 
   const validVault = vault && typeof vault.ct === "string";
   if (vault && !validVault) {
-    await chrome.storage.local.remove(["vault", "balance", "addresses", "accounts", "activeIndex"]);
+    await chrome.storage.local.remove(["vault", "balance", "addresses"]);
   }
 
   const { aesKey } = await chrome.storage.session.get("aesKey");
@@ -388,8 +374,6 @@ async function handleGetState() {
     isUnlocked: !!aesKey,
     balance: validVault ? (balance ?? "0.00") : "0.00",
     addresses: validVault ? (addresses ?? null) : null,
-    accounts: validVault ? (accounts ?? []) : [],
-    activeIndex: validVault ? (activeIndex ?? 0) : 0,
     activity: validVault ? (activity ?? []) : [],
     settling: validVault ? (settling ?? null) : null,
     pendingSend: validVault ? (pendingSend ?? null) : null,
@@ -400,51 +384,6 @@ async function handleGetState() {
 async function handleGetActivity() {
   const { activity } = await chrome.storage.local.get("activity");
   return { ok: true, activity: activity ?? [] };
-}
-
-// ── ADD_ACCOUNT ──
-async function handleAddAccount() {
-  const { aesKey } = await chrome.storage.session.get("aesKey");
-  if (!aesKey) return { ok: false, error: "Wallet is locked" };
-
-  const { vault, accounts } = (await chrome.storage.local.get(["vault", "accounts"])) as {
-    vault: VaultCiphertext;
-    accounts?: { index: number; addresses: unknown }[];
-  };
-  const mnemonic = await decryptVaultWithKey(vault, aesKey);
-  const existing = accounts ?? [];
-  const nextIndex = existing.length > 0 ? Math.max(...existing.map((a) => a.index)) + 1 : 1;
-
-  const keys = deriveKeys(mnemonic, nextIndex);
-  try {
-    const addresses = await deriveAddresses(keys.evmPrivateKeyHex);
-    const updated = [...existing, { index: nextIndex, addresses }];
-    await chrome.storage.local.set({
-      accounts: updated,
-      activeIndex: nextIndex,
-      addresses,
-    });
-    pollBalance();
-    return { ok: true, index: nextIndex, addresses };
-  } finally {
-    zeroKeys(keys);
-  }
-}
-
-// ── SWITCH_ACCOUNT ──
-async function handleSwitchAccount(index: number) {
-  const { accounts } = (await chrome.storage.local.get("accounts")) as {
-    accounts?: { index: number; addresses: unknown }[];
-  };
-  const account = (accounts ?? []).find((a) => a.index === index);
-  if (!account) return { ok: false, error: "Account not found" };
-
-  await chrome.storage.local.set({ activeIndex: index, addresses: account.addresses });
-  consolidationSkippedForAddress = null; // Reset on account switch
-  baseSettleSkippedForAddress = null;
-  pollBalance();
-  pollActivity();
-  return { ok: true };
 }
 
 // ── UPGRADE_PASSWORD ──
@@ -538,6 +477,16 @@ async function pollActivity() {
       addresses.eoa,
       cachedActivity ?? [],
     );
+    // Check for new receives the user hasn't seen
+    const prevIds = new Set((cachedActivity ?? []).map((i: { id: string }) => i.id));
+    const newReceives = items.filter(
+      (i: { id: string; type: string }) => i.type === "receive" && !prevIds.has(i.id),
+    );
+    if (newReceives.length > 0 && prevIds.size > 0) {
+      chrome.action.setBadgeBackgroundColor({ color: "#16a34a" }); // green-600
+      chrome.action.setBadgeText({ text: "●" });
+    }
+
     await chrome.storage.local.set({ activity: items });
   } catch (e) {
     const err = e instanceof Error ? e.message : String(e);

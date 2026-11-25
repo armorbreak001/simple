@@ -24,8 +24,6 @@ interface AppState {
   isUnlocked: boolean;
   balance: string;
   addresses: { radius: string; base: string; eoa: string } | null;
-  accounts: { index: number; addresses: unknown }[];
-  activeIndex: number;
   activity: ActivityItem[];
   settling: string | null;
   pendingSend: { userOpHash: string; to: string; amount: string } | null;
@@ -57,6 +55,7 @@ export function App() {
     refreshState();
     refreshBalance();
     reportActivity();
+    chrome.runtime.sendMessage({ type: "POPUP_OPENED" });
 
     const listener = (changes: Record<string, chrome.storage.StorageChange>) => {
       if (changes.balance || changes.activity || changes.settling || changes.pendingSend) {
@@ -136,8 +135,6 @@ export function App() {
           balance={state.balance}
           activity={state.activity ?? []}
           settling={state.settling}
-          accounts={state.accounts ?? []}
-          activeIndex={state.activeIndex ?? 0}
           onNavigate={setScreen}
           onRefresh={refreshBalance}
           onLock={() => {

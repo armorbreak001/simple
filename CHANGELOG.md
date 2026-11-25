@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.3.1 — 2026-11-25
+
+### Single account
+- **Removed multi-account support entirely.** No account switcher, no ADD_ACCOUNT/SWITCH_ACCOUNT handlers, no `accounts[]` array, no `activeIndex`. One wallet, one balance — like Apple Cash.
+- Home screen header: just the $ logo and lock button.
+
+### Extension badge
+- **Green dot on new funds.** When new incoming transactions are detected that the user hasn't seen, a green `●` appears on the extension icon.
+- Badge clears when the popup opens.
+
+### Factory fix
+- **Custom Radius factory with on-chain address query.** The permissionless default factory has no code on Radius. Now queries `factory.getAddress()` on-chain and passes the result explicitly.
+- **Address repair on unlock.** Stale SA addresses from old code are automatically corrected when the wallet is unlocked.
+
 ## 0.3.0 — 2026-11-25
 
 ### Production audit — pixel-perfect pass

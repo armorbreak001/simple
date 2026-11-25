@@ -201,6 +201,18 @@ The UI should look like it ships from Teenage Engineering. Wildly simple. No exc
 - UI renders it as "Processing deposit…" with a spinner.
 - Never include chain names, token symbols, or dollar amounts in the settling message.
 
+### Single account — no multi-account
+- Simple has ONE account, like Apple Cash. You don't have 5 Apple Cash balances.
+- No account switcher, no "Add Account", no `accounts[]` array, no `activeIndex`.
+- Storage: just `vault` + `addresses` + `balance` + `activity` + `settling`.
+- If multi-account is ever needed, it's a redesign — not a feature toggle.
+
+### Extension badge for new funds
+- When `pollActivity` detects new incoming transactions the user hasn't seen, it sets a green badge dot (`●`) on the extension icon via `chrome.action.setBadgeText`.
+- Badge clears when the user opens the popup (`POPUP_OPENED` message).
+- Only fires when there's existing cached activity (prevents badge on first load).
+- Badge color: `#16a34a` (green-600).
+
 ## Smart contract capabilities (verified on-chain, 2026-11-25)
 
 ### SBC on Radius — `0x33ad9e4BD16B69B5BFdED37D8B5D9fF9aba014Fb`

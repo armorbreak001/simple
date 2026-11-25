@@ -1,5 +1,4 @@
-import { useState, useCallback } from "react";
-import { ArrowUp, ArrowDown, ArrowDownLeft, ArrowUpRight, ChevronDown, Plus, Lock } from "lucide-react";
+import { ArrowUp, ArrowDown, ArrowDownLeft, ArrowUpRight, Lock } from "lucide-react";
 import type { Screen } from "../App";
 
 interface ActivityItem {
@@ -12,11 +11,6 @@ interface ActivityItem {
   timestamp: string;
   detailUrl: string;
   asset: string;
-}
-
-interface AccountInfo {
-  index: number;
-  addresses: { radius?: string; eoa?: string };
 }
 
 function truncate(addr: string): string {
@@ -46,8 +40,6 @@ export function Home({
   balance,
   activity,
   settling,
-  accounts,
-  activeIndex,
   onNavigate,
   onRefresh,
   onLock,
@@ -55,67 +47,15 @@ export function Home({
   balance: string;
   activity: ActivityItem[];
   settling: string | null;
-  accounts: AccountInfo[];
-  activeIndex: number;
   onNavigate: (s: Screen) => void;
   onRefresh: () => void;
   onLock: () => void;
 }) {
-  const [showAccountMenu, setShowAccountMenu] = useState(false);
-
-  const switchAccount = useCallback((index: number) => {
-    setShowAccountMenu(false);
-    chrome.runtime.sendMessage({ type: "SWITCH_ACCOUNT", index });
-  }, []);
-
-  const addAccount = useCallback(() => {
-    setShowAccountMenu(false);
-    chrome.runtime.sendMessage(
-      { type: "ADD_ACCOUNT" },
-      () => { /* state refresh handled by storage listener */ },
-    );
-  }, []);
   return (
     <div className="flex flex-col h-screen">
-      {/* Header with account switcher and lock */}
+      {/* Header — just the $ logo and lock */}
       <div className="px-6 pt-5 pb-2 flex items-center justify-between">
-        <div className="relative">
-          <button
-            onClick={() => setShowAccountMenu(!showAccountMenu)}
-            className="flex items-center gap-1.5 text-sm font-medium text-text-secondary hover:text-text-primary transition-colors"
-          >
-            Account {activeIndex + 1}
-            <ChevronDown size={14} />
-          </button>
-          {showAccountMenu && (
-            <div className="absolute top-8 left-0 z-50 bg-white border border-border rounded-xl shadow-lg py-1 min-w-[160px]">
-              {accounts.map((acct) => (
-                <button
-                  key={acct.index}
-                  onClick={() => switchAccount(acct.index)}
-                  className={`w-full text-left px-4 py-2.5 text-sm hover:bg-gray-50 transition-colors ${
-                    acct.index === activeIndex ? "font-semibold text-accent" : "text-text-primary"
-                  }`}
-                >
-                  Account {acct.index + 1}
-                  {acct.addresses?.eoa && (
-                    <span className="block text-xs text-text-secondary font-mono">
-                      {truncate(acct.addresses.eoa)}
-                    </span>
-                  )}
-                </button>
-              ))}
-              <div className="border-t border-border my-1" />
-              <button
-                onClick={addAccount}
-                className="w-full text-left px-4 py-2.5 text-sm text-text-secondary hover:bg-gray-50 transition-colors flex items-center gap-2"
-              >
-                <Plus size={14} />
-                Add account
-              </button>
-            </div>
-          )}
-        </div>
+        <span className="text-lg font-bold text-accent">$</span>
         <button
           onClick={onLock}
           className="p-2 text-text-secondary hover:text-text-primary transition-colors rounded-lg hover:bg-gray-50"
