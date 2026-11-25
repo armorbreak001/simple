@@ -8,6 +8,7 @@ Everything we've learned, so we don't learn it twice. Updated as we go.
 - **Gas model:** legacy only. `maxFeePerGas` must equal `maxPriorityFeePerGas`. EIP-1559 fields cause failures.
 - **SBC is gas:** EOAs holding SBC can pay gas through Turnstile conversion. About 0.01 SBC converts to 0.0099 RUSD for gas. SBC is effectively the native token for users.
 - **`eth_getBalance` lies:** it returns an inflated number that includes the Turnstile conversion estimate. Use `rad_getBalanceRaw` for real RUSD.
+- **Native RUSD IS value.** Users can send native RUSD transfers to a wallet address (plain value, no calldata). The balance must include both SBC ERC-20 (`balanceOf`) and native RUSD (`rad_getBalanceRaw`, 18 decimals → divide by 10^12 to match SBC's 6 decimals). Both are dollar-pegged 1:1.
 - **`eth_getLogs` range limits:** fails at about 1600 blocks per second. Poll receipts with the bundler's `pimlico_getUserOperationStatus` instead of scanning logs.
 - **EntryPoint is custom:** `0xfA15FF1e8e3a66737fb161e4f9Fa8935daD7B04F`, not the canonical v0.7 address. The canonical one will not work.
 - **SimpleAccount is the right account type.** SBC docs recommend it. Kernel v3.1 on Radius is unverified. Every successful sponsored send used SimpleAccount.
@@ -142,7 +143,7 @@ Sources: Rabby (open source), MetaMask (open source), Phantom (interviews and bu
    - Slippage tolerance → Maximum price change you accept
 4. **Wrong network / disconnected / locked states** each need their own calm UI. Never show a raw error.
 5. **Base App's lesson (2025-2026):** they tried to become a superapp (social feed + mini-programs + wallet). It confused users. They went back to being a wallet. Don't add features that dilute the core value.
-6. **For Simple:** we show dollars, a send button, and a receive QR code. No jargon anywhere the user can see. The chain picker in Receive says "Dollar Network" not "Radius". The only time we mention blockchain is in the help/security page, behind a tap.
+6. **For Simple:** we show dollars, a send button, and a receive QR code. No jargon anywhere the user can see. The Receive chain picker shows only "Base" and "Solana" — no "Radius", no "Dollar Network", no token names. No fee line if fees are $0. No token tickers in instructions. The only time we mention blockchain is in the help/security page, behind a tap.
 
 ### Transaction safety
 
@@ -157,6 +158,145 @@ Sources: Rabby (open source), MetaMask (open source), Phantom (interviews and bu
 3. **Heap snapshots:** an attacker with DevTools access can snapshot the popup's heap and search for secrets. Zero buffers and avoid keeping secrets in React state.
 4. **For Simple:** the seed phrase is shown once at creation, with a copy button that clears the clipboard after 60 seconds. It's never stored in React state — it's rendered from a ref and zeroed immediately after the user dismisses the screen.
 
+## Smart contract capabilities (verified on-chain, 2026-11-25)
+
+### SBC on Radius — `0x33ad9e4BD16B69B5BFdED37D8B5D9fF9aba014Fb`
+- **UUPS proxy.** Bytecode is just a delegatecall forwarder. Never check the proxy bytecode for function selectors — they aren't there.
+- **Implementation:** `0x9f06bc5dfbb9a5938f4337458794fa23f6e9b1b1` (ERC-1967 slot).
+- **Gasless selectors (all in the implementation):**
+  - `permit` (`0xd505accf`) — EIP-2612
+  - `transferWithAuthorization` (`0xe3ee160e`) — EIP-3009
+  - `cancelAuthorization` (`0xd98fce12`)
+  - `receiveWithAuthorization` (`0xef55bec6`)
+  - `nonces` for permit, `authorizationState` for 3009
+- **EIP-712 domain:** `{ name: "Stable Coin", version: "1", chainId: 723487, verifyingContract: 0x33ad9e4BD16B69B5BFdED37D8B5D9fF9aba014Fb }`
+- **Domain separator (verified):** `0xad9d505934aea9cff020dd1fe24aafd01930aed2b6a477d2cd73d55d6f45cc27`
+- **EIP-3009 typed data:** `TransferWithAuthorization(address from, address to, uint256 value, uint256 validAfter, uint256 validBefore, bytes32 nonce)`. Nonce is a random bytes32 (not sequential).
+
+### USDC on Base — `0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913`
+- **Also a UUPS proxy.** Same lesson: selectors are in the implementation.
+- **EIP-2612 permit:** `Permit(address owner, address spender, uint256 value, uint256 nonce, uint256 deadline)`. Nonce is sequential (from `nonces(owner)`).
+- **EIP-712 domain:** `{ name: "USD Coin", version: "2", chainId: 8453, verifyingContract: 0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913 }`
+- **Domain separator (verified):** `0x02fa7265e7c5d81118673727957699e4d68f74cd74b7db77da710fe8a2c7834f`
+
+### SBC on Base — `0xfdcC3dd6671eaB0709A4C0f3F53De9a333d80798`
+- **18 decimals** (12 more than Radius SBC). Always normalize when comparing balances.
+- Raw balance values are ~10^12 times larger than equivalent USDC amounts. Never sort tokens by raw balance — sort by USD amount.
+
+### Base escrow — `0x4F0c8045479DD9163977f3511c11a13D0dD666da`
+- **Not a proxy.** Direct code, ~19KB.
+- **Key functions found (via selector matching):**
+  - `open` (`0xd0955fe2`) — standard ERC-7683 open, requires the swapper to call it
+  - `openFor` (`0x7253868b`) — **gasless ERC-7683**. Third party calls with user's signature
+  - `resolve` (`0xc2edd850`) — read the resolved order
+  - `DOMAIN_SEPARATOR` (`0x3644e515`) — EIP-712, value: `0xdaf475631772e9aeafd3a174906679c80a80b04e6a495aa0dc462d6c6cee33cd`
+- **`openFor` is the key to gasless settlement.** The user signs a GaslessCrossChainOrder off-chain + a permit for the input token. Anyone (the filler, a relay, etc.) submits `openFor` on-chain. The user never needs gas.
+- **Filler:** `0x75770a6c6746D8B5B1C82c149B61B5bBc3dEDDe5` — an EOA (no code), controlled by Brale.
+
+### Radius escrow — `0xd6b99696C2A1363b30B47b850027d38fe177FC55`
+- Used for Radius-origin cross-chain swaps.
+
+### Solana tokens
+- **SBC mint:** `DBAzBUXaLj1qANCseUPZz4sp9F8d2sc78C4vKjhbTGMA`, 9 decimals. Normalize to 6 for USD display.
+- **USDC mint:** `EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v`, 6 decimals. Already in USD scale.
+
+## Relay (simple-relay.brale-net.workers.dev, learned 2026-11-25)
+
+### Radius endpoint (`/rpc/radius`)
+- **Full bundler + paymaster.** Supports `eth_sendUserOperation`, `eth_estimateUserOperationGas`, `pm_getPaymasterStubData`, `pm_getPaymasterData`.
+- **Sponsors SBC transfers and EIP-3009 calls** from SimpleAccounts. Tested and confirmed: consolidation via `transferWithAuthorization` works.
+- **Gas model:** must set `maxFeePerGas == maxPriorityFeePerGas` (legacy gas, see chain behavior).
+
+### Base endpoint (`/rpc/base`)
+- **Full bundler + paymaster.** Supports EntryPoint v0.6 (`0x5FF137D4...`) and v0.7 (`0x0000000071727De22E5E9d8BAf0edAc6f37da032`).
+- **Policy (updated 2026-11-25):** validates calldata against an allowlist of selectors and targets.
+- **Allowed ERC-20 selectors** (on allowlisted tokens):
+  - `transfer` (`a9059cbb`)
+  - `transferFrom` (`23b872dd`)
+  - `approve` (`095ea7b3`)
+  - `transferWithAuthorization` (`e3ee160e`) — EIP-3009
+  - `permit` (`d505accf`) — EIP-2612
+- **Allowed escrow selectors** (on allowlisted escrows):
+  - `open` (`d0955fe2`) — ERC-7683 standard open
+  - `openFor` (`7253868b`) — ERC-7683 gasless open
+- **Allowed token addresses:** SBC on Radius (`0x33ad9e4...`), SBC on Base (`0xfdcC3dd...`), USDC on Base (`0x833589f...`)
+- **Allowed escrow addresses:** Base (`0x4F0c8045...`), Radius (`0xd6b99696...`)
+- **`executeBatch` parsing:** SimpleAccount batch calls (`47e1da2a`) are decoded and each inner call is validated individually.
+- **Auth headers:** All requests must include `X-Simple-Address`, `X-Simple-Timestamp`, `X-Simple-Signature`. The extension patches `globalThis.fetch` with `createSignedFetch` to inject these automatically.
+
+### Auth: signed fetch wrapper
+- **Pattern:** `globalThis.fetch = createSignedFetch(relayUrl, _originalFetch)` at module level in background.ts.
+- **Critical:** pass the original `fetch` as `baseFetch` parameter to avoid infinite recursion. The patched `globalThis.fetch` calls `createSignedFetch` which calls `fetch` → stack overflow if no `baseFetch`.
+- **Signature scheme:** HMAC-SHA256 over `${timestamp}:${url}:${bodyHash}` using the wallet's private key.
+
+## Gasless flows (implemented and verified, 2026-11-25)
+
+### EOA → SA consolidation on Radius (EIP-3009) ✅ WORKING
+1. EOA signs an EIP-712 `TransferWithAuthorization` message off-chain (zero gas).
+2. SA submits a sponsored UserOp calling `transferWithAuthorization(from, to, value, validAfter, validBefore, nonce, v, r, s)` on the SBC token.
+3. Relay paymaster pays gas. The Turnstile never fires. EOA never sends a transaction.
+- **Signature verified on-chain:** a test with the correct domain separator and typed data reverted with "transfer amount exceeds balance" (not "invalid signature"), confirming the crypto is correct.
+- **Random nonces:** EIP-3009 uses `bytes32` random nonces (not sequential). Generate with `crypto.getRandomValues(new Uint8Array(32))`.
+
+### Base → Radius settlement (gasless) ✅ WORKING (USDC confirmed, SBC fixed)
+**Proven on mainnet:** $1.00 USDC settled Base → Radius on 2026-11-25. Tx: `0x045dff26b3c36d92080ea08bc3fda62bccfae9dee5ff99eaad13d2520ba361c0`
+
+**Flow (4-call batch via SimpleAccount on Base):**
+1. Build cross-chain order at swap API with **SA as the swapper** (not EOA) — this is critical because `escrow.open()` checks `msg.sender == order.swapper`.
+2. EOA signs an EIP-2612 permit granting SA allowance over the input token.
+3. SA submits a sponsored UserOp with 4 calls:
+   - `token.permit(EOA→SA)` — set allowance from EOA's signature
+   - `token.transferFrom(EOA→SA)` — pull tokens into SA
+   - `token.approve(escrow)` — let escrow pull from SA
+   - `escrow.open(order)` — open the cross-chain order (`msg.sender == SA == swapper` ✓)
+4. Solver fills the order on Radius within ~5-60 seconds.
+
+**Key learnings from getting this working:**
+- The swap API's `user` field determines `order.swapper`. If the EOA is the user, only the EOA can call `open()`. Since we need the SA to submit the UserOp (for paymaster sponsoring), the SA must be the swapper.
+- Gas limits: `callGasLimit: 500_000n` for the 4-call batch. Lower values revert.
+- The relay must allow `transfer`, `transferFrom`, `approve`, `permit` on tokens AND `open`/`openFor` on escrows.
+- Each token has its own EIP-712 permit domain (see table below). Using the wrong domain produces an invalid signature → revert.
+
+### Display balance = Radius SA only
+- The user sees ONE number: SBC on the Radius SimpleAccount.
+- Deposits on Base, Solana, or the EOA are in-flight — auto-settled in the background.
+- Until settlement completes, unsettled funds are NOT shown in the balance.
+- This keeps the UI dead simple: one balance, in dollars.
+
+### Auto-settle loop
+- `tryAutoSettle` runs every 20 seconds in the background service worker.
+- **Step 1:** Radius EOA→SA consolidation (EIP-3009 `transferWithAuthorization`).
+- **Step 2:** Base→Radius settlement (EIP-2612 permit + 4-call batch UserOp).
+- **Skip caches:** `consolidationSkippedForAddress` and `baseSettleSkippedForAddress` prevent retry spam when settlement fails. Caches reset on account switch.
+- **Concurrency guard:** `pendingSettle` / `currentSettle` flags prevent overlapping settle attempts.
+
+## Brale Network API (brale.network, learned 2026-11-25)
+
+- **Activity endpoint:** `GET https://brale.network/api/wallet/{type}/{address}` where type is `radius`, `base`, or `solana`.
+- **Response:** JSON array of transfer objects with fields: `type`, `amount`, `symbol`, `from`, `to`, `hash`, `timestamp`, `transferType` (e.g. `"radius"`, `"base"`, `"solana"`).
+- **CORS:** Returns `Access-Control-Allow-Origin: *` — callable from extension background scripts.
+- **Rate limit:** ~5 requests per 47 seconds. Aggressive polling will get throttled.
+- **Address format:** EVM addresses should be lowercased. Solana addresses are base58 — do NOT lowercase them.
+- **Host permissions required:** `https://brale.network/*` must be in the extension manifest's `host_permissions`.
+
+## Solana integration (learned 2026-11-25)
+
+### SPL token balance reading
+- **No `@solana/web3.js` dependency needed.** Use direct JSON-RPC to `https://api.mainnet-beta.solana.com`.
+- **Method:** `getTokenAccountsByOwner` with `{ programId: "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA" }`, encoding `"jsonParsed"`.
+- **Response:** array of token accounts, each with `account.data.parsed.info.mint` and `account.data.parsed.info.tokenAmount.uiAmount`.
+- **Filter by known mints** (SBC, USDC) and normalize all to 6-decimal USD.
+
+### Solana address derivation
+- Derived from the same vault as EVM keys. Stored in `chrome.storage.local` as `addresses.solana`.
+- **Repair mechanism:** `repairAddresses()` in background.ts re-derives Solana address from vault if missing (handles wallets created before Solana support was added). Runs on startup and after unlock.
+
+### Cross-chain limitations
+- **stablecoin.xyz Solana-origin swaps return 404.** The `/api/xchain/evm-origin/open/build` endpoint only supports EVM-origin chains.
+  - ✅ Supported: Radius→Solana, Base→Solana, Base→Radius, Radius→Base
+  - ❌ NOT supported: Solana→Radius, Solana→Base
+- **Consequence:** tokens received on Solana can't be auto-settled to Radius. They stay on Solana.
+
 ## Mistakes we made (so we don't repeat them)
 
 1. **Checked `body.ok` instead of `resp.ok`** for swap API calls. The API doesn't return an `ok` field. Cost: leg 1 of the round trip appeared to fail when it had already submitted.
@@ -167,3 +307,18 @@ Sources: Rabby (open source), MetaMask (open source), Phantom (interviews and bu
 6. **Tried to use `bs58` ESM default export.** It doesn't have one. Store Solana secrets as JSON byte arrays.
 7. **Didn't fund the paymaster deposit** before testing sponsored sends. Every send failed with `AA31`.
 8. **Sized a test at 0.01 SBC** and got a 1.39x quote from the DEX. The venue has a minimum-size artifact. Test at 0.1+ SBC.
+9. **Checked proxy bytecode for function selectors.** UUPS proxies delegate everything to the implementation. The proxy's own bytecode contains none of the token's selectors. The old code said "SBC doesn't support EIP-3009" because it looked at the wrong contract. Always check the implementation.
+10. **Sorted tokens by raw balance instead of USD amount.** SBC on Base has 18 decimals; USDC has 6. A $0.25 SBC balance has raw value 250000000000000000, which sorts above $1.00 USDC (raw 1000000). Always sort by normalized USD amount.
+11. **Didn't add `host_permissions` for external APIs.** The extension couldn't reach `brale.network` or the relay Worker until we added `host_permissions` to `wxt.config.ts`. Chrome MV3 requires explicit host permissions for fetch from service workers.
+12. **Assumed stored addresses always have all fields.** Wallets created before Solana support was added didn't have an `addresses.solana` field. The Receive screen showed "Loading..." forever. Fix: `repairAddresses()` backfills on startup.
+13. **No skip cache for failed settlement.** `tryAutoSettle` runs every 20 seconds. Without a skip cache, the same failing operation (consolidation or Base settle) retries endlessly, spamming the console and wasting RPC calls. Always cache failures per-address.
+14. **Hardcoded permit domain for USDC only.** The EIP-712 domain `{ name: "USD Coin", version: "2" }` is correct for USDC on Base, but SBC on Base uses `{ name: "Stable Coin", version: "1" }`. When settling SBC, the wrong domain produced an invalid permit signature → revert. Always look up the correct EIP-712 domain per token.
+15. **callGasLimit too low for 4-call batch with 18-decimal tokens.** The 4-call settle batch (permit+transferFrom+approve+escrow.open) used 500k callGasLimit. USDC (6 decimals) succeeded, but SBC (18 decimals) reverted with empty revert data (`0x`) — the hallmark of out-of-gas. Total tx gas was 641k, meaning the inner call consumed all 500k before finishing. Fix: bump callGasLimit to 800k. Lesson: empty revert data always means OOG.
+
+### EIP-712 permit domains (Base)
+| Token | Address | Domain name | Version | Decimals |
+|-------|---------|------------|---------|----------|
+| USDC  | `0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913` | "USD Coin" | "2" | 6 |
+| SBC   | `0xfdcC3dd6671eaB0709A4C0f3F53De9a333d80798` | "Stable Coin" | "1" | 18 |
+
+Both tokens expose `eip712Domain()` (ERC-5267) for runtime discovery of domain parameters. Use this for any new token.

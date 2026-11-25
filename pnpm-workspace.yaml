@@ -7,3 +7,4 @@ allowBuilds:
   esbuild: true
   spawn-sync: true
   utf-8-validate: true
+  workerd: true

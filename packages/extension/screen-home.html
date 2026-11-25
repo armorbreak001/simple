@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<style>
+  :root { --accent: #22c55e; --text: #171717; --text-sec: #737373; --surface: #fafaf8; --border: #e5e5e5; }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { font-family: system-ui, -apple-system, sans-serif; color: var(--text); width: 360px; min-height: 540px; display: flex; flex-direction: column; -webkit-font-smoothing: antialiased; }
+  .header { padding: 24px 24px 8px; }
+  .header p { font-size: 14px; color: var(--text-sec); font-weight: 500; }
+  .balance { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 0 24px; margin-top: -48px; }
+  .balance span { font-size: 48px; font-weight: 600; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+  .actions { padding: 0 24px 32px; display: flex; gap: 12px; }
+  .btn-dark { flex: 1; display: flex; align-items: center; justify-content: center; gap: 8px; padding: 14px; background: var(--text); color: #fff; border: none; border-radius: 12px; font-size: 16px; font-weight: 500; cursor: pointer; }
+  .btn-light { flex: 1; display: flex; align-items: center; justify-content: center; gap: 8px; padding: 14px; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; font-size: 16px; font-weight: 500; cursor: pointer; color: var(--text); }
+  .arrow { width: 18px; height: 18px; stroke: currentColor; stroke-width: 2.5; fill: none; }
+  .activity { border-top: 1px solid var(--border); padding: 16px 24px 24px; }
+  .activity-label { font-size: 14px; font-weight: 500; color: var(--text-sec); margin-bottom: 12px; }
+  .empty { text-align: center; padding: 24px 0; }
+  .empty p { font-size: 14px; color: var(--text-sec); }
+  .empty .sub { font-size: 12px; color: rgba(115,115,115,0.6); margin-top: 4px; }
+</style>
+</head>
+<body>
+  <div class="header"><p>Your balance</p></div>
+  <div class="balance"><span>$0.00</span></div>
+  <div class="actions">
+    <button class="btn-dark">
+      <svg class="arrow" viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      Send
+    </button>
+    <button class="btn-light">
+      <svg class="arrow" viewBox="0 0 24 24"><path d="M12 5v14M19 12l-7 7-7-7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      Receive
+    </button>
+  </div>
+  <div class="activity">
+    <p class="activity-label">Activity</p>
+    <div class="empty">
+      <p>No transactions yet</p>
+      <p class="sub">Receive some dollars to get started</p>
+    </div>
+  </div>
+</body>
+</html>

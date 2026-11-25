@@ -6,26 +6,60 @@ Simple is a Chrome/Brave browser extension that lets normal people hold, send, a
 
 ## What it does
 
-- **Hold dollars** — your balance shows as `$124.50`, not tokens or chains
+- **Hold dollars** — your balance shows as `$1.22`, not tokens or chains
 - **Send for free** — type an amount, paste an address, done. Fee: $0.00
-- **Receive from anywhere** — Base, Solana, or the Dollar Network. Send USDC, SBC, cfUSD, or USDGLO and it auto-converts to your dollar balance
+- **Receive from anywhere** — Base or the Dollar Network. Send USDC, SBC, cfUSD, or USDGLO and it auto-converts to your dollar balance
+- **Fully gasless** — the EOA never needs ETH or rUSD. Every transaction uses sponsored UserOps through the relay paymaster
 - **Self-custody** — your keys live on your device, encrypted with Touch ID or a password. Simple never has access to your money
 
 ## Status
 
-**Early build.** The extension scaffold is working (WXT MV3 + React + Tailwind). The core transaction flows are proven on mainnet with test scripts. The UI is placeholder — wallet creation, balance polling, and real sends are next.
+**v0.2.0 — gasless settlement working on mainnet.** The extension creates wallets, shows a dollar balance (SBC on Radius), sends for free, and auto-settles deposits from Base → Radius. USDC settlement proven on mainnet. The relay Worker enforces calldata policy with auth headers.
 
 See `BRAIN.md` for everything we've learned and `CHANGELOG.md` for what's changed.
+
+## How it works
+
+One balance. One number. Dollars.
+
+Deposits land on Base (USDC, SBC) or Radius (SBC). The extension auto-settles everything to SBC on the Radius SimpleAccount — the only balance the user sees. Settlement happens in the background; unsettled funds are not displayed.
+
+### Gasless architecture
+
+The wallet's EOA never sends a raw transaction. Everything flows through SimpleAccount UserOps sponsored by the paymaster:
+
+| Flow | Mechanism | Status |
+|------|-----------|--------|
+| **Send** (Radius) | SA UserOp → SBC.transfer | ✅ Working |
+| **EOA→SA consolidation** (Radius) | EIP-3009 TransferWithAuthorization, signed off-chain | ✅ Working |
+| **Base→Radius settlement** | EIP-2612 permit + 4-call batch UserOp (permit→transferFrom→approve→escrow.open) | ✅ Working |
+| **Solana receive** | Display address, manual send | ✅ Address shown (no auto-settle — swap API doesn't support Solana-origin) |
+
+### Settlement flow (Base → Radius)
+
+```
+EOA on Base holds USDC/SBC
+  │
+  ├─ EOA signs EIP-2612 permit (off-chain, zero gas)
+  │
+  └─ SA submits sponsored UserOp with 4 calls:
+       1. token.permit(EOA→SA)        — set allowance
+       2. token.transferFrom(EOA→SA)  — pull tokens into SA
+       3. token.approve(escrow)       — approve escrow
+       4. escrow.open(order)          — open cross-chain order
+                                        (msg.sender == SA == swapper ✓)
+  │
+  └─ Solver fills on Radius (~5-60s) → SBC arrives in SA
+```
 
 ## Project structure
 
 ```
 packages/
-  core/       Chain config, vault crypto, UserOp builders
+  core/       Chain config, vault, balance, send, settle, history
   extension/  WXT MV3 Chrome extension (React + Tailwind)
 workers/
-  relay/      Cloudflare Worker paymaster proxy (not started)
-spikes/       Mainnet test scripts and evidence
+  relay/      Cloudflare Worker — bundler/paymaster proxy with calldata policy
 ```
 
 ## Development
@@ -41,15 +75,15 @@ Load the built extension in Chrome: `chrome://extensions` → Developer mode →
 ## Architecture
 
 - **Home chain:** Radius (id 723487). The dollar balance is SBC there (6 decimals).
-- **Sends:** SimpleAccount UserOps, sponsored by the SBC paymaster through a Cloudflare relay Worker. Users pay nothing.
-- **Receives:** deposits on Base, Solana, or Radius are auto-swapped to SBC on Radius through the swap venue (swap.stablecoin.xyz). The venue pays swap gas.
+- **Sends:** SimpleAccount UserOps, sponsored by the SBC paymaster through the relay Worker. Users pay nothing.
+- **Receives:** deposits on Base or Radius are auto-settled to SBC on Radius via the swap venue (swap.stablecoin.xyz) and ERC-7683 cross-chain escrow. Solver fills on Radius within ~5-60s.
 - **Keys:** BIP-39 mnemonic → BIP-44 derivation. EVM key at `m/44'/60'/0'/0/0`, Solana at `m/44'/501'/0'/0'`. Encrypted with AES-256-GCM, unlocked via WebAuthn PRF (Touch ID) or password fallback.
-- **Relay:** a Cloudflare Worker holds the paymaster and swap partner keys. The extension never touches them. The Worker inspects calldata and enforces rate limits.
+- **Relay:** Cloudflare Worker at `simple-relay.brale-net.workers.dev`. Proxies bundler/paymaster RPCs with calldata policy enforcement. Validates auth headers on every request. Allows only allowlisted token operations (transfer, transferFrom, approve, permit) and escrow operations (open, openFor).
 
 ## Security
 
 - Keys encrypted at rest, zeroed from memory after signing
 - Paymaster and swap API keys never in the extension, only in Worker secrets
-- Calldata inspection: the relay only sponsors `SBC.transfer` calls
-- Rate limits per wallet and per IP via Durable Objects
+- Calldata inspection: relay validates every UserOp against an allowlist of selectors and target contracts
+- Auth headers (address + timestamp + signature) on every relay request
 - No `window.ethereum` provider — no dapp attack surface in v1

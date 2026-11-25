@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<style>
+  :root { --accent: #22c55e; --text: #171717; --text-sec: #737373; --surface: #fafaf8; --border: #e5e5e5; }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { font-family: system-ui, -apple-system, sans-serif; color: var(--text); width: 360px; min-height: 540px; display: flex; flex-direction: column; -webkit-font-smoothing: antialiased; }
+  .topbar { display: flex; align-items: center; gap: 12px; padding: 16px 16px 8px; }
+  .back { width: 36px; height: 36px; display: flex; align-items: center; justify-content: center; border: none; background: none; cursor: pointer; border-radius: 8px; margin-left: -8px; }
+  .back:hover { background: var(--surface); }
+  .back svg { width: 20px; height: 20px; stroke: var(--text); stroke-width: 2; fill: none; }
+  h1 { font-size: 18px; font-weight: 600; }
+  .form { flex: 1; padding: 24px; display: flex; flex-direction: column; gap: 24px; }
+  label { display: block; font-size: 14px; font-weight: 500; color: var(--text-sec); margin-bottom: 8px; }
+  .amount-wrap { position: relative; }
+  .dollar { position: absolute; left: 16px; top: 50%; transform: translateY(-50%); font-size: 24px; font-weight: 500; color: var(--text-sec); }
+  .amount-input { width: 100%; padding: 16px 16px 16px 40px; font-size: 24px; font-weight: 500; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; outline: none; font-variant-numeric: tabular-nums; font-family: inherit; }
+  .amount-input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(34,197,94,0.15); }
+  .addr-input { width: 100%; padding: 14px 16px; font-size: 14px; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; outline: none; font-family: ui-monospace, monospace; }
+  .addr-input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(34,197,94,0.15); }
+  .fee { display: flex; justify-content: space-between; padding: 0 4px; }
+  .fee span:first-child { font-size: 14px; color: var(--text-sec); }
+  .fee span:last-child { font-size: 14px; font-weight: 500; color: var(--accent); }
+  .bottom { padding: 0 24px 32px; }
+  .btn { width: 100%; padding: 14px; background: var(--text); color: #fff; border: none; border-radius: 12px; font-size: 16px; font-weight: 500; cursor: pointer; opacity: 0.4; }
+</style>
+</head>
+<body>
+  <div class="topbar">
+    <button class="back"><svg viewBox="0 0 24 24"><path d="M19 12H5M12 19l-7-7 7-7" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+    <h1>Send</h1>
+  </div>
+  <div class="form">
+    <div>
+      <label>Amount</label>
+      <div class="amount-wrap">
+        <span class="dollar">$</span>
+        <input class="amount-input" type="text" placeholder="0.00" value="25.00" />
+      </div>
+    </div>
+    <div>
+      <label>To</label>
+      <input class="addr-input" type="text" placeholder="Wallet address" value="0x5cfD7E4E...9Ae7" />
+    </div>
+    <div class="fee">
+      <span>Fee</span>
+      <span>$0.00</span>
+    </div>
+  </div>
+  <div class="bottom">
+    <button class="btn" style="opacity:1">Send</button>
+  </div>
+</body>
+</html>

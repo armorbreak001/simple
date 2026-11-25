@@ -55,7 +55,4 @@ export const RECEIVE_ASSETS = {
     { symbol: "cfUSD", address: "0x131409B31bF446737dD04353D43DACada544b6fA" as const, decimals: 6 },
     { symbol: "USDGLO", address: "0x4F604735c1cF31399C6E711D5962b2B3E0225AD3" as const, decimals: 18 },
   ],
-  solana: [
-    { symbol: "SBC", mint: "DBAzBUXaLj1qANCseUPZz4sp9F8d2sc78C4vKjhbTGMA", decimals: 9 },
-  ],
 } as const;

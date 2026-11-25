@@ -1,33 +1,76 @@
 # Changelog
 
+## 0.2.0 — 2026-11-25
+
+### Added — gasless settlement (Base → Radius)
+- **Relay policy expansion:** relay Worker now allows `transfer`, `transferFrom`, `approve`, `permit` on allowlisted tokens and `open`/`openFor` on allowlisted escrows. Added `executeBatch` (`47e1da2a`) parsing for SimpleAccount batch UserOps.
+- **ERC-7683 cross-chain settlement:** `settleToRadius()` in `settle.ts` builds a 4-call sponsored UserOp: `permit(EOA→SA)` + `transferFrom(EOA→SA)` + `approve(escrow)` + `escrow.open(order)`. SA is the swapper so `msg.sender == order.swapper` holds.
+- **EIP-3009 consolidation:** `consolidateEoaToSimpleAccount()` gaslessly moves SBC from EOA→SA on Radius via `transferWithAuthorization`.
+- **Auto-settle loop:** background service worker polls every 20s, runs consolidation then Base settlement. Skip caches prevent retry spam on failure.
+- **Relay auth:** all relay requests include `X-Simple-Address`, `X-Simple-Timestamp`, `X-Simple-Signature` headers via `createSignedFetch` global patch.
+- **Per-token EIP-712 permit domains:** `BASE_PERMIT_DOMAINS` lookup table — USDC (`"USD Coin"/"2"`) and SBC (`"Stable Coin"/"1"`).
+
+### Changed
+- **Display balance = Radius SA only.** `getDisplayBalance` reads one number: SBC on the Radius SimpleAccount. Deposits on Base/Solana/EOA are in-flight and not shown until settled. Removed `getTotalBalance`.
+- **callGasLimit bumped to 800k** for the 4-call settle batch. 500k was insufficient for SBC (18 decimals) and caused silent OOG reverts.
+- **Signed fetch recursion fix:** `createSignedFetch` accepts `baseFetch` parameter. Avoids infinite recursion when patching `globalThis.fetch`.
+
+### Proven on mainnet
+- $1.00 USDC settled Base → Radius (tx `0x045dff26...` on Radius). Escrow opened, solver filled in ~30s.
+- Relay deployed with expanded policy: `simple-relay.brale-net.workers.dev`
+
+### Fixed
+- Permit domain mismatch for SBC on Base — was using USDC's domain `("USD Coin"/"2")`, now correctly uses `("Stable Coin"/"1")`.
+- Out-of-gas on 4-call SBC settle batch — empty revert data (`0x`) from 500k callGasLimit exhaustion. Bumped to 800k.
+- `globalThis.fetch` infinite recursion — patched fetch called createSignedFetch which called fetch. Fixed by passing original fetch reference.
+- 401 auth errors on relay — viem transports now use the signed fetch wrapper.
+- Balance sorting by raw value instead of USD — SBC (18 dec) sorted above USDC (6 dec). Now sorts by normalized USD.
+
+## 0.1.0 — 2026-11-24
+
+### Added — real wallet wiring
+- **Vault** (`@simple/core/vault`): BIP-39 12-word mnemonic generation, BIP-44 EVM key derivation (m/44'/60'/0'/0/0), AES-256-GCM encryption with PBKDF2-SHA256 (600k iterations). Encrypt/decrypt round trip, fast unlock via exported AES key.
+- **Accounts** (`@simple/core/accounts`): Counterfactual address derivation for Radius SimpleAccount and Base Kernel v3.1 — no deployment tx needed. `getRadiusAccount()` builds a signing-ready account from a private key.
+- **Balance** (`@simple/core/balance`): Read SBC balanceOf on Radius RPC, format as `$X.XX` at 1:1 peg.
+- **Send** (`@simple/core/send`): Build sponsored SimpleAccount UserOp on Radius — legacy gas, explicit gas limits (proven in spikes), paymaster at api.aa.stablecoin.xyz. Polls for receipt with 60s timeout.
+- **Relay Worker** (`@simple/relay`): Cloudflare Hono Worker. Proxies JSON-RPC to the AA endpoint with the API key server-side. Validates calldata to allow only `SBC.transfer` calls. Method allowlist. CORS for chrome-extension:// origins.
+- **Background service worker** (real): `CREATE_WALLET` → mnemonic + encrypt + derive addresses + store. `UNLOCK` → PBKDF2 decrypt. `LOCK` → clear session. `GET_STATE` → hasWallet/isUnlocked/balance/addresses. `SEND` → decrypt vault, build UserOp, sign, submit. Balance polling every 15s. AES key in `chrome.storage.session` with `TRUSTED_CONTEXTS`.
+- **Onboarding** (3 steps): Welcome → Set password → Save recovery phrase (shown once, 12-word grid with numbers).
+- **Unlock screen**: Password prompt with error state.
+- **Send screen**: Balance hint, 0x address validation, real send via background message, success state.
+- **Receive screen**: Real derived address from storage, QR code, copy button, chain picker (Base/Solana).
+- **Tests**: 16 passing — vault encrypt/decrypt round trip (8), balance formatting (5), mainnet integration: live Radius balance read + address derivation on both chains (3).
+
+### Changed
+- Onboarding button: "Create Wallet" (was "Create Dollar Wallet")
+- Receive chain picker: Base and Solana only (removed "Dollar Network")
+- Removed fee line from Send (fees are $0, no need to show)
+- Removed SBC/token ticker names from all user-facing copy
+- Activity rows use plain English: "From Base", "To 0x…", "In progress"
+- Home screen reads balance from props (pushed from storage), no polling in the component
+
+### Design cleanup
+- No "Dollar Network", no "SBC", no "Radius" in anything users see
+- No fee display anywhere
+- Recovery phrase grid with numbered words
+- "Supported on this network" → "Most stablecoins on this network are accepted"
+
 ## 0.0.1 — 2026-11-24
 
 ### Added
 - Monorepo scaffold: pnpm workspace with `@simple/core` and `@simple/extension`
 - `@simple/core`: chain config for Radius (home), Base (receive), Solana (receive) with token addresses and decimals
 - `@simple/extension`: WXT MV3 Chrome extension with React + Tailwind
-  - Onboarding screen: "A dollar wallet that just works" + Create Dollar Wallet
-  - Home screen: dollar balance, Send and Receive buttons, activity feed
-  - Send screen: dollar amount input, wallet address, `Fee: $0.00`, success confirmation
-  - Receive screen: chain picker (Dollar Network / Base / Solana), QR code, copy address
+  - Onboarding screen, Home screen, Send screen, Receive screen
   - Background service worker with message handlers (placeholder implementations)
 - Simple logo: green circle with white dollar sign, 16/32/48/128px icons
 - `BRAIN.md`: living knowledge base of chain behavior, swap venue mechanics, paymaster patterns, and mistakes
 - `README.md`: project overview, architecture, development instructions
-- `CHANGELOG.md`: this file
 
 ### Proven on mainnet (test scripts in `spikes/`)
 - Sponsored SBC send on Radius from zero-RUSD SimpleAccount (G8)
 - Sponsored SBC and USDC calls on Base from Kernel v3.1 (G9)
 - Cross-chain swaps: Radius→Base, Radius→Solana, Base→Radius (G10)
 - Base gas purchased with SBC (G10)
-- SBC→USDC→SBC round trip on Base, solver pays gas, net loss 0.00001 SBC
+- SBC→USDC→SBC round trip on Base, solver pays gas
 - EOA gas on Radius paid from SBC via Turnstile conversion (G11)
-
-### Not yet implemented
-- Real wallet creation (BIP-39/BIP-44/AES-256-GCM vault)
-- Balance polling from Radius RPC
-- Real send flow (SimpleAccount UserOps through relay)
-- Cloudflare relay Worker
-- Auto-swap engine
-- Agent wallet

@@ -1,0 +1,238 @@
+/**
+ * Transaction history — hybrid approach:
+ *
+ * 1. On-chain: eth_getLogs for SBC Transfer events (last ~16 min window)
+ * 2. Brale Network API: historical data beyond the on-chain window
+ * 3. Local cache: accumulate all discovered txs in chrome.storage
+ *
+ * Detail links point to brale.network for each transaction.
+ */
+import { createPublicClient, http, parseAbiItem, formatUnits, type Hex } from "viem";
+import { base } from "viem/chains";
+import { CHAINS } from "./chains";
+
+export interface ActivityItem {
+  id: string;
+  type: "receive" | "send";
+  amount: string;
+  chain: string;
+  counterparty: string;
+  txHash: string;
+  timestamp: string;
+  detailUrl: string;
+  asset: string;
+}
+
+const SBC_TRANSFER_EVENT = parseAbiItem(
+  "event Transfer(address indexed from, address indexed to, uint256 value)",
+);
+
+const radiusClient = createPublicClient({
+  chain: CHAINS.radius.chain,
+  transport: http(),
+});
+
+const baseClient = createPublicClient({
+  chain: base,
+  transport: http("https://mainnet.base.org"),
+});
+
+// ── On-chain log scanning (Radius) ──
+
+/**
+ * Scan recent SBC Transfer events on Radius for a given address.
+ * Radius eth_getLogs is capped at 1,000,000 block range (~16 min).
+ */
+async function scanRadiusLogs(address: Hex): Promise<ActivityItem[]> {
+  try {
+    const currentBlock = await radiusClient.getBlockNumber();
+    const fromBlock = currentBlock - 900_000n; // ~15 min window (safe under 1M limit)
+
+    const addrLower = address.toLowerCase() as Hex;
+
+    // Transfers TO this address (incoming)
+    const inLogs = await radiusClient.getLogs({
+      address: CHAINS.radius.sbc.address,
+      event: SBC_TRANSFER_EVENT,
+      args: { to: addrLower },
+      fromBlock,
+      toBlock: currentBlock,
+    });
+
+    // Transfers FROM this address (outgoing)
+    const outLogs = await radiusClient.getLogs({
+      address: CHAINS.radius.sbc.address,
+      event: SBC_TRANSFER_EVENT,
+      args: { from: addrLower },
+      fromBlock,
+      toBlock: currentBlock,
+    });
+
+    const items: ActivityItem[] = [];
+
+    for (const log of inLogs) {
+      if (!log.args.from || !log.args.value) continue;
+      items.push({
+        id: log.transactionHash,
+        type: "receive",
+        amount: formatUnits(log.args.value, 6),
+        chain: "radius",
+        counterparty: log.args.from,
+        txHash: log.transactionHash,
+        timestamp: new Date(Number(log.blockNumber)).toISOString(),
+        detailUrl: `https://brale.network/tx/radius/sbc/${log.transactionHash}`,
+        asset: "SBC",
+      });
+    }
+
+    for (const log of outLogs) {
+      if (!log.args.to || !log.args.value) continue;
+      items.push({
+        id: log.transactionHash,
+        type: "send",
+        amount: formatUnits(log.args.value, 6),
+        chain: "radius",
+        counterparty: log.args.to,
+        txHash: log.transactionHash,
+        timestamp: new Date(Number(log.blockNumber)).toISOString(),
+        detailUrl: `https://brale.network/tx/radius/sbc/${log.transactionHash}`,
+        asset: "SBC",
+      });
+    }
+
+    return items;
+  } catch (e) {
+    console.warn("[Simple] Radius log scan failed:", (e as Error).message?.slice(0, 100));
+    return [];
+  }
+}
+
+// ── Brale Network API (historical data, direct fetch) ──
+
+interface BraleWalletResponse {
+  data?: {
+    transactions: {
+      hash: string;
+      transfer_type: string;
+      value_type: string;
+      direction: "in" | "out";
+      amount: string;
+      counterparty: string;
+      block_timestamp: string;
+      detail_url: string;
+    }[];
+  };
+  status?: string;
+  x402Version?: unknown;
+}
+
+/** Rate limiter — space requests at least 20s apart per key */
+const lastFetchTime = new Map<string, number>();
+
+async function fetchBraleActivity(
+  transferType: string,
+  address: string,
+): Promise<ActivityItem[] | null> {
+  const key = `brale:${transferType}:${address}`;
+  const now = Date.now();
+  if (now - (lastFetchTime.get(key) ?? 0) < 20_000) return null;
+  lastFetchTime.set(key, now);
+
+  try {
+    const normalizedAddr = address.toLowerCase();
+    const url = `https://brale.network/api/wallet/${transferType}/${normalizedAddr}`;
+    const res = await fetch(url);
+
+    if (!res.ok || res.status === 202) {
+      if (res.status !== 402) {
+        console.warn(`[Simple] Brale ${transferType}: HTTP ${res.status}`);
+      }
+      return null;
+    }
+
+    const body = (await res.json()) as BraleWalletResponse;
+    if (body.status === "indexing" || body.x402Version) {
+      console.warn(`[Simple] Brale ${transferType}: indexing/x402`);
+      return null;
+    }
+    if (!body.data?.transactions) {
+      console.warn(`[Simple] Brale ${transferType}: no transactions array`);
+      return [];
+    }
+
+    const items = body.data.transactions.map((tx) => ({
+      id: tx.hash,
+      type: tx.direction === "in" ? ("receive" as const) : ("send" as const),
+      amount: parseFloat(tx.amount).toFixed(2),
+      chain: transferType,
+      counterparty: tx.counterparty,
+      txHash: tx.hash,
+      timestamp: tx.block_timestamp,
+      detailUrl: `https://brale.network${tx.detail_url}`,
+      asset: tx.value_type,
+    }));
+
+    console.warn(`[Simple] Brale ${transferType}: ${items.length} items`);
+    return items;
+  } catch (e) {
+    console.warn(`[Simple] Brale fetch failed (${transferType}):`, (e as Error).message?.slice(0, 120));
+    return null;
+  }
+}
+
+// ── Combined activity ──
+
+/**
+ * Fetch recent activity across all sources.
+ * Merges on-chain logs (fresh, last ~16 min) with Brale data (historical)
+ * and previously cached items. Deduplicates by tx hash.
+ */
+export async function getActivity(
+  radiusAddress: Hex,
+  baseAddress?: Hex,
+  previousActivity?: ActivityItem[],
+): Promise<ActivityItem[]> {
+  const all = new Map<string, ActivityItem>();
+
+  // 1. Keep previously cached items
+  if (previousActivity) {
+    for (const item of previousActivity) {
+      all.set(item.id, item);
+    }
+  }
+
+  // 2. Scan on-chain logs (Radius — last ~16 min)
+  const onChainItems = await scanRadiusLogs(radiusAddress);
+  for (const item of onChainItems) {
+    all.set(item.id, item);
+  }
+
+  // 3. Brale API (historical — Radius + Base)
+  const [braleRadius, braleBase] = await Promise.all([
+    fetchBraleActivity("radius", radiusAddress),
+    baseAddress ? fetchBraleActivity("base", baseAddress) : Promise.resolve(null),
+  ]);
+
+  if (braleRadius) {
+    for (const item of braleRadius) all.set(item.id, item);
+  }
+  if (braleBase) {
+    for (const item of braleBase) all.set(item.id, item);
+  }
+
+  // Sort by timestamp descending
+  const sorted = Array.from(all.values()).sort((a, b) => {
+    return new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime();
+  });
+
+  return sorted;
+}
+
+/** @deprecated No longer needed — fetches directly from Brale */
+export function setActivityProxyUrl(_url: string) {}
+
+/** Truncate address for display: 0x1234…5678 */
+export function truncateAddress(addr: string): string {
+  if (addr.length <= 12) return addr;
+  return `${addr.slice(0, 6)}…${addr.slice(-4)}`;
+}

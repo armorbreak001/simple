@@ -6,5 +6,8 @@
     "dev": "pnpm --filter extension dev",
     "build": "pnpm --filter extension build",
     "test": "vitest"
+  },
+  "devDependencies": {
+    "vitest": "^5.1.1"
   }
 }

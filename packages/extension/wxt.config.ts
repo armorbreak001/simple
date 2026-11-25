@@ -6,7 +6,11 @@ export default defineConfig({
   manifest: {
     name: "Simple",
     description: "A friendly dollar wallet",
-    permissions: ["storage"],
+    permissions: ["storage", "alarms"],
+    host_permissions: [
+      "https://brale.network/*",
+      "https://simple-relay.brale-net.workers.dev/*",
+    ],
     action: {
       default_popup: "popup.html",
       default_icon: {
@@ -16,5 +20,17 @@ export default defineConfig({
         "128": "icon/128.png",
       },
     },
+    content_security_policy: {
+      extension_pages: "script-src 'self'; object-src 'none';",
+    },
   },
+  vite: () => ({
+    esbuild: {
+      // Strip console.log/info/debug from production builds (M3 fix).
+      // console.warn and console.error are preserved.
+      pure: process.env.NODE_ENV === "production"
+        ? ["console.log", "console.info", "console.debug"]
+        : undefined,
+    },
+  }),
 });

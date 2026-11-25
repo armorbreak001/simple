@@ -1,60 +1,200 @@
-import { useState } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { ArrowLeft, Check } from "lucide-react";
+import { getAddress, parseUnits } from "viem";
 
-export function Send({ onBack }: { onBack: () => void }) {
+type SendStep = "form" | "review" | "sending" | "sent";
+
+/** EIP-55 checksum validation for mixed-case addresses */
+function validateAddress(raw: string): { valid: boolean; checksummed: string; warning?: string } {
+  if (!/^0x[0-9a-fA-F]{40}$/.test(raw)) {
+    return { valid: false, checksummed: raw };
+  }
+  try {
+    const checksummed = getAddress(raw);
+    // If input was all-lowercase, accept with a warning
+    if (raw === raw.toLowerCase() && raw !== checksummed) {
+      return { valid: true, checksummed, warning: "Address not checksummed" };
+    }
+    // If input was mixed-case but doesn't match checksum, reject
+    if (raw !== raw.toLowerCase() && raw !== checksummed) {
+      return { valid: false, checksummed: raw, warning: "Invalid checksum — verify the address" };
+    }
+    return { valid: true, checksummed };
+  } catch {
+    return { valid: false, checksummed: raw, warning: "Invalid address" };
+  }
+}
+
+/** Compare amounts as BigInt to avoid floating-point rounding errors (M2 fix) */
+function isAmountWithinBalance(amount: string, balance: string): boolean {
+  try {
+    const amountBig = parseUnits(amount, 6);
+    const balanceBig = parseUnits(balance, 6);
+    return amountBig > 0n && amountBig <= balanceBig;
+  } catch {
+    return false;
+  }
+}
+
+export function Send({
+  balance,
+  onBack,
+  onSent,
+}: {
+  balance: string;
+  onBack: () => void;
+  onSent: () => void;
+}) {
+  const [step, setStep] = useState<SendStep>("form");
   const [amount, setAmount] = useState("");
   const [recipient, setRecipient] = useState("");
   const [sending, setSending] = useState(false);
-  const [sent, setSent] = useState(false);
+  const [error, setError] = useState("");
+  const [addressWarning, setAddressWarning] = useState("");
+  const [checksummedAddress, setChecksummedAddress] = useState("");
 
-  const canSend = amount && parseFloat(amount) > 0 && recipient.length > 8;
+  // $100+ delay state
+  const [confirmCountdown, setConfirmCountdown] = useState(0);
 
-  const handleSend = async () => {
-    if (!canSend) return;
+  const addressCheck = validateAddress(recipient);
+
+  const canProceedToReview =
+    amount &&
+    isAmountWithinBalance(amount, balance) &&
+    addressCheck.valid;
+
+  const handleReview = useCallback(() => {
+    if (!canProceedToReview) return;
+    setChecksummedAddress(addressCheck.checksummed);
+    setAddressWarning(addressCheck.warning ?? "");
+    setError("");
+
+    // Start 3-second countdown for amounts > $100
+    const amountNum = parseFloat(amount);
+    if (amountNum > 100) {
+      setConfirmCountdown(3);
+    } else {
+      setConfirmCountdown(0);
+    }
+
+    setStep("review");
+  }, [canProceedToReview, addressCheck, amount]);
+
+  // Countdown timer for $100+ sends
+  useEffect(() => {
+    if (step !== "review" || confirmCountdown <= 0) return;
+    const timer = setTimeout(() => setConfirmCountdown((c) => c - 1), 1000);
+    return () => clearTimeout(timer);
+  }, [step, confirmCountdown]);
+
+  const handleSend = useCallback(async () => {
+    setStep("sending");
     setSending(true);
-    // Send message to background service worker
-    chrome.runtime.sendMessage({
-      type: "SEND",
-      amount: parseFloat(amount),
-      to: recipient,
-    });
-    // Optimistic: show success after a beat
-    setTimeout(() => {
-      setSending(false);
-      setSent(true);
-      setTimeout(onBack, 1500);
-    }, 2000);
-  };
+    setError("");
+    chrome.runtime.sendMessage(
+      { type: "SEND", to: checksummedAddress, amount },
+      (res: { ok: boolean; txHash?: string; error?: string }) => {
+        setSending(false);
+        if (res.ok) {
+          setStep("sent");
+          setTimeout(onSent, 2000);
+        } else {
+          setError(res.error ?? "Send failed");
+          setStep("review");
+        }
+      },
+    );
+  }, [checksummedAddress, amount, onSent]);
 
-  if (sent) {
+  // ── Sent ──
+  if (step === "sent") {
     return (
       <div className="flex flex-col items-center justify-center h-screen gap-4">
         <div className="w-14 h-14 bg-accent/10 rounded-full flex items-center justify-center">
           <Check size={28} className="text-accent" strokeWidth={2.5} />
         </div>
         <p className="text-lg font-medium">Sent ${amount}</p>
-        <p className="text-sm text-text-secondary">Fee: $0.00</p>
       </div>
     );
   }
 
+  // ── Review / Sending ──
+  if (step === "review" || step === "sending") {
+    return (
+      <div className="flex flex-col h-screen">
+        <div className="flex items-center gap-3 px-4 pt-4 pb-2">
+          <button
+            onClick={() => setStep("form")}
+            disabled={sending}
+            className="p-2 -ml-2 hover:bg-surface rounded-lg transition-colors"
+          >
+            <ArrowLeft size={20} />
+          </button>
+          <h1 className="text-lg font-semibold">Confirm Send</h1>
+        </div>
+
+        <div className="flex-1 px-6 pt-6 space-y-6">
+          <div className="bg-surface border border-border rounded-xl p-5 space-y-4">
+            <div>
+              <p className="text-xs text-text-secondary mb-1">Amount</p>
+              <p className="text-2xl font-semibold">${amount}</p>
+            </div>
+            <div>
+              <p className="text-xs text-text-secondary mb-1">To</p>
+              <p className="text-sm font-mono break-all">{checksummedAddress}</p>
+              {addressWarning && (
+                <p className="text-xs text-warning mt-1">{addressWarning}</p>
+              )}
+            </div>
+          </div>
+
+          {error && <p className="text-sm text-danger px-1">{error}</p>}
+        </div>
+
+        <div className="px-6 pb-8">
+          <button
+            onClick={handleSend}
+            disabled={sending || confirmCountdown > 0}
+            className="w-full py-3.5 bg-[rgb(var(--color-text))] text-white rounded-xl font-medium text-base disabled:opacity-40 hover:opacity-90 transition-opacity active:scale-[0.98]"
+          >
+            {sending ? (
+              <span className="flex items-center justify-center gap-2">
+                <span className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                Sending…
+              </span>
+            ) : confirmCountdown > 0 ? (
+              `Confirm in ${confirmCountdown}s`
+            ) : (
+              "Confirm Send"
+            )}
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  // ── Form ──
   return (
     <div className="flex flex-col h-screen">
-      {/* Header */}
       <div className="flex items-center gap-3 px-4 pt-4 pb-2">
-        <button onClick={onBack} className="p-2 -ml-2 hover:bg-surface rounded-lg transition-colors">
+        <button
+          onClick={onBack}
+          className="p-2 -ml-2 hover:bg-surface rounded-lg transition-colors"
+        >
           <ArrowLeft size={20} />
         </button>
         <h1 className="text-lg font-semibold">Send</h1>
       </div>
 
-      {/* Form */}
       <div className="flex-1 px-6 pt-6 space-y-6">
-        {/* Amount input */}
         <div>
-          <label className="block text-sm font-medium text-text-secondary mb-2">Amount</label>
+          <label className="block text-sm font-medium text-text-secondary mb-2">
+            Amount
+          </label>
           <div className="relative">
-            <span className="absolute left-4 top-1/2 -translate-y-1/2 text-2xl font-medium text-text-secondary">$</span>
+            <span className="absolute left-4 top-1/2 -translate-y-1/2 text-2xl font-medium text-text-secondary">
+              $
+            </span>
             <input
               type="number"
               inputMode="decimal"
@@ -65,11 +205,15 @@ export function Send({ onBack }: { onBack: () => void }) {
               autoFocus
             />
           </div>
+          <p className="text-xs text-text-secondary mt-1.5 px-1">
+            Balance: ${balance}
+          </p>
         </div>
 
-        {/* Recipient */}
         <div>
-          <label className="block text-sm font-medium text-text-secondary mb-2">To</label>
+          <label className="block text-sm font-medium text-text-secondary mb-2">
+            To
+          </label>
           <input
             type="text"
             placeholder="Wallet address"
@@ -77,30 +221,21 @@ export function Send({ onBack }: { onBack: () => void }) {
             onChange={(e) => setRecipient(e.target.value)}
             className="w-full px-4 py-3.5 bg-surface border border-border rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-accent/30 focus:border-accent transition-all font-mono"
           />
+          {recipient && !addressCheck.valid && addressCheck.warning && (
+            <p className="text-xs text-danger mt-1 px-1">{addressCheck.warning}</p>
+          )}
         </div>
 
-        {/* Fee line */}
-        <div className="flex justify-between items-center px-1">
-          <span className="text-sm text-text-secondary">Fee</span>
-          <span className="text-sm font-medium text-accent">$0.00</span>
-        </div>
+        {error && <p className="text-sm text-danger px-1">{error}</p>}
       </div>
 
-      {/* Send button */}
       <div className="px-6 pb-8">
         <button
-          onClick={handleSend}
-          disabled={!canSend || sending}
+          onClick={handleReview}
+          disabled={!canProceedToReview}
           className="w-full py-3.5 bg-[rgb(var(--color-text))] text-white rounded-xl font-medium text-base disabled:opacity-40 hover:opacity-90 transition-opacity active:scale-[0.98]"
         >
-          {sending ? (
-            <span className="flex items-center justify-center gap-2">
-              <span className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-              Sending…
-            </span>
-          ) : (
-            "Send"
-          )}
+          Review
         </button>
       </div>
     </div>

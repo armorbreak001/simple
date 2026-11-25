@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<style>
+  :root { --accent: #22c55e; --text: #171717; --text-sec: #737373; --surface: #fafaf8; --border: #e5e5e5; }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { font-family: system-ui, -apple-system, sans-serif; color: var(--text); width: 360px; min-height: 540px; display: flex; flex-direction: column; -webkit-font-smoothing: antialiased; }
+  .topbar { display: flex; align-items: center; gap: 12px; padding: 16px 16px 8px; }
+  .back { width: 36px; height: 36px; display: flex; align-items: center; justify-content: center; border: none; background: none; cursor: pointer; border-radius: 8px; margin-left: -8px; }
+  .back:hover { background: var(--surface); }
+  .back svg { width: 20px; height: 20px; stroke: var(--text); stroke-width: 2; fill: none; }
+  h1 { font-size: 18px; font-weight: 600; }
+  .chains { padding: 16px 24px 8px; display: flex; gap: 8px; }
+  .chain { flex: 1; padding: 8px 12px; border-radius: 8px; font-size: 13px; font-weight: 500; text-align: center; cursor: pointer; border: none; background: var(--surface); color: var(--text-sec); }
+  .chain.active { background: var(--text); color: #fff; }
+  .qr-area { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 0 24px; gap: 20px; }
+  .qr-box { padding: 16px; background: #fff; border: 1px solid var(--border); border-radius: 16px; box-shadow: 0 1px 3px rgba(0,0,0,0.04); }
+  .qr-box svg { display: block; }
+  .copy-btn { display: flex; align-items: center; gap: 8px; padding: 10px 16px; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; font-size: 13px; font-family: ui-monospace, monospace; cursor: pointer; color: var(--text); }
+  .copy-btn svg { width: 14px; height: 14px; stroke: var(--text-sec); stroke-width: 2; fill: none; }
+  .info { padding: 0 24px 32px; }
+  .info-box { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 16px; }
+  .info-box p { font-size: 14px; color: var(--text-sec); line-height: 1.5; }
+  .info-box strong { color: var(--text); font-weight: 500; }
+</style>
+</head>
+<body>
+  <div class="topbar">
+    <button class="back"><svg viewBox="0 0 24 24"><path d="M19 12H5M12 19l-7-7 7-7" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+    <h1>Receive</h1>
+  </div>
+  <div class="chains">
+    <button class="chain active">Dollar Network</button>
+    <button class="chain">Base</button>
+    <button class="chain">Solana</button>
+  </div>
+  <div class="qr-area">
+    <div class="qr-box">
+      <!-- Simple QR placeholder using SVG pattern -->
+      <svg width="180" height="180" viewBox="0 0 180 180">
+        <rect width="180" height="180" fill="#fff"/>
+        <!-- Finder patterns -->
+        <rect x="10" y="10" width="42" height="42" rx="4" fill="#171717"/>
+        <rect x="14" y="14" width="34" height="34" rx="2" fill="#fff"/>
+        <rect x="20" y="20" width="22" height="22" rx="2" fill="#171717"/>
+        <rect x="128" y="10" width="42" height="42" rx="4" fill="#171717"/>
+        <rect x="132" y="14" width="34" height="34" rx="2" fill="#fff"/>
+        <rect x="138" y="20" width="22" height="22" rx="2" fill="#171717"/>
+        <rect x="10" y="128" width="42" height="42" rx="4" fill="#171717"/>
+        <rect x="14" y="132" width="34" height="34" rx="2" fill="#fff"/>
+        <rect x="20" y="138" width="22" height="22" rx="2" fill="#171717"/>
+        <!-- Data pattern (decorative) -->
+        <g fill="#171717" opacity="0.85">
+          <rect x="62" y="10" width="6" height="6"/><rect x="74" y="10" width="6" height="6"/><rect x="86" y="14" width="6" height="6"/>
+          <rect x="98" y="10" width="6" height="6"/><rect x="110" y="14" width="6" height="6"/><rect x="62" y="22" width="6" height="6"/>
+          <rect x="80" y="26" width="6" height="6"/><rect x="98" y="22" width="6" height="6"/><rect x="110" y="26" width="6" height="6"/>
+          <rect x="62" y="38" width="6" height="6"/><rect x="74" y="34" width="6" height="6"/><rect x="86" y="38" width="6" height="6"/>
+          <rect x="98" y="34" width="6" height="6"/><rect x="110" y="38" width="6" height="6"/>
+          <rect x="10" y="62" width="6" height="6"/><rect x="22" y="66" width="6" height="6"/><rect x="34" y="62" width="6" height="6"/>
+          <rect x="46" y="66" width="6" height="6"/><rect x="62" y="62" width="6" height="6"/><rect x="74" y="66" width="6" height="6"/>
+          <rect x="98" y="62" width="6" height="6"/><rect x="110" y="66" width="6" height="6"/><rect x="128" y="62" width="6" height="6"/>
+          <rect x="140" y="66" width="6" height="6"/><rect x="152" y="62" width="6" height="6"/><rect x="164" y="66" width="6" height="6"/>
+          <rect x="10" y="78" width="6" height="6"/><rect x="26" y="82" width="6" height="6"/><rect x="46" y="78" width="6" height="6"/>
+          <rect x="62" y="82" width="6" height="6"/><rect x="80" y="78" width="6" height="6"/><rect x="98" y="82" width="6" height="6"/>
+          <rect x="116" y="78" width="6" height="6"/><rect x="140" y="82" width="6" height="6"/><rect x="158" y="78" width="6" height="6"/>
+          <rect x="14" y="94" width="6" height="6"/><rect x="34" y="98" width="6" height="6"/><rect x="50" y="94" width="6" height="6"/>
+          <rect x="66" y="98" width="6" height="6"/><rect x="86" y="94" width="6" height="6"/><rect x="104" y="98" width="6" height="6"/>
+          <rect x="128" y="94" width="6" height="6"/><rect x="148" y="98" width="6" height="6"/><rect x="164" y="94" width="6" height="6"/>
+          <rect x="10" y="110" width="6" height="6"/><rect x="22" y="114" width="6" height="6"/><rect x="38" y="110" width="6" height="6"/>
+          <rect x="50" y="114" width="6" height="6"/>
+          <rect x="62" y="128" width="6" height="6"/><rect x="74" y="132" width="6" height="6"/><rect x="86" y="128" width="6" height="6"/>
+          <rect x="98" y="136" width="6" height="6"/><rect x="110" y="128" width="6" height="6"/><rect x="128" y="132" width="6" height="6"/>
+          <rect x="140" y="128" width="6" height="6"/><rect x="152" y="136" width="6" height="6"/><rect x="164" y="128" width="6" height="6"/>
+          <rect x="62" y="148" width="6" height="6"/><rect x="80" y="144" width="6" height="6"/><rect x="98" y="148" width="6" height="6"/>
+          <rect x="116" y="144" width="6" height="6"/><rect x="128" y="148" width="6" height="6"/><rect x="148" y="144" width="6" height="6"/>
+          <rect x="62" y="160" width="6" height="6"/><rect x="74" y="164" width="6" height="6"/><rect x="92" y="160" width="6" height="6"/>
+          <rect x="110" y="164" width="6" height="6"/><rect x="128" y="160" width="6" height="6"/><rect x="140" y="164" width="6" height="6"/>
+          <rect x="158" y="160" width="6" height="6"/>
+        </g>
+      </svg>
+    </div>
+    <button class="copy-btn">
+      0xB455...5D7
+      <svg viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    </button>
+  </div>
+  <div class="info">
+    <div class="info-box">
+      <p>Send <strong>SBC</strong> on <strong>Dollar Network</strong> to this address. It will be added to your dollar balance automatically.</p>
+    </div>
+  </div>
+</body>
+</html>

@@ -1,23 +1,94 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { Home } from "./screens/Home";
 import { Send } from "./screens/Send";
 import { Receive } from "./screens/Receive";
 import { Onboarding } from "./screens/Onboarding";
+import { Unlock } from "./screens/Unlock";
 
-export type Screen = "onboarding" | "home" | "send" | "receive";
+export type Screen = "onboarding" | "unlock" | "home" | "send" | "receive";
+
+interface ActivityItem {
+  id: string;
+  type: "receive" | "send";
+  amount: string;
+  chain: string;
+  counterparty: string;
+  txHash: string;
+  timestamp: string;
+  detailUrl: string;
+  asset: string;
+}
+
+interface AppState {
+  hasWallet: boolean;
+  isUnlocked: boolean;
+  balance: string;
+  addresses: { radius: string; base: string; eoa: string } | null;
+  accounts: { index: number; addresses: unknown }[];
+  activeIndex: number;
+  activity: ActivityItem[];
+  settling: string | null;
+  pendingSend: { userOpHash: string; to: string; amount: string } | null;
+  _activityDebug?: { ts: number; count?: number; error?: string; msg?: string; addr?: string };
+}
 
 export function App() {
   const [screen, setScreen] = useState<Screen>("home");
-  const [hasWallet, setHasWallet] = useState<boolean | null>(null);
+  const [state, setState] = useState<AppState | null>(null);
 
-  useEffect(() => {
-    // Check if a wallet exists in storage
-    chrome.storage.local.get("vault", (result) => {
-      setHasWallet(!!result.vault);
+  const refreshState = useCallback((): Promise<AppState> => {
+    return new Promise((resolve) => {
+      chrome.runtime.sendMessage({ type: "GET_STATE" }, (s: AppState) => {
+        setState(s);
+        resolve(s);
+      });
     });
   }, []);
 
-  if (hasWallet === null) {
+  const refreshBalance = useCallback(() => {
+    chrome.runtime.sendMessage({ type: "REFRESH_BALANCE" });
+  }, []);
+
+  // Report user activity for auto-lock timer
+  const reportActivity = useCallback(() => {
+    chrome.runtime.sendMessage({ type: "ACTIVITY" });
+  }, []);
+
+  useEffect(() => {
+    refreshState();
+    refreshBalance();
+    reportActivity();
+
+    const listener = (changes: Record<string, chrome.storage.StorageChange>) => {
+      if (changes.balance || changes.activity || changes.settling || changes.pendingSend || changes._activityDebug) {
+        setState((prev) => {
+          if (!prev) return prev;
+          return {
+            ...prev,
+            ...(changes.balance ? { balance: changes.balance.newValue } : {}),
+            ...(changes.activity ? { activity: changes.activity.newValue ?? [] } : {}),
+            ...(changes.settling !== undefined ? { settling: changes.settling.newValue ?? null } : {}),
+            ...(changes.pendingSend !== undefined ? { pendingSend: changes.pendingSend.newValue ?? null } : {}),
+            ...(changes._activityDebug ? { _activityDebug: changes._activityDebug.newValue } : {}),
+          };
+        });
+      }
+    };
+    chrome.storage.local.onChanged.addListener(listener);
+
+    // Report activity on user interactions
+    const activityHandler = () => reportActivity();
+    document.addEventListener("click", activityHandler);
+    document.addEventListener("keydown", activityHandler);
+
+    return () => {
+      chrome.storage.local.onChanged.removeListener(listener);
+      document.removeEventListener("click", activityHandler);
+      document.removeEventListener("keydown", activityHandler);
+    };
+  }, [refreshState, refreshBalance, reportActivity]);
+
+  if (state === null) {
     return (
       <div className="flex items-center justify-center h-screen">
         <div className="w-6 h-6 border-2 border-accent border-t-transparent rounded-full animate-spin" />
@@ -25,20 +96,60 @@ export function App() {
     );
   }
 
-  if (!hasWallet && screen !== "home") {
-    return <Onboarding onCreated={() => { setHasWallet(true); setScreen("home"); }} />;
+  if (!state.hasWallet) {
+    return (
+      <Onboarding
+        onCreated={async () => {
+          await refreshState();
+          setScreen("home");
+        }}
+      />
+    );
   }
 
-  if (!hasWallet) {
-    return <Onboarding onCreated={() => { setHasWallet(true); setScreen("home"); }} />;
+  if (!state.isUnlocked) {
+    return (
+      <Unlock
+        onUnlocked={async () => {
+          await refreshState();
+          setScreen("home");
+        }}
+      />
+    );
   }
 
   switch (screen) {
     case "send":
-      return <Send onBack={() => setScreen("home")} />;
+      return (
+        <Send
+          balance={state.balance}
+          onBack={() => setScreen("home")}
+          onSent={async () => {
+            await refreshState();
+            setScreen("home");
+          }}
+        />
+      );
     case "receive":
-      return <Receive onBack={() => setScreen("home")} />;
+      return <Receive addresses={state.addresses} onBack={() => setScreen("home")} />;
     default:
-      return <Home onNavigate={setScreen} />;
+      return (
+        <Home
+          balance={state.balance}
+          activity={state.activity ?? []}
+          settling={state.settling}
+          accounts={state.accounts ?? []}
+          activeIndex={state.activeIndex ?? 0}
+          onNavigate={setScreen}
+          onRefresh={refreshBalance}
+          onLock={() => {
+            chrome.runtime.sendMessage({ type: "LOCK" }, async () => {
+              await refreshState();
+              setScreen("unlock");
+            });
+          }}
+          _activityDebug={state._activityDebug}
+        />
+      );
   }
 }

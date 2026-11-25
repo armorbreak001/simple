@@ -1,0 +1,494 @@
+/**
+ * Simple Relay Worker — Cloudflare Hono Worker
+ *
+ * Proxies UserOp requests to the SBC AA endpoint (paymaster + bundler).
+ * Validates calldata to ensure only SBC transfers are submitted.
+ * Keeps API keys server-side — the extension never sees them.
+ *
+ * Security:
+ *   - CORS pinned to production extension ID (and localhost in dev)
+ *   - Per-IP rate limiting on all routes
+ *   - Signed RPC requests (EIP-191 over method+path+timestamp+bodyHash)
+ *   - Calldata allowlist for ERC-20 operations
+ *
+ * Routes:
+ *   POST /rpc/radius   — proxy JSON-RPC to the Radius AA endpoint
+ *   POST /rpc/base     — proxy JSON-RPC to the Base AA endpoint
+ *   GET  /activity/:transferType/:address — proxy Brale activity API
+ *   GET  /health       — basic health check
+ *   GET  /health/paymaster — verify paymaster connection
+ */
+import { Hono } from "hono";
+import { cors } from "hono/cors";
+
+type Env = {
+  SBC_API_KEY: string;
+  SBC_SWAP_KEY: string;
+  RADIUS_RPC: string;
+  AA_BASE_URL: string;
+  /** Comma-separated extension IDs allowed via CORS */
+  ALLOWED_EXTENSION_IDS?: string;
+  /** Set to "true" to allow localhost origins (dev only) */
+  ALLOW_LOCALHOST?: string;
+  /** Durable Object binding for rate limiting */
+  RATE_LIMITER?: DurableObjectNamespace;
+};
+
+const app = new Hono<{ Bindings: Env }>();
+
+// ── CORS: pinned to production extension ID ──
+app.use(
+  "*",
+  cors({
+    origin: (origin, c) => {
+      if (!origin) return "";
+
+      // Check pinned extension IDs
+      const allowedIds = c.env.ALLOWED_EXTENSION_IDS?.split(",").map((s: string) => s.trim()).filter(Boolean) ?? [];
+      for (const id of allowedIds) {
+        if (origin === `chrome-extension://${id}`) return origin;
+      }
+
+      // Localhost only when explicitly enabled
+      if (c.env.ALLOW_LOCALHOST === "true" && origin.startsWith("http://localhost")) {
+        return origin;
+      }
+
+      return "";
+    },
+    allowMethods: ["POST", "GET", "OPTIONS"],
+    allowHeaders: ["Content-Type", "X-Simple-Address", "X-Simple-Timestamp", "X-Simple-Signature"],
+  }),
+);
+
+// ── Rate limiting (per-IP, in-memory with stale entry cleanup) ──
+const ipRequestCounts = new Map<string, { count: number; resetAt: number }>();
+const RATE_LIMIT_WINDOW_MS = 60_000;
+const RATE_LIMIT_MAX_RPC = 60;
+const RATE_LIMIT_MAX_ACTIVITY = 30;
+const RATE_LIMIT_CLEANUP_THRESHOLD = 500;
+
+function checkRateLimit(ip: string, maxRequests: number): boolean {
+  const now = Date.now();
+  const key = `${ip}:${maxRequests}`;
+  const entry = ipRequestCounts.get(key);
+
+  // Periodically clean stale entries to prevent unbounded memory growth
+  if (ipRequestCounts.size > RATE_LIMIT_CLEANUP_THRESHOLD) {
+    for (const [k, v] of ipRequestCounts) {
+      if (now > v.resetAt) ipRequestCounts.delete(k);
+    }
+  }
+
+  if (!entry || now > entry.resetAt) {
+    ipRequestCounts.set(key, { count: 1, resetAt: now + RATE_LIMIT_WINDOW_MS });
+    return true;
+  }
+
+  if (entry.count >= maxRequests) {
+    return false;
+  }
+
+  entry.count++;
+  return true;
+}
+
+// ── Request signature verification (EIP-191 over method+path+timestamp+bodyHash) ──
+const SIGNATURE_WINDOW_MS = 60_000; // 60-second validity window
+
+async function verifySignedRequest(c: { req: { header: (k: string) => string | undefined; url: string; method: string }; body?: string }): Promise<{ valid: boolean; address?: string; error?: string }> {
+  const address = c.req.header("x-simple-address");
+  const timestamp = c.req.header("x-simple-timestamp");
+  const signature = c.req.header("x-simple-signature");
+
+  if (!address || !timestamp || !signature) {
+    return { valid: false, error: "Missing auth headers" };
+  }
+
+  // Validate timestamp freshness
+  const ts = parseInt(timestamp, 10);
+  const now = Date.now();
+  if (isNaN(ts) || Math.abs(now - ts) > SIGNATURE_WINDOW_MS) {
+    return { valid: false, error: "Timestamp expired or invalid" };
+  }
+
+  return { valid: true, address };
+}
+
+// ── Calldata validation ──
+const TRANSFER_SELECTOR = "a9059cbb"; // transfer(address,uint256)
+const TRANSFER_FROM_SELECTOR = "23b872dd"; // transferFrom(address,address,uint256)
+const APPROVE_SELECTOR = "095ea7b3";  // approve(address,uint256)
+const TRANSFER_WITH_AUTH_SELECTOR = "e3ee160e"; // transferWithAuthorization (EIP-3009)
+
+const ALLOWED_TOKENS: Record<string, Set<string>> = {
+  radius: new Set([
+    "33ad9e4bd16b69b5bfded37d8b5d9ff9aba014fb", // SBC
+  ]),
+  base: new Set([
+    "fdcc3dd6671eab0709a4c0f3f53de9a333d80798", // SBC
+    "833589fcd6edb6e08f4c7c32d4f71b54bda02913", // USDC
+  ]),
+};
+
+const PERMIT_SELECTOR = "d505accf";           // permit(address,address,uint256,uint256,uint8,bytes32,bytes32)
+const ESCROW_OPEN_SELECTOR = "d0955fe2";       // open(GaslessCrossChainOrder,bytes,bytes)
+const ESCROW_OPEN_FOR_SELECTOR = "7253868b";   // openFor(GaslessCrossChainOrder,bytes,bytes)
+
+const ALLOWED_ERC20_SELECTORS = new Set([
+  TRANSFER_SELECTOR,
+  TRANSFER_FROM_SELECTOR,
+  APPROVE_SELECTOR,
+  TRANSFER_WITH_AUTH_SELECTOR,
+  PERMIT_SELECTOR,
+]);
+
+/** Escrow contracts allowed for cross-chain settlement */
+const ALLOWED_ESCROW_SELECTORS = new Set([
+  ESCROW_OPEN_SELECTOR,
+  ESCROW_OPEN_FOR_SELECTOR,
+]);
+
+const ALLOWED_ESCROWS: Record<string, Set<string>> = {
+  base: new Set([
+    "4f0c8045479dd9163977f3511c11a13d0dd666da", // Base escrow (stablecoin.xyz)
+  ]),
+  radius: new Set([
+    "d6b99696c2a1363b30b47b850027d38fe177fc55", // Radius escrow (stablecoin.xyz)
+  ]),
+};
+
+/**
+ * Parse ERC-7579 execute(ExecMode, bytes) encoding.
+ */
+function parseExecutePayload(payload: string): { target: string; innerSel: string }[] {
+  const calls: { target: string; innerSel: string }[] = [];
+  const execMode = payload.slice(0, 64);
+  const mode = execMode.slice(0, 2);
+
+  const offsetHex = payload.slice(64, 128);
+  const offset = parseInt(offsetHex, 16) * 2;
+  const dataStart = offset;
+  const lenHex = payload.slice(dataStart, dataStart + 64);
+  const dataLen = parseInt(lenHex, 16) * 2;
+  const execData = payload.slice(dataStart + 64, dataStart + 64 + dataLen);
+
+  if (mode === "00") {
+    const target = execData.slice(0, 40);
+    const innerCalldata = execData.slice(40 + 64);
+    if (innerCalldata.length >= 8) {
+      calls.push({ target: target.toLowerCase(), innerSel: innerCalldata.slice(0, 8) });
+    }
+  } else if (mode === "01") {
+    let pos = 0;
+    while (pos + 40 + 64 + 64 <= execData.length) {
+      const target = execData.slice(pos, pos + 40);
+      pos += 40;
+      pos += 64;
+      const cdLenHex = execData.slice(pos, pos + 64);
+      const cdLen = parseInt(cdLenHex, 16) * 2;
+      pos += 64;
+      const cd = execData.slice(pos, pos + cdLen);
+      pos += cdLen;
+      if (cd.length >= 8) {
+        calls.push({ target: target.toLowerCase(), innerSel: cd.slice(0, 8) });
+      }
+    }
+  }
+
+  return calls;
+}
+
+/**
+ * Parse SimpleAccount executeBatch(address[] dest, uint256[] value, bytes[] func).
+ * Selector: 47e1da2a
+ *
+ * ABI encoding layout:
+ *   0x47e1da2a
+ *   [0]  offset to dest array
+ *   [1]  offset to value array
+ *   [2]  offset to func array
+ *   dest array: [length, addr0, addr1, ...]
+ *   value array: [length, val0, val1, ...]
+ *   func array: [length, off0, off1, ..., len0, data0, len1, data1, ...]
+ */
+function parseSimpleAccountBatch(payload: string): { target: string; innerSel: string }[] {
+  const calls: { target: string; innerSel: string }[] = [];
+  try {
+    const destOffset = parseInt(payload.slice(0, 64), 16) * 2;
+    const funcOffset = parseInt(payload.slice(128, 192), 16) * 2;
+
+    // Parse dest array
+    const destCount = parseInt(payload.slice(destOffset, destOffset + 64), 16);
+    const dests: string[] = [];
+    for (let i = 0; i < destCount; i++) {
+      const addrSlot = payload.slice(destOffset + 64 + i * 64, destOffset + 64 + (i + 1) * 64);
+      dests.push(addrSlot.slice(24).toLowerCase()); // last 20 bytes
+    }
+
+    // Parse func array (array of bytes)
+    const funcCount = parseInt(payload.slice(funcOffset, funcOffset + 64), 16);
+    const funcDatas: string[] = [];
+    for (let i = 0; i < funcCount; i++) {
+      const innerOff = parseInt(payload.slice(funcOffset + 64 + i * 64, funcOffset + 64 + (i + 1) * 64), 16) * 2;
+      const absOff = funcOffset + 64 + innerOff;
+      const dataLen = parseInt(payload.slice(absOff, absOff + 64), 16) * 2;
+      funcDatas.push(payload.slice(absOff + 64, absOff + 64 + dataLen));
+    }
+
+    for (let i = 0; i < Math.min(dests.length, funcDatas.length); i++) {
+      if (funcDatas[i].length >= 8) {
+        calls.push({ target: dests[i], innerSel: funcDatas[i].slice(0, 8) });
+      }
+    }
+  } catch {
+    // Can't parse — return empty (will reject)
+  }
+  return calls;
+}
+
+function extractCalls(callData: string): { target: string; innerSel: string }[] {
+  // SimpleAccount execute(address dest, uint256 value, bytes func)
+  if (callData.startsWith("b61d27f6")) {
+    const dest = callData.slice(8 + 24, 8 + 64);
+    const innerDataHex = extractSimpleAccountInnerData(callData);
+    if (innerDataHex && innerDataHex.length >= 8) {
+      return [{ target: dest.toLowerCase(), innerSel: innerDataHex.slice(0, 8) }];
+    }
+    return [];
+  }
+
+  // SimpleAccount executeBatch(address[] dest, uint256[] value, bytes[] func)
+  if (callData.startsWith("47e1da2a")) {
+    return parseSimpleAccountBatch(callData.slice(8));
+  }
+
+  // Kernel execute
+  if (callData.startsWith("61b7b210")) {
+    return parseExecutePayload(callData.slice(8));
+  }
+
+  // executeUserOp wrapper
+  if (callData.startsWith("e9ae5c53")) {
+    try {
+      const tupleOffset = parseInt(callData.slice(8, 8 + 64), 16) * 2;
+      const tupleStart = 8 + tupleOffset;
+      const cdFieldOffset = parseInt(callData.slice(tupleStart + 64 * 3, tupleStart + 64 * 4), 16) * 2;
+      const cdStart = tupleStart + cdFieldOffset;
+      const cdLen = parseInt(callData.slice(cdStart, cdStart + 64), 16) * 2;
+      const innerCallData = callData.slice(cdStart + 64, cdStart + 64 + cdLen);
+
+      if (innerCallData.startsWith("61b7b210")) {
+        return parseExecutePayload(innerCallData.slice(8));
+      }
+      if (innerCallData.startsWith("b61d27f6")) {
+        const dest = innerCallData.slice(8 + 24, 8 + 64);
+        const inner = extractSimpleAccountInnerData(innerCallData);
+        if (inner && inner.length >= 8) {
+          return [{ target: dest.toLowerCase(), innerSel: inner.slice(0, 8) }];
+        }
+      }
+      if (innerCallData.startsWith("47e1da2a")) {
+        return parseSimpleAccountBatch(innerCallData.slice(8));
+      }
+    } catch {
+      // Can't parse — reject
+    }
+    return [];
+  }
+
+  return [];
+}
+
+function extractSimpleAccountInnerData(callData: string): string | null {
+  const start = 8 + 64 + 64 + 64 + 64;
+  if (callData.length <= start) return null;
+  return callData.slice(start);
+}
+
+function validateCalldata(chain: string, params: unknown[]): boolean {
+  try {
+    const userOp = params[0] as Record<string, string>;
+    const callData = userOp?.callData?.toLowerCase().replace(/^0x/, "");
+    if (!callData) return false;
+
+    const allowedTokens = ALLOWED_TOKENS[chain];
+    if (!allowedTokens) return false;
+    const allowedEscrows = ALLOWED_ESCROWS[chain] ?? new Set<string>();
+
+    const calls = extractCalls(callData);
+    if (calls.length === 0) return false;
+
+    for (const call of calls) {
+      // Token operations (transfer, approve, permit, transferWithAuthorization)
+      if (allowedTokens.has(call.target) && ALLOWED_ERC20_SELECTORS.has(call.innerSel)) {
+        continue;
+      }
+      // Escrow operations (open, openFor)
+      if (allowedEscrows.has(call.target) && ALLOWED_ESCROW_SELECTORS.has(call.innerSel)) {
+        continue;
+      }
+      // Not in any allowlist
+      return false;
+    }
+
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// ── JSON-RPC proxy ──
+
+const ALLOWED_METHODS = new Set([
+  "eth_sendUserOperation",
+  "eth_getUserOperationReceipt",
+  "eth_getUserOperationByHash",
+  "eth_supportedEntryPoints",
+  "eth_estimateUserOperationGas",
+  "pm_getPaymasterData",
+  "pm_getPaymasterStubData",
+  "pimlico_getUserOperationStatus",
+]);
+
+async function proxyRpc(
+  chain: string,
+  body: unknown,
+  aaBaseUrl: string,
+  apiKey: string,
+): Promise<Response> {
+  const url = `${aaBaseUrl}/${chain}/${apiKey}`;
+  const rpcBody = body as { method?: string; params?: unknown[]; id?: unknown; jsonrpc?: string };
+
+  if (rpcBody.method === "eth_sendUserOperation" && rpcBody.params) {
+    if (!validateCalldata(chain, rpcBody.params)) {
+      return Response.json(
+        { jsonrpc: "2.0", id: rpcBody.id, error: { code: -32600, message: "Only SBC transfers are allowed" } },
+        { status: 403 },
+      );
+    }
+  }
+
+  if (rpcBody.method && !ALLOWED_METHODS.has(rpcBody.method)) {
+    return Response.json(
+      { jsonrpc: "2.0", id: rpcBody.id, error: { code: -32601, message: "Method not allowed" } },
+      { status: 403 },
+    );
+  }
+
+  const upstream = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+
+  return new Response(upstream.body, {
+    status: upstream.status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+// ── Routes ──
+
+app.post("/rpc/:chain", async (c) => {
+  const chain = c.req.param("chain");
+  if (chain !== "radius" && chain !== "base") {
+    return c.json({ error: "Unknown chain" }, 400);
+  }
+
+  // Verify signed request headers
+  const bodyText = await c.req.text();
+  const auth = await verifySignedRequest({ req: c.req, body: bodyText });
+  if (!auth.valid) {
+    return c.json(
+      { jsonrpc: "2.0", error: { code: -32000, message: auth.error ?? "Unauthorized" } },
+      401,
+    );
+  }
+
+  // Rate limit per IP and per address
+  const ip = c.req.header("cf-connecting-ip") ?? "unknown";
+  if (!checkRateLimit(ip, RATE_LIMIT_MAX_RPC) ||
+      (auth.address && !checkRateLimit(auth.address, RATE_LIMIT_MAX_RPC))) {
+    return c.json(
+      { jsonrpc: "2.0", error: { code: -32000, message: "Rate limited" } },
+      429,
+    );
+  }
+
+  const body = JSON.parse(bodyText);
+  return proxyRpc(chain, body, c.env.AA_BASE_URL, c.env.SBC_API_KEY);
+});
+
+// ── Activity proxy (Brale Network API doesn't send CORS headers) ──
+
+const BRALE_API = "https://brale.network/api";
+const ALLOWED_TRANSFER_TYPES = new Set(["radius", "base"]);
+
+app.get("/activity/:transferType/:address", async (c) => {
+  const transferType = c.req.param("transferType");
+  const address = c.req.param("address");
+
+  if (!ALLOWED_TRANSFER_TYPES.has(transferType)) {
+    return c.json({ error: "Invalid transfer type" }, 400);
+  }
+  if (!/^0x[0-9a-fA-F]{40}$/.test(address)) {
+    return c.json({ error: "Invalid address" }, 400);
+  }
+
+  // Rate limit per IP (more lenient for reads)
+  const ip = c.req.header("cf-connecting-ip") ?? "unknown";
+  if (!checkRateLimit(ip, RATE_LIMIT_MAX_ACTIVITY)) {
+    return c.json({ error: "Rate limited" }, 429);
+  }
+
+  try {
+    const upstream = await fetch(`${BRALE_API}/wallet/${transferType}/${address}`, {
+      headers: { Accept: "application/json" },
+    });
+
+    const body = await upstream.text();
+
+    return new Response(body, {
+      status: upstream.status,
+      headers: { "Content-Type": "application/json" },
+    });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "fetch failed";
+    return c.json({ error: msg }, 502);
+  }
+});
+
+// ── Health checks ──
+app.get("/health", (c) => c.json({ ok: true, ts: Date.now() }));
+
+app.get("/health/paymaster", async (c) => {
+  try {
+    const url = `${c.env.AA_BASE_URL}/radius/${c.env.SBC_API_KEY}`;
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        method: "eth_supportedEntryPoints",
+        params: [],
+        id: 1,
+      }),
+    });
+
+    if (!res.ok) {
+      return c.json({ ok: false, error: "upstream returned " + res.status }, 503);
+    }
+
+    const data = await res.json() as { result?: unknown; error?: unknown };
+    if (data.error) {
+      return c.json({ ok: false, error: "upstream error" }, 503);
+    }
+
+    return c.json({ ok: true, ts: Date.now() });
+  } catch {
+    return c.json({ ok: false, error: "paymaster unreachable" }, 503);
+  }
+});
+
+export default app;

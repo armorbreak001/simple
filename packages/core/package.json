@@ -6,9 +6,15 @@
   "main": "src/index.ts",
   "types": "src/index.ts",
   "dependencies": {
-    "viem": "^2.55.0",
-    "permissionless": "^0.3.7",
+    "@noble/curves": "^1.8.0",
     "@noble/hashes": "^1.7.0",
-    "@noble/curves": "^1.8.0"
+    "@scure/bip32": "^2.4.0",
+    "@scure/bip39": "^2.4.0",
+    "permissionless": "^0.3.7",
+    "viem": "^2.55.0"
+  },
+  "devDependencies": {
+    "@zxcvbn-ts/core": "^4.3.0",
+    "@zxcvbn-ts/language-en": "^4.1.2"
   }
 }
