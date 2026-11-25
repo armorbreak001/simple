@@ -150,6 +150,12 @@ export default defineBackground(() => {
       case "GET_PENDING_APPROVAL":
         sendResponse(getPendingApproval());
         return false;
+
+      case "REGISTER_USERNAME":
+        handleRegisterUsername(msg.username as string).then(sendResponse).catch((e: Error) =>
+          sendResponse({ ok: false, error: e.message }),
+        );
+        return true;
     }
   });
 
@@ -388,13 +394,14 @@ async function handleLock() {
 
 // ── GET_STATE ──
 async function handleGetState() {
-  const { vault, balance, addresses, activity, settling, pendingSend } = await chrome.storage.local.get([
+  const { vault, balance, addresses, activity, settling, pendingSend, username } = await chrome.storage.local.get([
     "vault",
     "balance",
     "addresses",
     "activity",
     "settling",
     "pendingSend",
+    "username",
   ]);
 
   const validVault = vault && typeof vault.ct === "string";
@@ -411,6 +418,7 @@ async function handleGetState() {
     activity: validVault ? (activity ?? []) : [],
     settling: validVault ? (settling ?? null) : null,
     pendingSend: validVault ? (pendingSend ?? null) : null,
+    username: validVault ? (username ?? undefined) : undefined,
   };
 }
 
@@ -665,6 +673,56 @@ async function tryAutoSettle() {
     await setSettling(null);
   } finally {
     settleInProgress = false;
+  }
+}
+
+// ── Username registration ──
+
+const SIMPLE_DIRECTORY_URL = "https://simple-directory.brale-net.workers.dev";
+
+/** Sign a message with the unlocked wallet key (EIP-191 personal_sign, internal use) */
+async function signMessageInternal(message: string): Promise<string> {
+  const keys = await getUnlockedKeys();
+  try {
+    const { privateKeyToAccount } = await import("viem/accounts");
+    const account = privateKeyToAccount(keys.evmPrivateKeyHex);
+    return account.signMessage({ message });
+  } finally {
+    zeroKeys(keys);
+  }
+}
+
+async function handleRegisterUsername(username: string) {
+  if (!username || username.length < 3 || username.length > 20) {
+    return { ok: false, error: "Username must be 3-20 characters" };
+  }
+  if (!/^[a-z0-9_]+$/.test(username)) {
+    return { ok: false, error: "Lowercase letters, numbers, and underscores only" };
+  }
+
+  const { addresses } = await chrome.storage.local.get("addresses");
+  if (!addresses?.eoa) return { ok: false, error: "No wallet found" };
+
+  const walletAddress = addresses.eoa as string;
+  const message = `Register @${username} for ${walletAddress}`;
+  const signature = await signMessageInternal(message);
+
+  try {
+    const res = await _originalFetch(`${SIMPLE_DIRECTORY_URL}/register`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username, walletAddress, signature }),
+    });
+
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({ detail: "Registration failed" }));
+      return { ok: false, error: (body as { detail?: string }).detail ?? "Registration failed" };
+    }
+
+    await chrome.storage.local.set({ username });
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: "Could not reach directory — check connection" };
   }
 }
 

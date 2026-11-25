@@ -2,11 +2,12 @@ import { useState, useEffect, useCallback } from "react";
 import { Home } from "./screens/Home";
 import { Send } from "./screens/Send";
 import { Receive } from "./screens/Receive";
+import { Settings } from "./screens/Settings";
 import { Onboarding } from "./screens/Onboarding";
 import { Unlock } from "./screens/Unlock";
 import { Approve } from "./screens/Approve";
 
-export type Screen = "onboarding" | "unlock" | "home" | "send" | "receive" | "approve";
+export type Screen = "onboarding" | "unlock" | "home" | "send" | "receive" | "approve" | "settings";
 
 interface ActivityItem {
   id: string;
@@ -28,6 +29,7 @@ interface AppState {
   activity: ActivityItem[];
   settling: string | null;
   pendingSend: { userOpHash: string; to: string; amount: string } | null;
+  username?: string;
 }
 
 export function App() {
@@ -154,20 +156,31 @@ export function App() {
       );
     case "receive":
       return <Receive addresses={state.addresses} onBack={() => setScreen("home")} />;
-    default:
+    case "settings":
       return (
-        <Home
-          balance={state.balance}
-          activity={state.activity ?? []}
-          settling={state.settling}
-          onNavigate={setScreen}
-          onRefresh={refreshBalance}
+        <Settings
+          username={state.username}
+          onBack={() => setScreen("home")}
           onLock={() => {
             chrome.runtime.sendMessage({ type: "LOCK" }, async () => {
               await refreshState();
               setScreen("unlock");
             });
           }}
+          onUsernameChanged={async () => {
+            await refreshState();
+          }}
+        />
+      );
+    default:
+      return (
+        <Home
+          balance={state.balance}
+          activity={state.activity ?? []}
+          settling={state.settling}
+          username={state.username}
+          onNavigate={setScreen}
+          onRefresh={refreshBalance}
         />
       );
   }

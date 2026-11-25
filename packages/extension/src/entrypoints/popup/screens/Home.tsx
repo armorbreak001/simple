@@ -1,4 +1,4 @@
-import { ArrowUp, ArrowDown, ArrowDownLeft, ArrowUpRight, Lock } from "lucide-react";
+import { ArrowUp, ArrowDown, ArrowDownLeft, ArrowUpRight, Settings } from "lucide-react";
 import type { Screen } from "../App";
 
 interface ActivityItem {
@@ -40,28 +40,30 @@ export function Home({
   balance,
   activity,
   settling,
+  username,
   onNavigate,
   onRefresh,
-  onLock,
 }: {
   balance: string;
   activity: ActivityItem[];
   settling: string | null;
+  username?: string;
   onNavigate: (s: Screen) => void;
   onRefresh: () => void;
-  onLock: () => void;
 }) {
   return (
     <div className="flex flex-col h-screen">
-      {/* Header — just the $ logo and lock */}
+      {/* Header — $ logo (or $username) and settings gear */}
       <div className="px-6 pt-5 pb-2 flex items-center justify-between">
-        <span className="text-lg font-bold text-accent">$</span>
+        <span className="text-lg font-bold text-accent">
+          ${username || ""}
+        </span>
         <button
-          onClick={onLock}
+          onClick={() => onNavigate("settings")}
           className="p-2 text-text-secondary hover:text-text-primary transition-colors rounded-lg hover:bg-gray-50"
-          title="Lock wallet"
+          title="Settings"
         >
-          <Lock size={16} />
+          <Settings size={16} />
         </button>
       </div>
 
