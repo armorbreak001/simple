@@ -137,25 +137,63 @@ export default defineBackground(() => {
   setInterval(pollBalance, 15_000);
   setInterval(pollActivity, 60_000);
   setInterval(tryAutoSettle, 20_000);
-  pollBalance();
-  pollActivity();
-  setTimeout(tryAutoSettle, 5_000);
-
-  // Repair: backfill Solana address if missing from older wallet data
-  repairAddresses();
+  // Repair stale addresses first (needs aesKey in session, may be a no-op
+  // if wallet is locked), then start polling
+  repairAddresses().then(() => {
+    pollBalance();
+    pollActivity();
+    setTimeout(tryAutoSettle, 5_000);
+  });
 });
 
-// ── Repair: clean up legacy Solana address data from older wallet versions ──
+// ── Repair: fix stale or wrong addresses from older code versions ──
 async function repairAddresses() {
   try {
     const { addresses } = await chrome.storage.local.get("addresses");
     if (!addresses) return;
 
+    let changed = false;
+
     // Remove legacy solana field if present
     if ("solana" in addresses) {
-      const { solana: _, ...cleaned } = addresses;
-      await chrome.storage.local.set({ addresses: cleaned });
+      delete addresses.solana;
+      changed = true;
       console.warn("[Simple] Repaired: removed legacy Solana address");
+    }
+
+    // Re-derive Radius SA address from the on-chain factory.
+    // The permissionless default factory has no code on Radius — only the
+    // custom factory (0x7d8fB3E5...) exists. Wallets created with old code
+    // may have stored the wrong SA address. Query the factory to verify.
+    if (addresses.eoa) {
+      const { aesKey } = await chrome.storage.session.get("aesKey");
+      if (aesKey) {
+        try {
+          const { vault } = (await chrome.storage.local.get("vault")) as { vault: VaultCiphertext };
+          const mnemonic = await decryptVaultWithKey(vault, aesKey);
+          const keys = deriveKeys(mnemonic);
+          try {
+            const correct = await deriveAddresses(keys.evmPrivateKeyHex);
+            if (correct.radius.toLowerCase() !== addresses.radius?.toLowerCase()) {
+              console.warn(`[Simple] Repaired: Radius SA ${addresses.radius} → ${correct.radius}`);
+              addresses.radius = correct.radius;
+              changed = true;
+            }
+            if (correct.eoa.toLowerCase() !== addresses.eoa?.toLowerCase()) {
+              addresses.eoa = correct.eoa;
+              changed = true;
+            }
+          } finally {
+            zeroKeys(keys);
+          }
+        } catch (e) {
+          console.warn("[Simple] Radius address repair skipped:", (e as Error).message?.slice(0, 100));
+        }
+      }
+    }
+
+    if (changed) {
+      await chrome.storage.local.set({ addresses });
     }
   } catch (e) {
     console.warn("[Simple] Address repair failed:", e);
@@ -288,13 +326,15 @@ async function handleUnlock(password: string) {
     await setLockout(recordSuccess());
     resetAutoLockTimer();
 
-    // Set signed fetch config for relay auth
+    // Repair stale addresses (e.g. wrong factory from older code), then poll
+    await repairAddresses();
+
+    // Set signed fetch config with the (now-repaired) address
     const { addresses } = await chrome.storage.local.get("addresses");
     if (addresses?.radius) {
       setSignedFetchConfig({ address: addresses.radius });
     }
 
-    repairAddresses();
     pollBalance();
     pollActivity();
     tryAutoSettle();
