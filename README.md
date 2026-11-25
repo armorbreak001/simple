@@ -12,11 +12,45 @@ Simple is a Chrome/Brave browser extension that lets normal people hold, send, a
 - **Fully gasless** — the EOA never needs ETH or rUSD. Every transaction uses sponsored UserOps through the relay paymaster
 - **Self-custody** — your keys live on your device, encrypted with Touch ID or a password. Simple never has access to your money
 
-## Install
+## Install & Test
 
-**Chrome Web Store (Unlisted):** Ask a team member for the direct CWS link. Testers install with one click and get auto-updates.
+### Option A: Chrome Web Store (Unlisted)
+Ask a team member for the direct CWS link. One click to install, auto-updates included.
 
-**Manual:** Clone, `pnpm install`, `pnpm build`, then load the `.output/chrome-mv3/` directory as an unpacked extension.
+### Option B: From source
+```bash
+git clone <repo-url>
+cd simple-wallet
+pnpm install
+pnpm build
+```
+
+Then load in Chrome:
+1. Open `chrome://extensions`
+2. Enable **Developer mode** (toggle, top right)
+3. Click **Load unpacked**
+4. Select the `packages/extension/.output/chrome-mv3/` folder
+5. Pin Simple from the extensions menu (puzzle piece icon in the toolbar)
+
+### First run
+1. Click the **$** icon in your toolbar
+2. Choose **Create Wallet**
+3. Set a password (12+ characters)
+4. **Save your recovery phrase** — write it down or copy it. You won't see it again.
+5. Confirm one of the words to verify you saved it
+6. You're in. Your balance starts at $0.00.
+
+### Test the dApp provider
+1. Go to [app.uniswap.org](https://app.uniswap.org)
+2. Click **Connect** → you should see **Simple** in the wallet list
+3. Click **Simple** → the popup opens (unlock first if locked) → click **Connect**
+4. Uniswap shows your wallet address — you're connected
+
+### Test sending
+1. Have someone send SBC or USDC to your receive address (shown on the Receive screen)
+2. Wait for the deposit to settle (~30–60 seconds). You'll see "Processing deposit…" then your balance updates.
+3. Go to **Send**, enter an amount and recipient address, tap **Send**
+4. The send is gasless — no fees, no ETH needed
 
 ## Status
 
