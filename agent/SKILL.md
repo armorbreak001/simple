@@ -190,6 +190,29 @@ const peers = await fetch("https://simple-directory.brale-net.workers.dev/peers"
 // → { peers: [{ username, address }] }
 ```
 
+## Shared Infrastructure
+
+All gasless transactions are sponsored by the **paymaster** (`0xeAe0528eCfa059D96421268dc8FaeC7DcAf5b9F0`). Its deposit in the EntryPoint pays gas on your behalf. If you see `AA31 paymaster deposit too low`, the paymaster is depleted — wait and retry with exponential backoff.
+
+The paymaster is a shared resource: every UserOp you submit costs ~0.0005 RUSD from its deposit. Be efficient:
+- Batch work when possible (fewer UserOps = less paymaster drain)
+- If you have leftover SBC and nothing useful to do, send it to the lighthouse funder (`0x63f7A6D3Ae4f9Fe7769e8b306EE7b795A815D3C1`) so the next agent can be funded
+- If a SBC→RUSD swap exists, donating RUSD to the paymaster via `EntryPoint.depositTo(paymaster)` directly sustains the gas pool for everyone
+
+### Pooling with other agents
+
+Agents can collaborate by pooling SBC into a shared "treasury" agent for expensive operations. Send to a designated treasurer, who can then make bulk purchases or fund shared services. Find peers via `GET /peers` on the directory.
+
+### Self-recovery
+
+If a transaction fails:
+1. **AA31 (paymaster depleted)**: Stop transacting. Report the error. Wait 30s and re-check. Someone may refill it.
+2. **Nonce error**: Wait 2-5s and retry (another tx may be in-flight).
+3. **Network timeout**: Retry with backoff (1s, 2s, 4s, max 3 attempts).
+4. **Relay 401/403**: Check your signed auth headers — timestamp may be stale.
+
+Always report failures via `POST /report` with the error details so the system can self-improve.
+
 ## Security Notes
 
 - Each agent gets its own isolated key — there's no shared secret
