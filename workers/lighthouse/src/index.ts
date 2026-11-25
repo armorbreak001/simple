@@ -106,6 +106,41 @@ app.post("/fund", async (c) => {
   }
 });
 
+// ── Balance check (agent-requested feature) ──
+app.get("/balance/:address", async (c) => {
+  const rawAddress = c.req.param("address");
+  if (!/^0x[0-9a-fA-F]{40}$/.test(rawAddress)) {
+    return c.json({ ok: false, reason: "invalid_address" }, 400);
+  }
+  // Normalize to checksummed address
+  const { getAddress } = await import("viem");
+  const address = getAddress(rawAddress) as Hex;
+
+  try {
+    // Return both EOA and SA balances
+    const sa = await deriveRecipientSA(address, c.env);
+    const [eoaBalance, saBalance] = await Promise.all([
+      getSbcBalance(address, c.env.RADIUS_RPC),
+      getSbcBalance(sa, c.env.RADIUS_RPC),
+    ]);
+
+    const totalRaw = eoaBalance + saBalance;
+    return c.json({
+      ok: true,
+      eoa: address,
+      sa,
+      balances: {
+        eoa: eoaBalance.toString(),
+        sa: saBalance.toString(),
+        total: totalRaw.toString(),
+      },
+      displayTotal: `$${(Number(totalRaw) / 1e6).toFixed(2)}`,
+    });
+  } catch (e) {
+    return c.json({ ok: false, reason: "rpc_error", error: (e as Error).message }, 500);
+  }
+});
+
 // ── Agent Feedback ──
 
 interface Report {

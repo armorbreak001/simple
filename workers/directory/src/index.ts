@@ -181,6 +181,25 @@ app.get("/reverse/:address", async (c) => {
   return c.json({ username, address });
 });
 
+// ── Peer discovery (agent-requested feature) ──
+app.get("/peers", async (c) => {
+  const limit = Math.min(parseInt(c.req.query("limit") ?? "50", 10), 200);
+
+  // List recently registered addresses (KV keys prefixed with "name:")
+  const keys = await c.env.DIRECTORY.list({ prefix: "name:", limit });
+  const peers: { username: string; address: string }[] = [];
+
+  for (const key of keys.keys) {
+    const username = key.name.replace("name:", "");
+    const address = await c.env.DIRECTORY.get(key.name);
+    if (address) {
+      peers.push({ username, address });
+    }
+  }
+
+  return c.json({ ok: true, count: peers.length, peers });
+});
+
 export default app;
 
 // ── Helpers ──
