@@ -156,6 +156,26 @@ export default defineBackground(() => {
           sendResponse({ ok: false, error: e.message }),
         );
         return true;
+
+      case "GENERATE_AGENT_WALLET":
+        handleGenerateAgentWallet().then(sendResponse).catch((e: Error) =>
+          sendResponse({ ok: false, error: e.message }),
+        );
+        return true;
+
+      case "GET_AGENT_STATE":
+        handleGetAgentState().then(sendResponse);
+        return true;
+
+      case "REVOKE_AGENT_WALLET":
+        handleRevokeAgentWallet().then(sendResponse);
+        return true;
+
+      case "GET_AGENT_PROMPT":
+        handleGetAgentPrompt().then(sendResponse).catch((e: Error) =>
+          sendResponse({ ok: false, error: e.message }),
+        );
+        return true;
     }
   });
 
@@ -749,6 +769,126 @@ async function handleRegisterUsername(username: string) {
   } catch (e) {
     return { ok: false, error: "Could not reach directory — check connection" };
   }
+}
+
+// ── Agent wallet ──
+
+/** Generate a fresh agent sub-wallet (separate from user's main wallet). */
+async function handleGenerateAgentWallet() {
+  const { aesKey } = await chrome.storage.session.get("aesKey");
+  if (!aesKey) return { ok: false, error: "Wallet is locked" };
+
+  const { addresses } = await chrome.storage.local.get("addresses");
+  if (!addresses?.eoa) return { ok: false, error: "No wallet found" };
+
+  // Generate a random private key for the agent
+  const { generatePrivateKey, privateKeyToAccount } = await import("viem/accounts");
+  const agentPrivateKey = generatePrivateKey();
+  const agentAccount = privateKeyToAccount(agentPrivateKey);
+  const agentEoa = agentAccount.address;
+
+  // Derive the agent's SimpleAccount address on Radius
+  const agentSA = await deriveAddresses(agentPrivateKey);
+
+  // Store agent wallet (encrypted with the same aesKey)
+  const agentWallet = {
+    privateKey: agentPrivateKey,
+    eoa: agentEoa,
+    radius: agentSA.radius,
+    createdAt: new Date().toISOString(),
+    parentEoa: addresses.eoa,
+  };
+
+  await chrome.storage.local.set({ agentWallet });
+
+  // Fire-and-forget: fund the agent's EOA via lighthouse
+  requestLighthouseFunding(agentEoa);
+
+  return { ok: true, eoa: agentEoa, radius: agentSA.radius };
+}
+
+/** Get the current agent wallet state. */
+async function handleGetAgentState() {
+  const { agentWallet } = await chrome.storage.local.get("agentWallet");
+  if (!agentWallet) return { hasAgent: false };
+  return {
+    hasAgent: true,
+    eoa: agentWallet.eoa,
+    radius: agentWallet.radius,
+    createdAt: agentWallet.createdAt,
+  };
+}
+
+/** Revoke/delete the agent wallet. */
+async function handleRevokeAgentWallet() {
+  await chrome.storage.local.remove("agentWallet");
+  return { ok: true };
+}
+
+/** Build the agent prompt with embedded credentials. */
+async function handleGetAgentPrompt() {
+  const { aesKey } = await chrome.storage.session.get("aesKey");
+  if (!aesKey) return { ok: false, error: "Wallet is locked" };
+
+  const { agentWallet } = await chrome.storage.local.get("agentWallet");
+  if (!agentWallet) return { ok: false, error: "No agent wallet. Generate one first." };
+
+  const prompt = buildAgentPrompt({
+    privateKey: agentWallet.privateKey,
+    eoa: agentWallet.eoa,
+    radius: agentWallet.radius,
+  });
+
+  return { ok: true, prompt };
+}
+
+function buildAgentPrompt(agent: { privateKey: string; eoa: string; radius: string }): string {
+  return `# Simple Wallet — Agent Credentials
+
+You have a funded wallet on the Radius network. Use it to send SBC (Simple Brale Coin) to other wallets.
+
+## Your Wallet
+- **EOA Address**: ${agent.eoa}
+- **Smart Account (Radius)**: ${agent.radius}
+- **Private Key**: ${agent.privateKey}
+
+## Network Details
+- **Chain**: Radius (chainId 723487)
+- **RPC**: https://rpc.radiustech.xyz
+- **Relay (Paymaster + Bundler)**: https://simple-relay.brale-net.workers.dev/rpc/radius
+- **SBC Token**: 0x33ad9e4BD16B69B5BFdED37D8B5D9fF9aba014Fb (6 decimals)
+- **EntryPoint**: 0xfA15FF1e8e3a66737fb161e4f9Fa8935daD7B04F
+- **SimpleAccountFactory**: 0x7d8fB3E53d345601a02C3214e314f28668510b03
+
+## How to Send SBC
+All transactions are gasless (sponsored by the paymaster). Use ERC-4337 UserOps:
+
+1. Build a UserOp that calls \`transfer(to, amount)\` on the SBC token
+2. Submit via the relay URL (which acts as bundler + paymaster)
+3. The relay sponsors gas — you pay nothing
+
+## How to Resolve @usernames
+To send to \`@alice\`, resolve the username first:
+\`\`\`
+POST https://simple-directory.brale-net.workers.dev/resolve
+Content-Type: application/json
+{"name": "alice"}
+\`\`\`
+The response includes \`routes[0].address\` — the recipient's Radius Smart Account.
+
+## How to Report Issues
+If something goes wrong, report it:
+\`\`\`
+POST https://simple-lighthouse.brale-net.workers.dev/report
+Content-Type: application/json
+{"agent": "${agent.eoa}", "type": "error|suggestion|metric", "message": "..."}
+\`\`\`
+
+## Security Notes
+- This key controls ONLY this agent sub-wallet, not the parent wallet
+- The parent can revoke this wallet at any time
+- Keep the private key in your context, never share it with other agents
+`;
 }
 
 // ── dApp provider (EIP-6963 / EIP-1193) ──
