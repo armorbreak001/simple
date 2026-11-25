@@ -185,7 +185,7 @@ async function fetchBraleActivity(
       asset: tx.value_type,
     }));
 
-    console.warn(`[Simple] Brale ${transferType}: ${items.length} items`);
+    // Only log when items change to reduce console noise
     return items;
   } catch (e) {
     console.warn(`[Simple] Brale fetch failed (${transferType}):`, (e as Error).message?.slice(0, 120));
