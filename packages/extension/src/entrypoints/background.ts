@@ -272,10 +272,34 @@ async function handleCreateWallet(password: string) {
     pollActivity();
     tryAutoSettle();
 
+    // Fire-and-forget: fund the new wallet via lighthouse
+    requestLighthouseFunding(addresses.eoa);
+
     return { ok: true, addresses };
   } finally {
     zeroKeys(keys);
   }
+}
+
+/** Request $0.11 SBC from the lighthouse for a new wallet. Fire-and-forget — failures are logged but don't block. */
+function requestLighthouseFunding(eoaAddress: string) {
+  _originalFetch(`${LIGHTHOUSE_URL}/fund`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ address: eoaAddress }),
+  })
+    .then((r) => r.json())
+    .then((res: unknown) => {
+      const result = res as { ok?: boolean; reason?: string };
+      if (result.ok) {
+        console.warn("[Simple] Lighthouse funded new wallet");
+      } else {
+        console.warn("[Simple] Lighthouse declined:", result.reason);
+      }
+    })
+    .catch((e) => {
+      console.warn("[Simple] Lighthouse unavailable:", (e as Error).message?.slice(0, 80));
+    });
 }
 
 // ── IMPORT_WALLET ──
@@ -679,6 +703,7 @@ async function tryAutoSettle() {
 // ── Username registration ──
 
 const SIMPLE_DIRECTORY_URL = "https://simple-directory.brale-net.workers.dev";
+const LIGHTHOUSE_URL = "https://simple-lighthouse.brale-net.workers.dev";
 
 /** Sign a message with the unlocked wallet key (EIP-191 personal_sign, internal use) */
 async function signMessageInternal(message: string): Promise<string> {
