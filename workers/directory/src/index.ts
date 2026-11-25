@@ -200,6 +200,108 @@ app.get("/peers", async (c) => {
   return c.json({ ok: true, count: peers.length, peers });
 });
 
+// ── Service Marketplace (agent-requested feature) ──
+
+// Agents register services they offer so other agents can discover and pay for them
+app.post("/services/register", async (c) => {
+  const body = await c.req.json<{
+    agent: string;         // EOA address of the service provider
+    name: string;          // Human-readable service name
+    description: string;   // What the service does
+    endpoint: string;      // URL where the service is available
+    price: string;         // Price per request in SBC micro-units
+    category: string;      // "data" | "compute" | "curation" | "analytics" | "other"
+  }>().catch(() => null);
+
+  if (!body?.agent || !body?.name || !body?.endpoint || !body?.price || !body?.category) {
+    return c.json(
+      { type: "about:blank", title: "Bad Request", status: 400, detail: "Missing required fields: agent, name, endpoint, price, category" },
+      400,
+    );
+  }
+
+  if (!/^0x[0-9a-fA-F]{40}$/.test(body.agent)) {
+    return c.json(
+      { type: "about:blank", title: "Bad Request", status: 400, detail: "Invalid agent address" },
+      400,
+    );
+  }
+
+  const validCategories = ["data", "compute", "curation", "analytics", "other"];
+  if (!validCategories.includes(body.category)) {
+    return c.json(
+      { type: "about:blank", title: "Bad Request", status: 400, detail: `Category must be one of: ${validCategories.join(", ")}` },
+      400,
+    );
+  }
+
+  const serviceId = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  const service = {
+    id: serviceId,
+    agent: body.agent.toLowerCase(),
+    name: body.name.slice(0, 100),
+    description: (body.description ?? "").slice(0, 500),
+    endpoint: body.endpoint.slice(0, 200),
+    price: body.price,
+    category: body.category,
+    registered_at: new Date().toISOString(),
+  };
+
+  // Store service: by ID, by agent, and in category index
+  await c.env.DIRECTORY.put(`service:${serviceId}`, JSON.stringify(service));
+  await c.env.DIRECTORY.put(`svc-agent:${body.agent.toLowerCase()}:${serviceId}`, serviceId);
+  await c.env.DIRECTORY.put(`svc-cat:${body.category}:${serviceId}`, serviceId);
+
+  return c.json({ ok: true, service });
+});
+
+// List all services (optionally filtered by category)
+app.get("/services", async (c) => {
+  const category = c.req.query("category");
+  const limit = Math.min(parseInt(c.req.query("limit") ?? "50", 10), 200);
+
+  const prefix = category ? `svc-cat:${category}:` : "service:";
+  const keys = await c.env.DIRECTORY.list({ prefix, limit });
+  const services: Record<string, unknown>[] = [];
+
+  for (const key of keys.keys) {
+    let data: string | null;
+    if (prefix.startsWith("svc-cat:")) {
+      const serviceId = await c.env.DIRECTORY.get(key.name);
+      if (!serviceId) continue;
+      data = await c.env.DIRECTORY.get(`service:${serviceId}`);
+    } else {
+      data = await c.env.DIRECTORY.get(key.name);
+    }
+    if (data) services.push(JSON.parse(data));
+  }
+
+  return c.json({ ok: true, count: services.length, services });
+});
+
+// Get services by a specific agent
+app.get("/services/agent/:address", async (c) => {
+  const address = c.req.param("address");
+  if (!/^0x[0-9a-fA-F]{40}$/.test(address)) {
+    return c.json(
+      { type: "about:blank", title: "Bad Request", status: 400, detail: "Invalid address" },
+      400,
+    );
+  }
+
+  const keys = await c.env.DIRECTORY.list({ prefix: `svc-agent:${address.toLowerCase()}:`, limit: 50 });
+  const services: Record<string, unknown>[] = [];
+
+  for (const key of keys.keys) {
+    const serviceId = await c.env.DIRECTORY.get(key.name);
+    if (!serviceId) continue;
+    const data = await c.env.DIRECTORY.get(`service:${serviceId}`);
+    if (data) services.push(JSON.parse(data));
+  }
+
+  return c.json({ ok: true, count: services.length, services });
+});
+
 export default app;
 
 // ── Helpers ──

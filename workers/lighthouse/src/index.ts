@@ -233,10 +233,65 @@ app.get("/reports/suggestions", async (c) => {
   return c.json({ ok: true, suggestions });
 });
 
+// ── Batch Fund (agent-requested improvement) ──
+app.post("/fund/batch", async (c) => {
+  const body = await c.req.json<{ addresses: string[] }>().catch(() => null);
+  if (!body?.addresses || !Array.isArray(body.addresses) || body.addresses.length === 0) {
+    return c.json({ ok: false, reason: "missing_addresses" }, 400);
+  }
+  if (body.addresses.length > 50) {
+    return c.json({ ok: false, reason: "max_50_per_batch" }, 400);
+  }
+
+  const dripAmount = getDripAmount(c.env);
+  const funderSA = await getFunderSA(c.env);
+  const balance = await getSbcBalance(funderSA, c.env.RADIUS_RPC);
+  const validAddresses: Hex[] = [];
+
+  for (const addr of body.addresses) {
+    if (!/^0x[0-9a-fA-F]{40}$/.test(addr)) continue;
+    const existing = await c.env.FUNDED.get(`funded:${addr.toLowerCase()}`);
+    if (existing) continue;
+    validAddresses.push(addr as Hex);
+  }
+
+  if (validAddresses.length === 0) {
+    return c.json({ ok: false, reason: "no_eligible_addresses" }, 400);
+  }
+
+  const totalNeeded = dripAmount * BigInt(validAddresses.length);
+  if (balance < totalNeeded) {
+    return c.json({ ok: false, reason: "depleted", eligible: validAddresses.length }, 503);
+  }
+
+  // Fund serially (each is a UserOp — nonce must be sequential)
+  const results: { address: string; ok: boolean; txHash?: string; error?: string }[] = [];
+  for (const addr of validAddresses) {
+    try {
+      const recipientSA = await deriveRecipientSA(addr, c.env);
+      const txHash = await sendDrip(c.env, funderSA, recipientSA, dripAmount);
+      await c.env.FUNDED.put(`funded:${addr.toLowerCase()}`, new Date().toISOString());
+      results.push({ address: addr, ok: true, txHash });
+    } catch (e) {
+      results.push({ address: addr, ok: false, error: (e as Error).message?.slice(0, 100) });
+    }
+  }
+
+  const funded = results.filter((r) => r.ok).length;
+  return c.json({ ok: funded > 0, funded, total: validAddresses.length, results });
+});
+
 // ── Bounties (agents earn SBC for useful work) ──
+// Daily reset: claim keys include the UTC date so agents can earn once per bounty per day
+function todayKey(): string {
+  return new Date().toISOString().slice(0, 10); // "2026-11-25"
+}
+
 app.get("/bounties", (c) => {
   return c.json({
     ok: true,
+    resets: "daily",
+    today: todayKey(),
     bounties: [
       {
         id: "feedback-useful",
@@ -256,6 +311,12 @@ app.get("/bounties", (c) => {
         reward: "3000", // $0.003 SBC
         status: "active",
       },
+      {
+        id: "service-launch",
+        description: "Register a new paid service on the directory marketplace and serve at least 1 request",
+        reward: "10000", // $0.01 SBC
+        status: "active",
+      },
     ],
   });
 });
@@ -272,11 +333,11 @@ app.post("/bounties/claim", async (c) => {
     return c.json({ ok: false, reason: "missing_fields" }, 400);
   }
 
-  // Check if already claimed by this agent
-  const claimKey = `claim:${body.agent.toLowerCase()}:${body.bounty_id}`;
+  // Daily reset: include date in claim key so agents can claim again tomorrow
+  const claimKey = `claim:${todayKey()}:${body.agent.toLowerCase()}:${body.bounty_id}`;
   const existing = await c.env.FUNDED.get(claimKey);
   if (existing) {
-    return c.json({ ok: false, reason: "already_claimed" }, 409);
+    return c.json({ ok: false, reason: "already_claimed_today" }, 409);
   }
 
   // Reward amounts by bounty type
@@ -284,6 +345,7 @@ app.post("/bounties/claim", async (c) => {
     "feedback-useful": 5000n,
     "network-report": 2000n,
     "peer-discovery": 3000n,
+    "service-launch": 10000n,
   };
 
   const reward = rewards[body.bounty_id];
@@ -307,7 +369,8 @@ app.post("/bounties/claim", async (c) => {
   try {
     const recipientSA = await deriveRecipientSA(address, c.env);
     const txHash = await sendDrip(c.env, funderSA, recipientSA, reward);
-    await c.env.FUNDED.put(claimKey, new Date().toISOString());
+    // TTL 48h so old claim keys auto-expire
+    await c.env.FUNDED.put(claimKey, new Date().toISOString(), { expirationTtl: 48 * 60 * 60 });
 
     return c.json({ ok: true, txHash, reward: reward.toString() });
   } catch (e) {

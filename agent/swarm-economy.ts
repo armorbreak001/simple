@@ -237,75 +237,54 @@ async function run() {
   }
 
   // ── Phase 1: Onboard (concurrent) ──
-  console.log(`\n📡 Phase 1: Self-onboarding ${NUM} agents (10 concurrent)...\n`);
+  console.log(`\n📡 Phase 1: Funding ${NUM} agents (serial)...\n`);
 
   const client = createPublicClient({ chain: radius, transport: http(RADIUS_RPC) });
   const agents: Agent[] = [];
   let fundedCount = 0;
   let failedCount = 0;
 
-  const fundResults = await Promise.all(
-    Array.from({ length: NUM }, (_, i) =>
-      fundLimit(async () => {
-        const privateKey = generatePrivateKey();
-        const account = privateKeyToAccount(privateKey);
-        const eoa = account.address;
-        const sa = (await client.readContract({
-          address: FACTORY,
-          abi: factoryAbi,
-          functionName: "getAddress",
-          args: [eoa, 0n],
-        })) as Hex;
+  for (let i = 0; i < NUM; i++) {
+    const privateKey = generatePrivateKey();
+    const account = privateKeyToAccount(privateKey);
+    const eoa = account.address;
+    const sa = (await client.readContract({
+      address: FACTORY,
+      abi: factoryAbi,
+      functionName: "getAddress",
+      args: [eoa, 0n],
+    })) as Hex;
 
-        let funded = false;
-        let fundError = "";
-        try {
-          const res = await fetch(`${LIGHTHOUSE}/fund`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ address: eoa }),
-          });
-          const body = (await res.json()) as { ok: boolean; reason?: string; error?: string };
-          funded = body.ok;
-          if (!funded) fundError = body.reason ?? body.error ?? "unknown";
-        } catch (e) {
-          fundError = (e as Error).message?.slice(0, 60) ?? "fetch error";
-        }
+    let funded = false;
+    let fundError = "";
+    try {
+      const res = await fetch(`${LIGHTHOUSE}/fund`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ address: eoa }),
+      });
+      const body = (await res.json()) as { ok: boolean; reason?: string; error?: string };
+      funded = body.ok;
+      if (!funded) fundError = body.reason ?? body.error?.slice(0, 80) ?? "unknown";
+    } catch (e) {
+      fundError = (e as Error).message?.slice(0, 60) ?? "fetch error";
+    }
 
-        if (funded) fundedCount++;
-        else {
-          failedCount++;
-          if (failedCount <= 3) console.log(`  ⚠️ agent-${i}: ${fundError}`);
-        }
+    if (funded) fundedCount++;
+    else failedCount++;
 
-        // Progress every 10 agents
-        if ((fundedCount + failedCount) % 10 === 0) {
-          process.stdout.write(
-            `  ${fundedCount + failedCount}/${NUM} (${fundedCount} ✅ ${failedCount} ❌)\r`,
-          );
-        }
+    agents.push({
+      id: i, name: `agent-${i}`, privateKey, eoa, sa, funded,
+      balance: 0n, earned: 0n, spent: 0n, sends: 0,
+      discoveries: [], errors: funded ? [] : [`fund:${fundError}`], feedback: [],
+    });
 
-        return {
-          id: i,
-          name: `agent-${i}`,
-          privateKey,
-          eoa,
-          sa,
-          funded,
-          balance: 0n,
-          earned: 0n,
-          spent: 0n,
-          sends: 0,
-          discoveries: [],
-          errors: funded ? [] : [`fund: ${fundError}`],
-          feedback: [],
-        } satisfies Agent;
-      }),
-    ),
-  );
+    if ((i + 1) % 10 === 0 || i === NUM - 1) {
+      console.log(`  ${i + 1}/${NUM}: ${fundedCount} ✅ ${failedCount} ❌`);
+    }
+  }
 
-  agents.push(...fundResults.sort((a, b) => a.id - b.id));
-  console.log(`\n  Done: ${fundedCount} ✅  ${failedCount} ❌`);
+  console.log(`\n  Funded: ${fundedCount}/${NUM}`);
 
   // Save creds
   mkdirSync("agent/.swarm-creds", { recursive: true });
