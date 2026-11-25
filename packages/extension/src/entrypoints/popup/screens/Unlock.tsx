@@ -82,8 +82,8 @@ export function Unlock({ onUnlocked }: { onUnlocked: () => void }) {
     return (
       <div className="flex flex-col h-screen">
         <div className="flex-1 flex flex-col items-center justify-center px-8 text-center">
-          <div className="w-14 h-14 bg-warning/10 rounded-2xl flex items-center justify-center mb-5">
-            <span className="text-2xl">🔒</span>
+          <div className="w-14 h-14 bg-accent/10 rounded-2xl flex items-center justify-center mb-5">
+            <span className="text-2xl font-bold text-accent">$</span>
           </div>
           <h1 className="text-xl font-semibold mb-2">Upgrade your password</h1>
           <p className="text-sm text-text-secondary leading-relaxed mb-6">

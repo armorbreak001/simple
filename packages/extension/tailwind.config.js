@@ -10,6 +10,7 @@ export default {
         border: "rgb(var(--color-border) / <alpha-value>)",
         "text-secondary": "rgb(var(--color-text-secondary) / <alpha-value>)",
         danger: "rgb(var(--color-danger) / <alpha-value>)",
+        warning: "rgb(var(--color-warning) / <alpha-value>)",
       },
       borderRadius: {
         xl: "var(--radius)",

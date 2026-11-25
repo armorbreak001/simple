@@ -29,7 +29,6 @@ interface AppState {
   activity: ActivityItem[];
   settling: string | null;
   pendingSend: { userOpHash: string; to: string; amount: string } | null;
-  _activityDebug?: { ts: number; count?: number; error?: string; msg?: string; addr?: string };
 }
 
 export function App() {
@@ -60,7 +59,7 @@ export function App() {
     reportActivity();
 
     const listener = (changes: Record<string, chrome.storage.StorageChange>) => {
-      if (changes.balance || changes.activity || changes.settling || changes.pendingSend || changes._activityDebug) {
+      if (changes.balance || changes.activity || changes.settling || changes.pendingSend) {
         setState((prev) => {
           if (!prev) return prev;
           return {
@@ -69,7 +68,6 @@ export function App() {
             ...(changes.activity ? { activity: changes.activity.newValue ?? [] } : {}),
             ...(changes.settling !== undefined ? { settling: changes.settling.newValue ?? null } : {}),
             ...(changes.pendingSend !== undefined ? { pendingSend: changes.pendingSend.newValue ?? null } : {}),
-            ...(changes._activityDebug ? { _activityDebug: changes._activityDebug.newValue } : {}),
           };
         });
       }
@@ -148,7 +146,6 @@ export function App() {
               setScreen("unlock");
             });
           }}
-          _activityDebug={state._activityDebug}
         />
       );
   }

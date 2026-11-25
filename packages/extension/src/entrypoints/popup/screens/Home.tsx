@@ -51,7 +51,6 @@ export function Home({
   onNavigate,
   onRefresh,
   onLock,
-  _activityDebug,
 }: {
   balance: string;
   activity: ActivityItem[];
@@ -61,7 +60,6 @@ export function Home({
   onNavigate: (s: Screen) => void;
   onRefresh: () => void;
   onLock: () => void;
-  _activityDebug?: { ts: number; count?: number; error?: string; msg?: string; addr?: string } | null;
 }) {
   const [showAccountMenu, setShowAccountMenu] = useState(false);
 
@@ -100,9 +98,9 @@ export function Home({
                   }`}
                 >
                   Account {acct.index + 1}
-                  {acct.addresses?.radius && (
+                  {acct.addresses?.eoa && (
                     <span className="block text-xs text-text-secondary font-mono">
-                      {truncate(acct.addresses.radius)}
+                      {truncate(acct.addresses.eoa)}
                     </span>
                   )}
                 </button>
@@ -138,7 +136,7 @@ export function Home({
         {settling && (
           <div className="flex items-center gap-2 mt-3">
             <div className="w-3 h-3 border-2 border-text-secondary border-t-transparent rounded-full animate-spin" />
-            <span className="text-xs text-text-secondary">{settling}</span>
+            <span className="text-xs text-text-secondary">Processing deposit…</span>
           </div>
         )}
       </div>
@@ -164,21 +162,8 @@ export function Home({
       </div>
 
       {/* Activity */}
-      <div className="border-t border-border px-6 pt-4 pb-6 flex-shrink-0 overflow-y-auto" style={{ maxHeight: "240px" }}>
+      <div className="border-t border-border px-6 pt-4 pb-6 flex-shrink-0 overflow-y-auto max-h-60">
         <p className="text-sm font-medium text-text-secondary mb-3">Activity</p>
-
-        {/* Temporary debug info — remove before shipping */}
-        {_activityDebug && (
-          <div className="mb-2 p-2 bg-yellow-50 rounded text-[10px] font-mono text-yellow-800 break-all">
-            {_activityDebug.error
-              ? `❌ ${_activityDebug.error}`
-              : _activityDebug.msg
-                ? `⚠️ ${_activityDebug.msg}`
-                : `✅ ${_activityDebug.count ?? 0} items | ${_activityDebug.addr?.slice(0, 10)}…`}
-            {" | "}
-            {new Date(_activityDebug.ts).toLocaleTimeString()}
-          </div>
-        )}
 
         {activity.length === 0 ? (
           <div className="text-center py-6">

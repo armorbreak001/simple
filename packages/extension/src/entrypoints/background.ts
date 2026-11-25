@@ -561,7 +561,7 @@ async function tryAutoSettle() {
           await chrome.storage.local.remove("pendingSettle");
         }
         if (status.status === "settling" || status.status === "pending") {
-          await setSettling("Settling to Radius…");
+          await setSettling("processing");
           return;
         }
       } catch (e) {
@@ -575,7 +575,7 @@ async function tryAutoSettle() {
       let settleKeys: DerivedKeys | null = null;
       try {
         settleKeys = await getKeys(aesKey);
-        await setSettling("Consolidating on Radius…");
+        await setSettling("processing");
         const result = await consolidateEoaToSimpleAccount(settleKeys.evmPrivateKeyHex, addresses.radius, RELAY_URL_RADIUS);
 
         if (result.ok && result.amount !== "0.00") {
@@ -613,7 +613,7 @@ async function tryAutoSettle() {
           const usdAmount = parseFloat(biggest.usdAmount);
 
           if (usdAmount >= 0.01) {
-            await setSettling(`Settling $${biggest.usdAmount} ${biggest.symbol} from Base…`);
+            await setSettling("processing");
             console.warn(`[Simple] Settling $${biggest.usdAmount} ${biggest.symbol} from Base → Radius`);
 
             const RELAY_URL_BASE = `${RELAY_URL}/rpc/base`;

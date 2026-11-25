@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.3.0 — 2026-11-25
+
+### Production audit — pixel-perfect pass
+- **Removed debug artifacts:** `_activityDebug` yellow box, all prop drilling and storage listeners for it.
+- **Zero jargon in UI:** no "Base", "Radius", "SBC", "Dollar Network" anywhere the user can see. Settling indicator says "Processing deposit…", never chain/token names.
+- **One receive address:** removed chain picker (Direct/Base tabs). Shows only the EOA — same address on every EVM chain.
+- **Account dropdown:** shows EOA address, not SA address.
+- **Number input:** hidden browser spin arrows via CSS.
+- **QR code:** removed shadow for cleaner, flatter look (Teenage Engineering style).
+- **Send validation:** inline red error when amount exceeds balance ("Exceeds balance ($X.XX)").
+- **Password upgrade:** replaced 🔒 emoji with consistent $ icon.
+- **CSS hardening:** `height: 540px` (not `min-height`), `overflow: hidden` on body. Added `--color-warning` variable. `warning` color in Tailwind config.
+- **Activity list:** replaced inline `maxHeight` style with Tailwind `max-h-60`.
+- **Sent confirmation:** extended dismiss to 2.5s for better feel.
+
+### Settlement fixes
+- **SA factory mismatch:** removed custom `factoryAddress` from all `toSimpleSmartAccount` calls. The permissionless default factory (`0x91E6...`) matches the deployed SA. The Radius-documented factory (`0x7d8f...`) produced a different address. Sends would have broken.
+- **SBC permit domain:** `BASE_PERMIT_DOMAINS` lookup table — USDC uses `"USD Coin"/"2"`, SBC uses `"Stable Coin"/"1"`.
+- **callGasLimit:** bumped to 800k for the 4-call settle batch. 500k caused OOG for SBC (18 decimals).
+- **Activity filtering:** hides all Base activity (settlement plumbing). Hides sends to infrastructure. Labels solver fills as "Deposit" with "Settled from deposit" text.
+
 ## 0.2.0 — 2026-11-25
 
 ### Added — gasless settlement (Base → Radius)

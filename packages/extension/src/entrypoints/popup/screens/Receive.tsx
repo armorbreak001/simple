@@ -34,7 +34,7 @@ export function Receive({
 
       {/* QR and address */}
       <div className="flex-1 flex flex-col items-center justify-center px-6 gap-5">
-        <div className="p-4 bg-white border border-border rounded-2xl shadow-sm">
+        <div className="p-4 bg-white border border-border rounded-2xl">
           <QRCodeSVG
             value={address || "0x0"}
             size={180}
@@ -65,11 +65,8 @@ export function Receive({
       <div className="px-6 pb-8">
         <div className="bg-surface border border-border rounded-xl p-4">
           <p className="text-sm text-text-secondary leading-relaxed">
-            Send USDC or stablecoins to this address on Base. They'll be
-            converted and added to your balance automatically.
-          </p>
-          <p className="text-xs text-text-secondary/60 mt-2">
-            Most stablecoins on Base are accepted.
+            Send stablecoins to this address. They'll be converted and
+            added to your balance automatically.
           </p>
         </div>
       </div>

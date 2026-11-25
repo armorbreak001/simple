@@ -97,7 +97,7 @@ export function Send({
         setSending(false);
         if (res.ok) {
           setStep("sent");
-          setTimeout(onSent, 2000);
+          setTimeout(onSent, 2500);
         } else {
           setError(res.error ?? "Send failed");
           setStep("review");
@@ -205,8 +205,14 @@ export function Send({
               autoFocus
             />
           </div>
-          <p className="text-xs text-text-secondary mt-1.5 px-1">
-            Balance: ${balance}
+          <p className={`text-xs mt-1.5 px-1 ${
+            amount && !isAmountWithinBalance(amount, balance) && parseFloat(amount) > 0
+              ? "text-danger"
+              : "text-text-secondary"
+          }`}>
+            {amount && !isAmountWithinBalance(amount, balance) && parseFloat(amount) > 0
+              ? `Exceeds balance ($${balance})`
+              : `Balance: $${balance}`}
           </p>
         </div>
 
