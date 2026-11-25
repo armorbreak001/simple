@@ -218,8 +218,9 @@ export function Home({
                     {item.type === "receive" ? "Received" : "Sent"}
                   </p>
                   <p className="text-xs text-text-secondary truncate">
-                    {item.type === "receive" ? "From" : "To"}{" "}
-                    {truncate(item.counterparty)}
+                    {item.counterparty === "Deposit"
+                      ? "Settled from deposit"
+                      : `${item.type === "receive" ? "From" : "To"} ${truncate(item.counterparty)}`}
                     {item.timestamp ? ` · ${timeAgo(item.timestamp)}` : ""}
                   </p>
                 </div>

@@ -23,6 +23,19 @@ export interface ActivityItem {
   asset: string;
 }
 
+/**
+ * Known infrastructure addresses — transactions involving these are settlement
+ * plumbing and should be hidden or relabeled in the activity feed.
+ */
+const INFRA_ADDRESSES = new Set([
+  "0x75770a6c6746d8b5b1c82c149b61b5bbc3dedde5", // Solver/filler
+  "0x4f0c8045479dd9163977f3511c11a13d0dd666da", // Base escrow
+  "0xd6b99696c2a1363b30b47b850027d38fe177fc55", // Radius escrow
+  "0x562560bf0a80c509113120f754ac5c54ca0fc63d", // Radius settlement contract
+]);
+
+const SOLVER_ADDRESS = "0x75770a6c6746d8b5b1c82c149b61b5bbc3dedde5";
+
 const SBC_TRANSFER_EVENT = parseAbiItem(
   "event Transfer(address indexed from, address indexed to, uint256 value)",
 );
@@ -220,12 +233,32 @@ export async function getActivity(
     for (const item of braleBase) all.set(item.id, item);
   }
 
+  // Filter and relabel settlement plumbing
+  const visible: ActivityItem[] = [];
+  for (const item of all.values()) {
+    const cp = item.counterparty.toLowerCase();
+
+    // Hide all Base activity — it's settlement plumbing, not user-facing
+    if (item.chain === "base") continue;
+
+    // Hide sends to infrastructure (escrow, settlement contracts)
+    if (item.type === "send" && INFRA_ADDRESSES.has(cp)) continue;
+
+    // Relabel solver fills as "Deposit" (settlement arrived)
+    if (item.type === "receive" && cp === SOLVER_ADDRESS) {
+      visible.push({ ...item, counterparty: "Deposit" });
+      continue;
+    }
+
+    visible.push(item);
+  }
+
   // Sort by timestamp descending
-  const sorted = Array.from(all.values()).sort((a, b) => {
+  visible.sort((a, b) => {
     return new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime();
   });
 
-  return sorted;
+  return visible;
 }
 
 /** @deprecated No longer needed — fetches directly from Brale */
