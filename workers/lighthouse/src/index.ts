@@ -33,6 +33,7 @@ interface Env {
   LIGHTHOUSE_KEY: string; // hex private key (with or without 0x prefix)
   RADIUS_RPC: string;
   RELAY_URL: string;
+  RELAY_SERVICE?: Fetcher; // Service Binding to simple-relay (avoids CF Worker-to-Worker 1042)
   DRIP_AMOUNT?: string; // override via env var, default 110000 ($0.11 SBC, 6 decimals)
 }
 
@@ -380,11 +381,14 @@ async function getSbcBalance(address: Hex, rpcUrl: string): Promise<bigint> {
 /**
  * Create a signed fetch for relay auth.
  * Attaches X-Simple-Address, X-Simple-Timestamp, X-Simple-Signature headers.
+ * Uses Service Binding (RELAY_SERVICE) when available to avoid CF Worker-to-Worker
+ * error 1042 on same-account workers.dev domains.
  */
 function createSignedRelayFetch(
   relayUrl: string,
   privateKey: Hex,
   saAddress: Hex,
+  relayService?: Fetcher,
 ): typeof fetch {
   return async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const { privateKeyToAccount } = await import("viem/accounts");
@@ -414,6 +418,10 @@ function createSignedRelayFetch(
     headers.set("X-Simple-Timestamp", timestamp);
     headers.set("X-Simple-Signature", signature);
 
+    // Use Service Binding if available (avoids CF same-account routing issues)
+    if (relayService) {
+      return relayService.fetch(new Request(url, { ...init, headers }));
+    }
     return fetch(input, { ...init, headers });
   };
 }
@@ -425,7 +433,7 @@ async function sendDrip(env: Env, funderSA: Hex, recipient: Hex, amount: bigint)
   const { createBundlerClient, createPaymasterClient } = await import("viem/account-abstraction");
 
   const owner = privateKeyToAccount(getPrivateKey(env));
-  const signedFetch = createSignedRelayFetch(env.RELAY_URL, getPrivateKey(env), funderSA);
+  const signedFetch = createSignedRelayFetch(env.RELAY_URL, getPrivateKey(env), funderSA, env.RELAY_SERVICE);
 
   const client = createPublicClient({
     chain: radius,

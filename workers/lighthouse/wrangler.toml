@@ -16,6 +16,10 @@ binding = "REPORTS"
 id = "68763b2897934eb18bb0af72c6071585"
 preview_id = "lighthouse-reports-preview"
 
+[[services]]
+binding = "RELAY_SERVICE"
+service = "simple-relay"
+
 [vars]
 RADIUS_RPC = "https://rpc.radiustech.xyz"
 RELAY_URL = "https://simple-relay.brale-net.workers.dev/rpc/radius"
