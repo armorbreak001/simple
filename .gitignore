@@ -3,6 +3,8 @@ node_modules
 .env.*
 .dev.vars
 .wrangler/
+.swarm-creds/
+.fixer-state.json
 *.key
 out/
 .output/
