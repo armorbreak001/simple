@@ -50,7 +50,7 @@ vi.mock("viem/account-abstraction", () => ({
   createPaymasterClient: () => ({}),
 }));
 
-// A simple in-memory KV mock
+// A simple in-memory KV mock with list support
 function createMockKV() {
   const store = new Map<string, string>();
   return {
@@ -58,6 +58,13 @@ function createMockKV() {
     put: vi.fn((key: string, value: string) => {
       store.set(key, value);
       return Promise.resolve();
+    }),
+    list: vi.fn(({ prefix, limit }: { prefix?: string; limit?: number } = {}) => {
+      const matching = [...store.keys()]
+        .filter((k) => !prefix || k.startsWith(prefix))
+        .slice(0, limit ?? 100)
+        .map((name) => ({ name }));
+      return Promise.resolve({ keys: matching });
     }),
     _store: store,
   };
@@ -85,6 +92,7 @@ describe("Lighthouse /fund", () => {
   function makeEnv() {
     return {
       FUNDED: mockKV as unknown as KVNamespace,
+      REPORTS: createMockKV() as unknown as KVNamespace,
       LIGHTHOUSE_KEY: "0x0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
       RADIUS_RPC: "https://rpc.radiustech.xyz",
       RELAY_URL: "https://simple-relay.brale-net.workers.dev/rpc/radius",
@@ -166,6 +174,7 @@ describe("Lighthouse /health", () => {
     const req = new Request("http://localhost/health");
     const env = {
       FUNDED: mockKV as unknown as KVNamespace,
+      REPORTS: createMockKV() as unknown as KVNamespace,
       LIGHTHOUSE_KEY: "0x0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
       RADIUS_RPC: "https://rpc.radiustech.xyz",
       RELAY_URL: "https://simple-relay.brale-net.workers.dev/rpc/radius",
@@ -175,5 +184,84 @@ describe("Lighthouse /health", () => {
     const body = await res.json() as { ok: boolean; balance: string };
     expect(body.ok).toBe(true);
     expect(body.balance).toBe("5000000");
+  });
+});
+
+describe("Lighthouse /report", () => {
+  let app: typeof import("./index").default;
+  let reportsKV: ReturnType<typeof createMockKV>;
+
+  beforeEach(async () => {
+    vi.clearAllMocks();
+    reportsKV = createMockKV();
+    mockGetAddress.mockResolvedValue("0x9999999999999999999999999999999999999999");
+    mockGetBalance.mockResolvedValue(5000000n);
+    const mod = await import("./index");
+    app = mod.default;
+  });
+
+  function makeEnv() {
+    return {
+      FUNDED: createMockKV() as unknown as KVNamespace,
+      REPORTS: reportsKV as unknown as KVNamespace,
+      LIGHTHOUSE_KEY: "0x0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      RADIUS_RPC: "https://rpc.radiustech.xyz",
+      RELAY_URL: "https://simple-relay.brale-net.workers.dev/rpc/radius",
+    };
+  }
+
+  it("accepts a valid report", async () => {
+    const req = new Request("http://localhost/report", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ agent: "0xABC", type: "error", message: "transfer reverted" }),
+    });
+    const res = await app.fetch(req, makeEnv() as never);
+    expect(res.status).toBe(200);
+    const body = await res.json() as { ok: boolean; id: string };
+    expect(body.ok).toBe(true);
+    expect(body.id).toBeDefined();
+    expect(reportsKV.put).toHaveBeenCalled();
+  });
+
+  it("rejects report with missing fields", async () => {
+    const req = new Request("http://localhost/report", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ agent: "0xABC" }),
+    });
+    const res = await app.fetch(req, makeEnv() as never);
+    expect(res.status).toBe(400);
+  });
+
+  it("rejects report with invalid type", async () => {
+    const req = new Request("http://localhost/report", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ agent: "0xABC", type: "invalid", message: "test" }),
+    });
+    const res = await app.fetch(req, makeEnv() as never);
+    expect(res.status).toBe(400);
+  });
+
+  it("stores a suggestion and retrieves it via /reports/suggestions", async () => {
+    const env = makeEnv();
+    // Submit a suggestion
+    const postReq = new Request("http://localhost/report", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ agent: "0xABC", type: "suggestion", message: "add batch sends" }),
+    });
+    const postRes = await app.fetch(postReq, env as never);
+    expect(postRes.status).toBe(200);
+
+    // Retrieve suggestions
+    const getReq = new Request("http://localhost/reports/suggestions");
+    const getRes = await app.fetch(getReq, env as never);
+    expect(getRes.status).toBe(200);
+    const body = await getRes.json() as { ok: boolean; suggestions: { message: string }[] };
+    expect(body.ok).toBe(true);
+    expect(body.suggestions.length).toBe(1);
+    expect(body.suggestions[0].message).toBe("add batch sends");
   });
 });

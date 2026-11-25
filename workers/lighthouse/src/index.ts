@@ -21,6 +21,7 @@ import {
 
 interface Env {
   FUNDED: KVNamespace;
+  REPORTS: KVNamespace;
   LIGHTHOUSE_KEY: string; // hex private key (with or without 0x prefix)
   RADIUS_RPC: string;
   RELAY_URL: string;
@@ -92,6 +93,97 @@ app.post("/fund", async (c) => {
     console.error("[Lighthouse] Fund error:", (e as Error).message);
     return c.json({ ok: false, reason: "send_failed", error: (e as Error).message }, 500);
   }
+});
+
+// ── Agent Feedback ──
+
+interface Report {
+  id: string;
+  agent: string;
+  type: "error" | "suggestion" | "metric";
+  message: string;
+  context?: Record<string, unknown>;
+  ts: string;
+}
+
+app.post("/report", async (c) => {
+  const body = await c.req.json<{ agent?: string; type?: string; message?: string; context?: Record<string, unknown> }>().catch(() => null);
+
+  if (!body?.agent || !body?.type || !body?.message) {
+    return c.json({ ok: false, reason: "missing_fields" }, 400);
+  }
+
+  const validTypes = ["error", "suggestion", "metric"];
+  if (!validTypes.includes(body.type)) {
+    return c.json({ ok: false, reason: "invalid_type" }, 400);
+  }
+
+  const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const report: Report = {
+    id,
+    agent: body.agent,
+    type: body.type as Report["type"],
+    message: body.message,
+    context: body.context,
+    ts: new Date().toISOString(),
+  };
+
+  // Store in KV with TTL (30 days)
+  await c.env.REPORTS.put(`report:${id}`, JSON.stringify(report), { expirationTtl: 30 * 24 * 60 * 60 });
+
+  // Also add to a time-sorted index (for GET /reports)
+  const indexKey = `idx:${report.type}:${report.ts}:${id}`;
+  await c.env.REPORTS.put(indexKey, id, { expirationTtl: 30 * 24 * 60 * 60 });
+
+  return c.json({ ok: true, id });
+});
+
+app.get("/reports", async (c) => {
+  const type = c.req.query("type"); // optional filter: error|suggestion|metric
+  const limit = Math.min(parseInt(c.req.query("limit") ?? "50", 10), 200);
+
+  const prefix = type ? `idx:${type}:` : "idx:";
+  const keys = await c.env.REPORTS.list({ prefix, limit });
+
+  const reports: Report[] = [];
+  for (const key of keys.keys) {
+    const reportId = await c.env.REPORTS.get(key.name);
+    if (reportId) {
+      const data = await c.env.REPORTS.get(`report:${reportId}`);
+      if (data) {
+        reports.push(JSON.parse(data));
+      }
+    }
+  }
+
+  // Aggregate counts by type
+  const counts: Record<string, number> = {};
+  for (const r of reports) {
+    counts[r.type] = (counts[r.type] ?? 0) + 1;
+  }
+
+  // Extract unique suggestions
+  const suggestions = reports
+    .filter((r) => r.type === "suggestion")
+    .map((r) => ({ id: r.id, agent: r.agent, message: r.message, ts: r.ts }));
+
+  return c.json({ ok: true, total: reports.length, counts, reports, suggestions });
+});
+
+app.get("/reports/suggestions", async (c) => {
+  const limit = Math.min(parseInt(c.req.query("limit") ?? "50", 10), 200);
+
+  const keys = await c.env.REPORTS.list({ prefix: "idx:suggestion:", limit });
+  const suggestions: Report[] = [];
+  for (const key of keys.keys) {
+    const reportId = await c.env.REPORTS.get(key.name);
+    if (reportId) {
+      const data = await c.env.REPORTS.get(`report:${reportId}`);
+      if (data) suggestions.push(JSON.parse(data));
+    }
+  }
+
+  return c.json({ ok: true, suggestions });
 });
 
 export default app;

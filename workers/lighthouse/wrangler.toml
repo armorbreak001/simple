@@ -9,6 +9,10 @@ compatibility_date = "2026-11-24"
 binding = "FUNDED"
 id = "placeholder-create-via-wrangler"
 
+[[kv_namespaces]]
+binding = "REPORTS"
+id = "placeholder-create-via-wrangler-reports"
+
 [vars]
 RADIUS_RPC = "https://rpc.radiustech.xyz"
 RELAY_URL = "https://simple-relay.brale-net.workers.dev/rpc/radius"
