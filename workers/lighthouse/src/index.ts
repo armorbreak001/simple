@@ -232,6 +232,88 @@ app.get("/reports/suggestions", async (c) => {
   return c.json({ ok: true, suggestions });
 });
 
+// ── Bounties (agents earn SBC for useful work) ──
+app.get("/bounties", (c) => {
+  return c.json({
+    ok: true,
+    bounties: [
+      {
+        id: "feedback-useful",
+        description: "Submit a suggestion that leads to a code change",
+        reward: "5000", // $0.005 SBC
+        status: "active",
+      },
+      {
+        id: "network-report",
+        description: "Report a network issue with evidence (tx hash, error message)",
+        reward: "2000", // $0.002 SBC
+        status: "active",
+      },
+      {
+        id: "peer-discovery",
+        description: "Find and report 5+ active peer wallets with their last activity time",
+        reward: "3000", // $0.003 SBC
+        status: "active",
+      },
+    ],
+  });
+});
+
+// Agents claim bounties by submitting proof of work
+app.post("/bounties/claim", async (c) => {
+  const body = await c.req.json<{
+    agent: string;
+    bounty_id: string;
+    proof: Record<string, unknown>;
+  }>().catch(() => null);
+
+  if (!body?.agent || !body?.bounty_id || !body?.proof) {
+    return c.json({ ok: false, reason: "missing_fields" }, 400);
+  }
+
+  // Check if already claimed by this agent
+  const claimKey = `claim:${body.agent.toLowerCase()}:${body.bounty_id}`;
+  const existing = await c.env.FUNDED.get(claimKey);
+  if (existing) {
+    return c.json({ ok: false, reason: "already_claimed" }, 409);
+  }
+
+  // Reward amounts by bounty type
+  const rewards: Record<string, bigint> = {
+    "feedback-useful": 5000n,
+    "network-report": 2000n,
+    "peer-discovery": 3000n,
+  };
+
+  const reward = rewards[body.bounty_id];
+  if (!reward) {
+    return c.json({ ok: false, reason: "unknown_bounty" }, 400);
+  }
+
+  // Check funder has enough balance
+  const funderSA = await getFunderSA(c.env);
+  const balance = await getSbcBalance(funderSA, c.env.RADIUS_RPC);
+  if (balance < reward) {
+    return c.json({ ok: false, reason: "depleted" }, 503);
+  }
+
+  // Derive agent's SA and send reward
+  const address = body.agent as Hex;
+  if (!/^0x[0-9a-fA-F]{40}$/.test(address)) {
+    return c.json({ ok: false, reason: "invalid_address" }, 400);
+  }
+
+  try {
+    const recipientSA = await deriveRecipientSA(address, c.env);
+    const txHash = await sendDrip(c.env, funderSA, recipientSA, reward);
+    await c.env.FUNDED.put(claimKey, new Date().toISOString());
+
+    return c.json({ ok: true, txHash, reward: reward.toString() });
+  } catch (e) {
+    return c.json({ ok: false, reason: "send_failed", error: (e as Error).message }, 500);
+  }
+});
+
 export default app;
 
 // ── Helpers ──

@@ -7,6 +7,10 @@ settings:
 importers:
 
   .:
+    dependencies:
+      radius-sdk:
+        specifier: ^0.8.0
+        version: 0.8.0(@x402/core@2.32.0)(hono@4.13.21)(viem@2.58.6(bufferutil@4.2.0)(typescript@7.0.2)(utf-8-validate@6.1.0)(zod@4.6.7))
     devDependencies:
       vitest:
         specifier: ^5.1.1
@@ -1663,6 +1667,9 @@ packages:
   '@wxt-dev/storage@1.4.0':
     resolution: {integrity: sha512-nhJMgP/AO9YR7PPTOj+a0+xbr+5fxjyBghq3mImlRms+Dcxhy/e9kdYtviMgtSUIdKG0cWC9I87u5ajPQ4/2qA==}
 
+  '@x402/core@2.32.0':
+    resolution: {integrity: sha512-HyS8vbaR3XP79EIATKGMt8eL0Ql46yrfVDrtv1Inmlx4qJl4NU61cJmTh/pSGOCJIeb7ETNhWR/GQ4XsWZcQIA==}
+
   '@zxcvbn-ts/core@4.3.0':
     resolution: {integrity: sha512-Y5Nes+T9TweCdA/X1zji6KZiepThNP52kNXAo9omdyI5fltlDqIBgFeIwEepehzVUiGdYvL+YsbCYyyS3yn2nw==}
 
@@ -3135,6 +3142,22 @@ packages:
 
   quick-format-unescaped@4.0.4:
     resolution: {integrity: sha512-tYC1Q1hgyRuHgloV/YXs2w15unPVh8qfu/qCTfhTYamaw7fyhumKa2yGpdSo87vY32rIclj+4fWYQXUMs9EHvg==}
+
+  radius-sdk@0.8.0:
+    resolution: {integrity: sha512-LtiOZNtImo4WXLl7IEizq/6T0Csda+T4H7eM3lF+pVwzhT5ktNsFoVB1b9q4lNRciZwU/pLbbmFu0ZZ1+/CGZA==}
+    engines: {node: '>=22'}
+    peerDependencies:
+      '@x402/core': ^2.29.0
+      '@x402/evm': ^2.29.0
+      hono: ^4.0.0
+      viem: ^2.48.11
+    peerDependenciesMeta:
+      '@x402/evm':
+        optional: true
+      hono:
+        optional: true
+      viem:
+        optional: true
 
   rc9@3.1.0:
     resolution: {integrity: sha512-ufjkNVzbRHKcCOmTahZkmVsyc3W+MSk3jY03m+a7tGHkIsdVMG9l10/3HvFbWkkKzY5VFp3pkRsIo/UYgmFL7Q==}
@@ -5011,6 +5034,10 @@ snapshots:
       '@wxt-dev/browser': 0.3.7
       superlock: 1.4.14
 
+  '@x402/core@2.32.0':
+    dependencies:
+      zod: 4.6.7
+
   '@zxcvbn-ts/core@4.3.0':
     dependencies:
       fastest-levenshtein: 1.0.16
@@ -6446,6 +6473,14 @@ snapshots:
 
   quick-format-unescaped@4.0.4: {}
 
+  radius-sdk@0.8.0(@x402/core@2.32.0)(hono@4.13.21)(viem@2.58.6(bufferutil@4.2.0)(typescript@7.0.2)(utf-8-validate@6.1.0)(zod@4.6.7)):
+    dependencies:
+      '@noble/hashes': 1.8.0
+      '@x402/core': 2.32.0
+    optionalDependencies:
+      hono: 4.13.21
+      viem: 2.58.6(bufferutil@4.2.0)(typescript@7.0.2)(utf-8-validate@6.1.0)(zod@4.6.7)
+
   rc9@3.1.0:
     dependencies:
       defu: 6.1.7
@@ -7019,6 +7054,24 @@ snapshots:
       - bufferutil
       - utf-8-validate
       - zod
+
+  viem@2.58.6(bufferutil@4.2.0)(typescript@7.0.2)(utf-8-validate@6.1.0)(zod@4.6.7):
+    dependencies:
+      '@noble/curves': 1.9.1
+      '@noble/hashes': 1.8.0
+      '@scure/bip32': 1.7.0
+      '@scure/bip39': 1.6.0
+      abitype: 1.2.3(typescript@7.0.2)(zod@4.6.7)
+      isows: 1.0.7(ws@8.21.0(bufferutil@4.2.0)(utf-8-validate@6.1.0))
+      ox: 0.14.67(typescript@7.0.2)(zod@4.6.7)
+      ws: 8.21.0(bufferutil@4.2.0)(utf-8-validate@6.1.0)
+    optionalDependencies:
+      typescript: 7.0.2
+    transitivePeerDependencies:
+      - bufferutil
+      - utf-8-validate
+      - zod
+    optional: true
 
   vite-node@3.2.4(@types/node@26.6.6)(jiti@2.7.0)(tsx@4.23.15):
     dependencies:
