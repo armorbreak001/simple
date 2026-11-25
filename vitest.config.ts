@@ -7,6 +7,7 @@ export default defineConfig({
       "workers/relay/src/**/*.test.ts",
       "workers/directory/src/**/*.test.ts",
       "workers/lighthouse/src/**/*.test.ts",
+      "agent/**/*.test.ts",
     ],
   },
 });
