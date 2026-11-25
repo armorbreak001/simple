@@ -30,6 +30,7 @@ import {
   recordSuccess,
   EMPTY_LOCKOUT,
   setSignedFetchConfig,
+  buildSignedFetchConfig,
   createSignedFetch,
   type VaultCiphertext,
   type DerivedKeys,
@@ -122,6 +123,10 @@ export default defineBackground(() => {
           sendResponse({ ok: false, error: e.message }),
         );
         return true;
+
+      case "CLEAR_TEMP_MNEMONIC":
+        chrome.storage.session.remove("tempMnemonic");
+        return false;
     }
   });
 
@@ -230,15 +235,15 @@ async function handleCreateWallet(password: string) {
       balance: "0.00",
     });
 
-    await chrome.storage.session.set({ aesKey: aesKeyExported });
-    setSignedFetchConfig({ address: addresses.radius });
+    await chrome.storage.session.set({ aesKey: aesKeyExported, tempMnemonic: mnemonic });
+    setSignedFetchConfig(buildSignedFetchConfig(keys.evmPrivateKeyHex, addresses.radius));
     resetAutoLockTimer();
 
     pollBalance();
     pollActivity();
     tryAutoSettle();
 
-    return { ok: true, mnemonic, addresses };
+    return { ok: true, addresses };
   } finally {
     zeroKeys(keys);
   }
@@ -272,7 +277,7 @@ async function handleImportWallet(mnemonic: string, password: string) {
     });
 
     await chrome.storage.session.set({ aesKey: aesKeyExported });
-    setSignedFetchConfig({ address: addresses.radius });
+    setSignedFetchConfig(buildSignedFetchConfig(keys.evmPrivateKeyHex, addresses.radius));
     resetAutoLockTimer();
 
     pollBalance();
@@ -309,26 +314,32 @@ async function handleUnlock(password: string) {
   }
 
   try {
-    const { aesKeyExported } = await decryptVault(vault, password);
-    await chrome.storage.session.set({ aesKey: aesKeyExported });
-    await setLockout(recordSuccess());
-    resetAutoLockTimer();
+    const { mnemonic, aesKeyExported } = await decryptVault(vault, password);
+    const keys = deriveKeys(mnemonic);
 
-    // Repair stale addresses (e.g. wrong factory from older code), then poll
-    await repairAddresses();
+    try {
+      await chrome.storage.session.set({ aesKey: aesKeyExported });
+      await setLockout(recordSuccess());
+      resetAutoLockTimer();
 
-    // Set signed fetch config with the (now-repaired) address
-    const { addresses } = await chrome.storage.local.get("addresses");
-    if (addresses?.radius) {
-      setSignedFetchConfig({ address: addresses.radius });
+      // Repair stale addresses (e.g. wrong factory from older code), then poll
+      await repairAddresses();
+
+      // Set signed fetch config with the (now-repaired) address
+      const { addresses } = await chrome.storage.local.get("addresses");
+      if (addresses?.radius) {
+        setSignedFetchConfig(buildSignedFetchConfig(keys.evmPrivateKeyHex, addresses.radius));
+      }
+
+      pollBalance();
+      pollActivity();
+      tryAutoSettle();
+
+      const needsUpgrade = isLegacyPasswordLength(password);
+      return { ok: true, passwordUpgradeRequired: needsUpgrade };
+    } finally {
+      zeroKeys(keys);
     }
-
-    pollBalance();
-    pollActivity();
-    tryAutoSettle();
-
-    const needsUpgrade = isLegacyPasswordLength(password);
-    return { ok: true, passwordUpgradeRequired: needsUpgrade };
   } catch {
     const newLockout = recordFailure(lockout, Date.now());
     await setLockout(newLockout);

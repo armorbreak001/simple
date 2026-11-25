@@ -395,3 +395,13 @@ Both tokens expose `eip712Domain()` (ERC-5267) for runtime discovery of domain p
     - **Second attempt (overcorrection):** removed `factoryAddress` entirely so permissionless uses its default factory (`0x91E60e06...`). But **the default factory has NO CODE on Radius** — it was never deployed there. `eth_getCode` returns `0x`. So `toSimpleSmartAccount` without a factory address computes `sender: 0x0000...0000` → AA13 initCode failed.
     - **Correct fix:** use the custom factory (`0x7d8fB3E5...`) AND query its `getAddress(owner, 0)` on-chain, then pass the result as the explicit `address` parameter to `toSimpleSmartAccount`. This skips the broken local CREATE2 computation entirely. Never trust the library's local address derivation on a chain with a custom factory. Always verify on-chain.
     - **Proof:** `factory.getAddress(0x56a775..., 0)` → `0x52b6ce2a...` ✅ (the deployed SA with funds).
+20. **Relay auth was not cryptographically verified.** `verifySignedRequest` only checked that headers existed (`X-Simple-Address`, `X-Simple-Timestamp`, `X-Simple-Signature`) and that the timestamp was fresh. The "signature" was just `${address}:${timestamp}` — no actual crypto. Any non-browser caller (curl, scripts) could bypass CORS and abuse the paymaster at will. Fix (v0.4.0): EIP-191 personal_sign over `simple:{timestamp}:{pathname}:{sha256(body)}`. Relay recovers the signer via `viem.verifyMessage` and rejects if it doesn't match the declared address.
+21. **Sent mnemonic over chrome.runtime.sendMessage.** `CREATE_WALLET` returned `{ ok: true, mnemonic, ... }` to the popup via the runtime messaging channel. While this channel is extension-internal, it's a security code smell — the mnemonic should touch as few transport surfaces as possible. Fix (v0.4.0): store in `chrome.storage.session` (memory-only, `TRUSTED_CONTEXTS`), popup reads from session storage, clears after backup verification.
+
+## CWS packaging notes (v0.4.0)
+
+- **Unlisted visibility** — the extension has a direct URL for testers, doesn't appear in CWS search. Install with one click, auto-updates.
+- **Privacy policy** — bundled at `privacy.html` within the extension. CWS requires a privacy policy URL.
+- **Host permissions** — CWS requires declared permissions for all network calls. Added `rpc.radiustech.xyz`, `mainnet.base.org`, `swap.stablecoin.xyz` alongside the existing `brale.network` and relay origins.
+- **CSP** — `script-src 'self'; object-src 'none'` — no inline scripts, no eval, no remote code. CWS enforces this.
+- **Console stripping** — `console.log`, `console.info`, `console.debug` are stripped in production via esbuild `pure`. Only `console.warn` and `console.error` remain.

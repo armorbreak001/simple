@@ -117,9 +117,9 @@ export function Home({
             {activity.map((item) => (
               <a
                 key={item.id}
-                href={item.detailUrl}
-                target="_blank"
-                rel="noopener noreferrer"
+                href={item.detailUrl || undefined}
+                target={item.detailUrl ? "_blank" : undefined}
+                rel={item.detailUrl ? "noopener noreferrer" : undefined}
                 className="flex items-center gap-3 py-2.5 px-2 -mx-2 rounded-lg hover:bg-gray-50 transition-colors cursor-pointer"
               >
                 {/* Icon */}

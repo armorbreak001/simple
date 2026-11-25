@@ -36,6 +36,23 @@ const INFRA_ADDRESSES = new Set([
 
 const SOLVER_ADDRESS = "0x75770a6c6746d8b5b1c82c149b61b5bbc3dedde5";
 
+/** Allowed URL prefixes for activity detail links. Rejects anything else. */
+const ALLOWED_DETAIL_URL_PREFIXES = ["https://brale.network/"];
+
+export function sanitizeDetailUrl(url: string): string {
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== "https:") return "";
+    const full = parsed.href;
+    if (ALLOWED_DETAIL_URL_PREFIXES.some((prefix) => full.startsWith(prefix))) {
+      return full;
+    }
+    return "";
+  } catch {
+    return "";
+  }
+}
+
 const SBC_TRANSFER_EVENT = parseAbiItem(
   "event Transfer(address indexed from, address indexed to, uint256 value)",
 );
@@ -181,7 +198,7 @@ async function fetchBraleActivity(
       counterparty: tx.counterparty,
       txHash: tx.hash,
       timestamp: tx.block_timestamp,
-      detailUrl: `https://brale.network${tx.detail_url}`,
+      detailUrl: sanitizeDetailUrl(`https://brale.network${tx.detail_url}`),
       asset: tx.value_type,
     }));
 

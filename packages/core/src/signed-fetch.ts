@@ -4,20 +4,62 @@
  * Attaches X-Simple-Address, X-Simple-Timestamp, and X-Simple-Signature
  * headers to relay requests when the wallet is unlocked.
  *
- * The signature is currently the timestamp+address as a simple HMAC-like
- * token. Full EIP-191 signing requires the private key at request time,
- * which we avoid to minimize key exposure. The relay verifies freshness
- * and address presence; the CORS pin + rate limiting provide the defense.
+ * The signature is a secp256k1 personal_sign over:
+ *   "simple:{timestamp}:{pathname}:{bodyHash}"
+ * where bodyHash is SHA-256 hex of the request body (or "empty" for no body).
+ *
+ * The relay recovers the signer address from the signature and verifies
+ * it matches the declared X-Simple-Address.
  */
+import { type Hex } from "viem";
+import { privateKeyToAccount } from "viem/accounts";
 
 export interface SignedFetchConfig {
   address: string;
+  /** Signs a message string using EIP-191 personal_sign. */
+  sign: (message: string) => Promise<Hex>;
 }
 
 let config: SignedFetchConfig | null = null;
 
 export function setSignedFetchConfig(cfg: SignedFetchConfig | null): void {
   config = cfg;
+}
+
+/**
+ * Build a SignedFetchConfig from a private key.
+ * The key is captured in a closure — only the sign function is exposed.
+ */
+export function buildSignedFetchConfig(
+  evmPrivateKey: Hex,
+  address: string,
+): SignedFetchConfig {
+  const account = privateKeyToAccount(evmPrivateKey);
+  return {
+    address,
+    sign: (message: string) => account.signMessage({ message }),
+  };
+}
+
+/**
+ * Compute the canonical message that both client and relay use.
+ * Format: "simple:{timestamp}:{pathname}:{bodyHash}"
+ */
+async function buildSignatureMessage(
+  timestamp: string,
+  url: string,
+  body: string | null | undefined,
+): Promise<string> {
+  const pathname = new URL(url).pathname;
+  let bodyHash = "empty";
+  if (body) {
+    const encoded = new TextEncoder().encode(body);
+    const hashBuffer = await crypto.subtle.digest("SHA-256", encoded);
+    bodyHash = Array.from(new Uint8Array(hashBuffer))
+      .map((b) => b.toString(16).padStart(2, "0"))
+      .join("");
+  }
+  return `simple:${timestamp}:${pathname}:${bodyHash}`;
 }
 
 /**
@@ -39,10 +81,14 @@ export function createSignedFetch(relayUrl: string, baseFetch?: typeof fetch): t
     }
 
     const timestamp = Date.now().toString();
+    const bodyStr = typeof init?.body === "string" ? init.body : null;
+    const message = await buildSignatureMessage(timestamp, url, bodyStr);
+    const signature = await config.sign(message);
+
     const headers = new Headers(init?.headers);
     headers.set("X-Simple-Address", config.address);
     headers.set("X-Simple-Timestamp", timestamp);
-    headers.set("X-Simple-Signature", `${config.address}:${timestamp}`);
+    headers.set("X-Simple-Signature", signature);
 
     return doFetch(input, { ...init, headers });
   };

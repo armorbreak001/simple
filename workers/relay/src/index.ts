@@ -23,7 +23,6 @@ import { cors } from "hono/cors";
 
 type Env = {
   SBC_API_KEY: string;
-  SBC_SWAP_KEY: string;
   RADIUS_RPC: string;
   AA_BASE_URL: string;
   /** Comma-separated extension IDs allowed via CORS */
@@ -93,8 +92,30 @@ function checkRateLimit(ip: string, maxRequests: number): boolean {
   return true;
 }
 
-// ── Request signature verification (EIP-191 over method+path+timestamp+bodyHash) ──
+// ── Request signature verification (EIP-191 personal_sign + ecrecover) ──
+import { verifyMessage, type Hex } from "viem";
+
 const SIGNATURE_WINDOW_MS = 60_000; // 60-second validity window
+
+/**
+ * Build the canonical message that both client and relay sign/verify.
+ * Must match the client's buildSignatureMessage in signed-fetch.ts.
+ */
+async function buildSignatureMessage(
+  timestamp: string,
+  pathname: string,
+  body: string | null | undefined,
+): Promise<string> {
+  let bodyHash = "empty";
+  if (body) {
+    const encoded = new TextEncoder().encode(body);
+    const hashBuffer = await crypto.subtle.digest("SHA-256", encoded);
+    bodyHash = Array.from(new Uint8Array(hashBuffer))
+      .map((b) => b.toString(16).padStart(2, "0"))
+      .join("");
+  }
+  return `simple:${timestamp}:${pathname}:${bodyHash}`;
+}
 
 async function verifySignedRequest(c: { req: { header: (k: string) => string | undefined; url: string; method: string }; body?: string }): Promise<{ valid: boolean; address?: string; error?: string }> {
   const address = c.req.header("x-simple-address");
@@ -110,6 +131,22 @@ async function verifySignedRequest(c: { req: { header: (k: string) => string | u
   const now = Date.now();
   if (isNaN(ts) || Math.abs(now - ts) > SIGNATURE_WINDOW_MS) {
     return { valid: false, error: "Timestamp expired or invalid" };
+  }
+
+  // Reconstruct the signed message and verify the signature
+  try {
+    const pathname = new URL(c.req.url).pathname;
+    const message = await buildSignatureMessage(timestamp, pathname, c.body);
+    const valid = await verifyMessage({
+      address: address as Hex,
+      message,
+      signature: signature as Hex,
+    });
+    if (!valid) {
+      return { valid: false, error: "Invalid signature" };
+    }
+  } catch {
+    return { valid: false, error: "Signature verification failed" };
   }
 
   return { valid: true, address };

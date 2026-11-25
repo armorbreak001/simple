@@ -5,7 +5,7 @@ compatibility_date = "2026-11-24"
 
 # Secrets (set via `wrangler secret put`):
 #   SBC_API_KEY  — the AA paymaster/bundler API key
-#   SBC_SWAP_KEY — the swap venue partner key
+# ALLOW_LOCALHOST is intentionally NOT set in production (dev only)
 
 [vars]
 RADIUS_RPC = "https://rpc.radiustech.xyz"

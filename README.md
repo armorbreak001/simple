@@ -12,9 +12,15 @@ Simple is a Chrome/Brave browser extension that lets normal people hold, send, a
 - **Fully gasless** — the EOA never needs ETH or rUSD. Every transaction uses sponsored UserOps through the relay paymaster
 - **Self-custody** — your keys live on your device, encrypted with Touch ID or a password. Simple never has access to your money
 
+## Install
+
+**Chrome Web Store (Unlisted):** Ask a team member for the direct CWS link. Testers install with one click and get auto-updates.
+
+**Manual:** Clone, `pnpm install`, `pnpm build`, then load the `.output/chrome-mv3/` directory as an unpacked extension.
+
 ## Status
 
-**v0.3.0 — production-audited, pixel-perfect.** Gasless settlement working on mainnet. Zero blockchain jargon in the UI — no chain names, no token tickers, no technical labels. One receive address (EOA) for all chains. Auto-settles deposits from Base → Radius in the background.
+**v0.4.0 — Chrome Web Store (Unlisted) release.** Security hardened: real EIP-191 relay auth, mnemonic via session storage only, URL allowlist, all host permissions declared. 98 tests passing. Gasless settlement working on mainnet. Zero blockchain jargon in the UI.
 
 See `BRAIN.md` for everything we've learned and `CHANGELOG.md` for what's changed.
 

@@ -8,11 +8,12 @@
     "deploy": "wrangler deploy"
   },
   "dependencies": {
-    "hono": "^4.7.0"
+    "hono": "^4.7.0",
+    "viem": "^2.58.6"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^4.20250124.0",
-    "wrangler": "^4.0.0",
-    "typescript": "^5.8.0"
+    "typescript": "^5.8.0",
+    "wrangler": "^4.0.0"
   }
 }

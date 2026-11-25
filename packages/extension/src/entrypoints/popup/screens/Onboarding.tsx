@@ -50,11 +50,17 @@ export function Onboarding({ onCreated }: { onCreated: () => void }) {
     setError("");
     chrome.runtime.sendMessage(
       { type: "CREATE_WALLET", password },
-      (res: { ok: boolean; mnemonic?: string; error?: string }) => {
+      async (res: { ok: boolean; error?: string }) => {
         setCreating(false);
-        if (res.ok && res.mnemonic) {
-          mnemonicRef.current = res.mnemonic;
-          setStep("backup");
+        if (res.ok) {
+          // Read mnemonic from session storage (never sent over runtime messaging)
+          const { tempMnemonic } = await chrome.storage.session.get("tempMnemonic");
+          if (tempMnemonic) {
+            mnemonicRef.current = tempMnemonic;
+            setStep("backup");
+          } else {
+            setError("Failed to retrieve recovery phrase");
+          }
         } else {
           setError(res.error ?? "Something went wrong");
         }
@@ -108,8 +114,9 @@ export function Onboarding({ onCreated }: { onCreated: () => void }) {
         return;
       }
     }
-    // Clear mnemonic from memory
+    // Clear mnemonic from local ref and session storage
     mnemonicRef.current = "";
+    chrome.runtime.sendMessage({ type: "CLEAR_TEMP_MNEMONIC" });
     onCreated();
   }, [verifyInputs, verifyIndices, onCreated]);
 

@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.4.0 — 2026-11-25
+
+### Security hardening
+- **Cryptographic relay auth.** Replaced placeholder `address:timestamp` signature with real EIP-191 personal_sign. Client signs `simple:{timestamp}:{pathname}:{bodyHash}` with the wallet's private key. Relay uses `verifyMessage` (ecrecover) to confirm the signer matches the declared address. Prevents non-browser callers from bypassing CORS to abuse the paymaster.
+- **Mnemonic no longer sent over runtime.sendMessage.** `CREATE_WALLET` now stores the mnemonic in `chrome.storage.session` (memory-only, `TRUSTED_CONTEXTS`). The popup reads it from session storage for the backup screen and clears it after verification.
+- **URL allowlist for activity links.** `sanitizeDetailUrl` validates all `detailUrl` values against an allowlist (`https://brale.network/` only). Rejects javascript:, data:, non-HTTPS, and spoofed subdomains.
+- **Host permissions declared.** Added `rpc.radiustech.xyz`, `mainnet.base.org`, and `swap.stablecoin.xyz` to `host_permissions` in the manifest. CWS requires all network endpoints to be declared.
+- **Removed unused `SBC_SWAP_KEY`** from relay Env type, wrangler.toml, and deploy workflow. Verified `ALLOW_LOCALHOST` is not set in production.
+
+### Test coverage (38 → 98 tests)
+- **accounts.ts:** Factory query uses custom Radius factory, passes explicit on-chain address, salt 0.
+- **send.ts:** Correct transfer calldata, SBC 6-decimal parsing, zero/negative amount rejection, gas ceilings.
+- **settle.ts:** 6-dec/18-dec balance normalization, multi-token sum, EIP-3009 consolidation flow, relay URL requirement, settle status parsing.
+- **history.ts:** Base activity hidden, infra sends hidden, solver relabeled as "Deposit", URL sanitization (9 cases), deduplication, sort order.
+- **relay auth:** Valid signature passes, expired timestamp rejected, wrong signer rejected, missing headers rejected.
+- **signed-fetch.ts:** Header attachment, non-relay passthrough, `buildSignedFetchConfig` produces real 130-char EIP-191 signatures.
+
+### Chrome Web Store (Unlisted)
+- Privacy policy page bundled at `privacy.html`.
+- Store listing screenshots (1280×800): Home, Send, Receive screens.
+- 440×280 promo tile.
+- Manifest finalized: all permissions declared, icons verified.
+
 ## 0.3.1 — 2026-11-25
 
 ### Single account

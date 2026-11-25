@@ -51,7 +51,6 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           echo "${{ secrets.SBC_API_KEY }}" | pnpm exec wrangler secret put SBC_API_KEY
-          echo "${{ secrets.SBC_SWAP_KEY }}" | pnpm exec wrangler secret put SBC_SWAP_KEY
 
       - name: Verify paymaster health
         run: |

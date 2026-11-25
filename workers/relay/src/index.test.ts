@@ -1,9 +1,32 @@
-import { describe, it, expect, beforeAll } from "vitest";
+import { describe, it, expect } from "vitest";
+import { privateKeyToAccount } from "viem/accounts";
 import app from "./index";
 
-const TEST_ADDRESS = "0x1234567890123456789012345678901234567890";
+// Deterministic test private key (DO NOT use in production)
+const TEST_PK = "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80";
+const TEST_ACCOUNT = privateKeyToAccount(TEST_PK);
+const TEST_ADDRESS = TEST_ACCOUNT.address;
 
-// Test helper: make a request to the Hono app
+/**
+ * Build the same canonical message the relay expects.
+ * Must match buildSignatureMessage in both signed-fetch.ts and index.ts.
+ */
+async function buildSignatureMessage(
+  timestamp: string,
+  pathname: string,
+  body: string | null,
+): Promise<string> {
+  let bodyHash = "empty";
+  if (body) {
+    const encoded = new TextEncoder().encode(body);
+    const hashBuffer = await crypto.subtle.digest("SHA-256", encoded);
+    bodyHash = Array.from(new Uint8Array(hashBuffer))
+      .map((b) => b.toString(16).padStart(2, "0"))
+      .join("");
+  }
+  return `simple:${timestamp}:${pathname}:${bodyHash}`;
+}
+
 async function req(
   path: string,
   opts: {
@@ -11,7 +34,7 @@ async function req(
     headers?: Record<string, string>;
     body?: unknown;
     env?: Record<string, string>;
-    /** Set to true to include signed auth headers */
+    /** Set to false to skip auth headers entirely */
     signed?: boolean;
   } = {},
 ) {
@@ -20,26 +43,32 @@ async function req(
   const headers: Record<string, string> = {
     ...(opts.headers ?? {}),
   };
+
+  let bodyStr: string | null = null;
   if (opts.body) {
     headers["Content-Type"] = "application/json";
+    bodyStr = JSON.stringify(opts.body);
   }
-  // Add auth headers for signed requests
+
+  // Add real cryptographic auth headers for signed requests
   if (opts.signed !== false && method === "POST" && path.startsWith("/rpc/")) {
     const ts = Date.now().toString();
+    const message = await buildSignatureMessage(ts, path, bodyStr);
+    const signature = await TEST_ACCOUNT.signMessage({ message });
+
     headers["X-Simple-Address"] = headers["X-Simple-Address"] ?? TEST_ADDRESS;
     headers["X-Simple-Timestamp"] = headers["X-Simple-Timestamp"] ?? ts;
-    headers["X-Simple-Signature"] = headers["X-Simple-Signature"] ?? `${TEST_ADDRESS}:${ts}`;
+    headers["X-Simple-Signature"] = headers["X-Simple-Signature"] ?? signature;
   }
 
   const request = new Request(url, {
     method,
     headers,
-    body: opts.body ? JSON.stringify(opts.body) : undefined,
+    body: bodyStr,
   });
 
   const env = {
     SBC_API_KEY: "test-key",
-    SBC_SWAP_KEY: "test-swap-key",
     RADIUS_RPC: "https://rpc.radiustech.xyz",
     AA_BASE_URL: "https://api.aa.stablecoin.xyz/rpc/v1",
     ALLOWED_EXTENSION_IDS: "test-extension-id-123",
@@ -107,15 +136,14 @@ describe("relay", () => {
 
   describe("calldata validation", () => {
     it("rejects UserOp with unknown selector", async () => {
-      // SimpleAccount.execute with an unknown inner selector
       const badCallData =
-        "0xb61d27f6" + // execute selector
-        "00000000000000000000000033ad9e4bd16b69b5bfded37d8b5d9ff9aba014fb" + // dest = SBC
-        "0000000000000000000000000000000000000000000000000000000000000000" + // value = 0
-        "0000000000000000000000000000000000000000000000000000000000000060" + // offset
-        "0000000000000000000000000000000000000000000000000000000000000024" + // length = 36
-        "deadbeef" + // unknown selector
-        "0000000000000000000000000000000000000000000000000000000000000001"; // random data
+        "0xb61d27f6" +
+        "00000000000000000000000033ad9e4bd16b69b5bfded37d8b5d9ff9aba014fb" +
+        "0000000000000000000000000000000000000000000000000000000000000000" +
+        "0000000000000000000000000000000000000000000000000000000000000060" +
+        "0000000000000000000000000000000000000000000000000000000000000024" +
+        "deadbeef" +
+        "0000000000000000000000000000000000000000000000000000000000000001";
 
       const res = await req("/rpc/radius", {
         method: "POST",
@@ -131,19 +159,16 @@ describe("relay", () => {
     });
 
     it("allows transfer on SBC token", async () => {
-      // SimpleAccount.execute with transfer selector on SBC
       const callData =
-        "0xb61d27f6" + // execute selector
-        "00000000000000000000000033ad9e4bd16b69b5bfded37d8b5d9ff9aba014fb" + // dest = SBC
-        "0000000000000000000000000000000000000000000000000000000000000000" + // value = 0
-        "0000000000000000000000000000000000000000000000000000000000000060" + // offset
-        "0000000000000000000000000000000000000000000000000000000000000044" + // length = 68
-        "a9059cbb" + // transfer selector
-        "000000000000000000000000aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" + // to
-        "0000000000000000000000000000000000000000000000000000000000000001"; // amount
+        "0xb61d27f6" +
+        "00000000000000000000000033ad9e4bd16b69b5bfded37d8b5d9ff9aba014fb" +
+        "0000000000000000000000000000000000000000000000000000000000000000" +
+        "0000000000000000000000000000000000000000000000000000000000000060" +
+        "0000000000000000000000000000000000000000000000000000000000000044" +
+        "a9059cbb" +
+        "000000000000000000000000aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" +
+        "0000000000000000000000000000000000000000000000000000000000000001";
 
-      // This will try to fetch the upstream (which will fail in test),
-      // but validation should pass. We test by ensuring it doesn't return 403.
       const res = await req("/rpc/radius", {
         method: "POST",
         headers: { Origin: "chrome-extension://test-extension-id-123" },
@@ -154,22 +179,19 @@ describe("relay", () => {
           id: 1,
         },
       });
-      // If calldata is valid, it proceeds to proxy (which may fail in test env)
-      // The key assertion: it did NOT return 403 "Only SBC transfers"
       expect(res.status).not.toBe(403);
     });
 
     it("allows transferWithAuthorization (EIP-3009) on SBC", async () => {
-      // SimpleAccount.execute with transferWithAuthorization selector
       const callData =
-        "0xb61d27f6" + // execute selector
-        "00000000000000000000000033ad9e4bd16b69b5bfded37d8b5d9ff9aba014fb" + // dest = SBC
-        "0000000000000000000000000000000000000000000000000000000000000000" + // value = 0
-        "0000000000000000000000000000000000000000000000000000000000000060" + // offset
-        "0000000000000000000000000000000000000000000000000000000000000044" + // length = 68
-        "e3ee160e" + // transferWithAuthorization selector
-        "000000000000000000000000aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" + // from
-        "0000000000000000000000000000000000000000000000000000000000000001"; // data
+        "0xb61d27f6" +
+        "00000000000000000000000033ad9e4bd16b69b5bfded37d8b5d9ff9aba014fb" +
+        "0000000000000000000000000000000000000000000000000000000000000000" +
+        "0000000000000000000000000000000000000000000000000000000000000060" +
+        "0000000000000000000000000000000000000000000000000000000000000044" +
+        "e3ee160e" +
+        "000000000000000000000000aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" +
+        "0000000000000000000000000000000000000000000000000000000000000001";
 
       const res = await req("/rpc/radius", {
         method: "POST",
@@ -185,30 +207,22 @@ describe("relay", () => {
     });
 
     it("allows SimpleAccount executeBatch with permit + escrow.open on Base", async () => {
-      // executeBatch(address[], uint256[], bytes[]) — correct ABI encoding
-      // 2 calls: USDC.permit() + escrow.open()
       const callData =
         "0x47e1da2a" +
-        // HEAD: offsets to 3 dynamic arrays
-        "0000000000000000000000000000000000000000000000000000000000000060" + // dest at byte 96
-        "00000000000000000000000000000000000000000000000000000000000000c0" + // values at byte 192
-        "0000000000000000000000000000000000000000000000000000000000000120" + // funcs at byte 288
-        // DEST ARRAY (byte 96)
-        "0000000000000000000000000000000000000000000000000000000000000002" + // length=2
-        "000000000000000000000000833589fcd6edb6e08f4c7c32d4f71b54bda02913" + // USDC
-        "0000000000000000000000004f0c8045479dd9163977f3511c11a13d0dd666da" + // escrow
-        // VALUES ARRAY (byte 192)
-        "0000000000000000000000000000000000000000000000000000000000000002" + // length=2
-        "0000000000000000000000000000000000000000000000000000000000000000" + // 0
-        "0000000000000000000000000000000000000000000000000000000000000000" + // 0
-        // FUNCS ARRAY (byte 288): length + 2 offsets + 2 data blobs
-        "0000000000000000000000000000000000000000000000000000000000000002" + // length=2
-        "0000000000000000000000000000000000000000000000000000000000000040" + // func[0] at +64
-        "0000000000000000000000000000000000000000000000000000000000000080" + // func[1] at +128
-        // FUNC[0]: permit (4 bytes)
+        "0000000000000000000000000000000000000000000000000000000000000060" +
+        "00000000000000000000000000000000000000000000000000000000000000c0" +
+        "0000000000000000000000000000000000000000000000000000000000000120" +
+        "0000000000000000000000000000000000000000000000000000000000000002" +
+        "000000000000000000000000833589fcd6edb6e08f4c7c32d4f71b54bda02913" +
+        "0000000000000000000000004f0c8045479dd9163977f3511c11a13d0dd666da" +
+        "0000000000000000000000000000000000000000000000000000000000000002" +
+        "0000000000000000000000000000000000000000000000000000000000000000" +
+        "0000000000000000000000000000000000000000000000000000000000000000" +
+        "0000000000000000000000000000000000000000000000000000000000000002" +
+        "0000000000000000000000000000000000000000000000000000000000000040" +
+        "0000000000000000000000000000000000000000000000000000000000000080" +
         "0000000000000000000000000000000000000000000000000000000000000004" +
         "d505accf00000000000000000000000000000000000000000000000000000000" +
-        // FUNC[1]: escrow.open (4 bytes)
         "0000000000000000000000000000000000000000000000000000000000000004" +
         "d0955fe200000000000000000000000000000000000000000000000000000000";
 
@@ -226,10 +240,9 @@ describe("relay", () => {
     });
 
     it("rejects escrow.open on unknown escrow address", async () => {
-      // SingleAccount execute with unknown target + escrow.open selector
       const callData =
         "0xb61d27f6" +
-        "000000000000000000000000deadbeefdeadbeefdeadbeefdeadbeefdeadbeef" + // fake escrow
+        "000000000000000000000000deadbeefdeadbeefdeadbeefdeadbeefdeadbeef" +
         "0000000000000000000000000000000000000000000000000000000000000000" +
         "0000000000000000000000000000000000000000000000000000000000000060" +
         "0000000000000000000000000000000000000000000000000000000000000004" +
@@ -251,11 +264,11 @@ describe("relay", () => {
     it("allows permit on USDC (Base)", async () => {
       const callData =
         "0xb61d27f6" +
-        "000000000000000000000000833589fcd6edb6e08f4c7c32d4f71b54bda02913" + // dest = USDC
+        "000000000000000000000000833589fcd6edb6e08f4c7c32d4f71b54bda02913" +
         "0000000000000000000000000000000000000000000000000000000000000000" +
         "0000000000000000000000000000000000000000000000000000000000000060" +
         "0000000000000000000000000000000000000000000000000000000000000044" +
-        "d505accf" + // permit selector
+        "d505accf" +
         "000000000000000000000000aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" +
         "0000000000000000000000000000000000000000000000000000000000000001";
 
@@ -274,14 +287,14 @@ describe("relay", () => {
 
     it("rejects transfer on non-allowed token", async () => {
       const callData =
-        "0xb61d27f6" + // execute selector
-        "000000000000000000000000deadbeefdeadbeefdeadbeefdeadbeefdeadbeef" + // dest = unknown token
-        "0000000000000000000000000000000000000000000000000000000000000000" + // value = 0
-        "0000000000000000000000000000000000000000000000000000000000000060" + // offset
-        "0000000000000000000000000000000000000000000000000000000000000044" + // length = 68
-        "a9059cbb" + // transfer selector
-        "000000000000000000000000aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" + // to
-        "0000000000000000000000000000000000000000000000000000000000000001"; // amount
+        "0xb61d27f6" +
+        "000000000000000000000000deadbeefdeadbeefdeadbeefdeadbeefdeadbeef" +
+        "0000000000000000000000000000000000000000000000000000000000000000" +
+        "0000000000000000000000000000000000000000000000000000000000000060" +
+        "0000000000000000000000000000000000000000000000000000000000000044" +
+        "a9059cbb" +
+        "000000000000000000000000aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" +
+        "0000000000000000000000000000000000000000000000000000000000000001";
 
       const res = await req("/rpc/radius", {
         method: "POST",
@@ -325,14 +338,18 @@ describe("relay", () => {
     });
 
     it("rejects RPC requests with expired timestamp", async () => {
-      const expiredTs = (Date.now() - 120_000).toString(); // 2 minutes ago
+      const expiredTs = (Date.now() - 120_000).toString();
+      const bodyStr = JSON.stringify({ jsonrpc: "2.0", method: "eth_supportedEntryPoints", params: [], id: 1 });
+      const message = await buildSignatureMessage(expiredTs, "/rpc/radius", bodyStr);
+      const signature = await TEST_ACCOUNT.signMessage({ message });
+
       const res = await req("/rpc/radius", {
         method: "POST",
         headers: {
           Origin: "chrome-extension://test-extension-id-123",
           "X-Simple-Address": TEST_ADDRESS,
           "X-Simple-Timestamp": expiredTs,
-          "X-Simple-Signature": `${TEST_ADDRESS}:${expiredTs}`,
+          "X-Simple-Signature": signature,
         },
         body: { jsonrpc: "2.0", method: "eth_supportedEntryPoints", params: [], id: 1 },
         signed: false,
@@ -342,26 +359,40 @@ describe("relay", () => {
       expect(json.error?.message).toContain("expired");
     });
 
-    it("accepts RPC requests with valid auth headers", async () => {
+    it("rejects RPC requests with wrong signer address", async () => {
       const ts = Date.now().toString();
+      const bodyStr = JSON.stringify({ jsonrpc: "2.0", method: "eth_supportedEntryPoints", params: [], id: 1 });
+      const message = await buildSignatureMessage(ts, "/rpc/radius", bodyStr);
+      const signature = await TEST_ACCOUNT.signMessage({ message });
+
       const res = await req("/rpc/radius", {
         method: "POST",
         headers: {
           Origin: "chrome-extension://test-extension-id-123",
-          "x-simple-address": TEST_ADDRESS,
-          "x-simple-timestamp": ts,
-          "x-simple-signature": `${TEST_ADDRESS}:${ts}`,
+          "X-Simple-Address": "0x0000000000000000000000000000000000000001",
+          "X-Simple-Timestamp": ts,
+          "X-Simple-Signature": signature,
         },
         body: { jsonrpc: "2.0", method: "eth_supportedEntryPoints", params: [], id: 1 },
         signed: false,
       });
+      expect(res.status).toBe(401);
+      const json = await res.json() as { error?: { message?: string } };
+      expect(json.error?.message).toContain("Invalid signature");
+    });
+
+    it("accepts RPC requests with valid cryptographic signature", async () => {
+      const res = await req("/rpc/radius", {
+        method: "POST",
+        headers: { Origin: "chrome-extension://test-extension-id-123" },
+        body: { jsonrpc: "2.0", method: "eth_supportedEntryPoints", params: [], id: 1 },
+      });
+      // Auth passed → request reached the upstream proxy
       const json = await res.json() as { error?: unknown };
-      // Auth passed → request reached the upstream proxy (which returns its own error with test API key).
-      // Our middleware returns { code: -32000, message: "Missing auth headers" | "Timestamp expired..." }
-      // while upstream returns { "error": "Invalid API key" }. If we see the upstream error, auth passed.
       const errorMsg = typeof json.error === "string" ? json.error : (json.error as { message?: string })?.message ?? "";
       expect(errorMsg).not.toContain("Missing auth headers");
       expect(errorMsg).not.toContain("Timestamp expired");
+      expect(errorMsg).not.toContain("Invalid signature");
     });
   });
 

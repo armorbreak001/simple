@@ -10,6 +10,9 @@ export default defineConfig({
     host_permissions: [
       "https://brale.network/*",
       "https://simple-relay.brale-net.workers.dev/*",
+      "https://rpc.radiustech.xyz/*",
+      "https://mainnet.base.org/*",
+      "https://swap.stablecoin.xyz/*",
     ],
     action: {
       default_popup: "popup.html",

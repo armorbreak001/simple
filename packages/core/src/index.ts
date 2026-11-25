@@ -32,6 +32,7 @@ export {
 
 export {
   setSignedFetchConfig,
+  buildSignedFetchConfig,
   createSignedFetch,
   type SignedFetchConfig,
 } from "./signed-fetch";
@@ -59,6 +60,7 @@ export {
   getActivity,
   setActivityProxyUrl,
   truncateAddress,
+  sanitizeDetailUrl,
   type ActivityItem,
 } from "./history";
 
