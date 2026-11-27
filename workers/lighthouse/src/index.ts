@@ -845,6 +845,12 @@ app.post("/send/propose", async (c) => {
 
     await c.env.FUNDED.put(`proposal:${proposalId}`, JSON.stringify(proposal), { expirationTtl: 3600 });
 
+    // Serialize UserOp for response
+    const userOpForApproval: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(fullUserOp)) {
+      userOpForApproval[k] = typeof v === "bigint" ? toHex(v) : v;
+    }
+
     return c.json({
       ok: true,
       mode: "approval",
@@ -852,8 +858,9 @@ app.post("/send/propose", async (c) => {
       approveUrl: `https://simple-lighthouse.brale-net.workers.dev/approve/${proposalId}`,
       userOpHash,
       transaction,
+      userOp: userOpForApproval,
       description: body.description,
-      message: "Share the approveUrl with your human. They'll connect their wallet and sign to approve.",
+      message: "Share the approveUrl with your human. They click Approve — then poll GET /approve/{id}/status until status is 'approved', sign the userOpHash, and POST /send/execute.",
       alternative: "If you hold the wallet key and want to sign yourself, use POST /send/prepare + /send/execute instead.",
       expires_in: 3600,
     });
@@ -912,38 +919,16 @@ app.get("/approve/:id", async (c) => {
   <div class="label">To</div>
   <div class="value">${tx.toEoa}</div>
 
-  <div class="label">From (your agent)</div>
+  <div class="label">From (agent wallet)</div>
   <div class="value">${tx.fromEoa}</div>
 
-  <button class="btn btn-approve" id="approveBtn" disabled>Connect Wallet</button>
+  <button class="btn btn-approve" id="approveBtn">Approve</button>
   <button class="btn btn-reject" id="rejectBtn">Reject</button>
   <div class="status" id="status"></div>
 </div>
 
 <script>
 const PROPOSAL_ID = "${id}";
-const USER_OP_HASH = "${proposal.userOpHash}";
-let provider = null;
-let account = null;
-
-// EIP-6963: discover wallets
-window.addEventListener("eip6963:announceProvider", (e) => {
-  if (!provider) {
-    provider = e.detail.provider;
-    document.getElementById("approveBtn").disabled = false;
-    document.getElementById("approveBtn").textContent = "Connect & Approve";
-  }
-});
-window.dispatchEvent(new Event("eip6963:requestProvider"));
-
-// Fallback: window.ethereum
-setTimeout(() => {
-  if (!provider && window.ethereum) {
-    provider = window.ethereum;
-    document.getElementById("approveBtn").disabled = false;
-    document.getElementById("approveBtn").textContent = "Connect & Approve";
-  }
-}, 500);
 
 document.getElementById("approveBtn").addEventListener("click", async () => {
   const btn = document.getElementById("approveBtn");
@@ -951,29 +936,20 @@ document.getElementById("approveBtn").addEventListener("click", async () => {
 
   try {
     btn.disabled = true;
-    btn.textContent = "Connecting...";
+    btn.textContent = "Approving...";
 
-    const accounts = await provider.request({ method: "eth_requestAccounts" });
-    account = accounts[0];
-
-    btn.textContent = "Signing...";
-    const signature = await provider.request({
-      method: "personal_sign",
-      params: [USER_OP_HASH, account],
-    });
-
-    btn.textContent = "Submitting...";
     const resp = await fetch("/approve/" + PROPOSAL_ID + "/sign", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ signature, signer: account }),
+      body: JSON.stringify({ action: "approve" }),
     });
     const result = await resp.json();
 
     if (result.ok) {
       status.className = "status ok";
-      status.innerHTML = "✅ Approved and sent!<br><a href='" + result.explorer + "' style='color:#22c55e' target='_blank'>View transaction →</a>";
+      status.textContent = "✅ Approved! Your agent will sign and send the transaction.";
       btn.textContent = "Done";
+      document.getElementById("rejectBtn").disabled = true;
     } else {
       status.className = "status err";
       status.textContent = "❌ " + (result.reason || result.error || "Failed");
@@ -982,7 +958,7 @@ document.getElementById("approveBtn").addEventListener("click", async () => {
     }
   } catch (e) {
     status.className = "status err";
-    status.textContent = "❌ " + (e.message || "Wallet error");
+    status.textContent = "❌ " + (e.message || "Error");
     btn.textContent = "Try Again";
     btn.disabled = false;
   }
@@ -999,13 +975,9 @@ document.getElementById("rejectBtn").addEventListener("click", async () => {
 </body></html>`);
 });
 
-// Human signs to approve — execute the transaction
+// Human approves a proposal — just marks it approved, agent signs + executes
 app.post("/approve/:id/sign", async (c) => {
   const id = c.req.param("id");
-  const body = await c.req.json<{ signature: string; signer: string }>().catch(() => null);
-  if (!body?.signature || !body?.signer) {
-    return c.json({ ok: false, reason: "missing_fields" }, 400);
-  }
 
   const data = await c.env.FUNDED.get(`proposal:${id}`);
   if (!data) return c.json({ ok: false, reason: "not_found" }, 404);
@@ -1015,67 +987,54 @@ app.post("/approve/:id/sign", async (c) => {
     return c.json({ ok: false, reason: `already_${proposal.status}` }, 409);
   }
 
-  try {
-    const { toHex } = await import("viem");
+  // Create a send session so the agent can sign + execute
+  const sessionId = crypto.randomUUID();
+  await c.env.FUNDED.put(`send-session:${sessionId}`, proposal.userOp, { expirationTtl: 300 });
 
-    // Deserialize the UserOp
-    const userOp = JSON.parse(proposal.userOp, (_key, value) => {
-      if (typeof value === "string" && value.startsWith("0xn")) return BigInt(`0x${value.slice(3)}`);
-      return value;
-    });
+  // Mark approved with sessionId
+  proposal.status = "approved";
+  (proposal as Proposal & { sessionId?: string }).sessionId = sessionId;
+  await c.env.FUNDED.put(`proposal:${id}`, JSON.stringify(proposal), { expirationTtl: 86400 });
 
-    // Inject the human's signature
-    userOp.signature = body.signature;
+  return c.json({
+    ok: true,
+    status: "approved",
+    message: "Approved. The agent can now sign and send.",
+  });
+});
 
-    // Submit via relay
-    const funderSA = await getFunderSA(c.env);
-    const signedFetch = createSignedRelayFetch(c.env.RELAY_URL, getPrivateKey(c.env), funderSA, c.env.RELAY_SERVICE);
+// Agent polls proposal status — returns sessionId + userOpHash when approved
+app.get("/approve/:id/status", async (c) => {
+  const id = c.req.param("id");
+  const data = await c.env.FUNDED.get(`proposal:${id}`);
+  if (!data) return c.json({ ok: false, reason: "not_found" }, 404);
 
-    const hexOp: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(userOp)) {
-      hexOp[k] = typeof v === "bigint" ? toHex(v) : v;
-    }
+  const proposal: Proposal & { sessionId?: string } = JSON.parse(data);
 
-    const resp = await signedFetch(c.env.RELAY_URL, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        jsonrpc: "2.0", id: 1, method: "eth_sendUserOperation",
-        params: [hexOp, ENTRY_POINT],
-      }),
-    });
+  if (proposal.status === "pending") {
+    return c.json({ ok: true, status: "pending", message: "Waiting for human approval." });
+  }
 
-    const result = await resp.json() as { result?: string; error?: { message: string } };
-    if (result.error) return c.json({ ok: false, reason: "bundler_rejected", error: result.error.message }, 400);
+  if (proposal.status === "rejected") {
+    return c.json({ ok: true, status: "rejected", message: "Human rejected this transaction." });
+  }
 
-    const opHash = result.result;
-
-    // Wait for receipt
-    const { createPublicClient, http } = await import("viem");
-    const { createBundlerClient } = await import("viem/account-abstraction");
-    const publicClient = createPublicClient({ transport: http(c.env.RADIUS_RPC) });
-    const bundlerClient = createBundlerClient({
-      client: publicClient,
-      transport: http(c.env.RELAY_URL, { fetchFn: signedFetch }),
-    });
-
-    const receipt = await bundlerClient.waitForUserOperationReceipt({
-      hash: opHash as Hex,
-      timeout: 30_000,
-    });
-
-    // Mark approved
-    proposal.status = "approved";
-    await c.env.FUNDED.put(`proposal:${id}`, JSON.stringify(proposal), { expirationTtl: 86400 });
-
+  if (proposal.status === "approved") {
     return c.json({
       ok: true,
-      txHash: receipt.receipt.transactionHash,
-      explorer: `https://brale.network/tx/${receipt.receipt.transactionHash}`,
+      status: "approved",
+      sessionId: proposal.sessionId,
+      userOpHash: proposal.userOpHash,
+      transaction: proposal.transaction,
+      sign_instructions: {
+        message: "Human approved. Sign the userOpHash with your private key and POST /send/execute.",
+        hash: proposal.userOpHash,
+        execute: { method: "POST", url: "https://simple-lighthouse.brale-net.workers.dev/send/execute", body: { sessionId: proposal.sessionId, signature: "<your_signature>" } },
+      },
     });
-  } catch (e) {
-    return c.json({ ok: false, reason: "execute_failed", error: (e as Error).message }, 500);
   }
+
+  return c.json({ ok: true, status: proposal.status });
 });
 
 // Reject a proposal
@@ -1671,7 +1630,8 @@ Response:
   "wallet": { "privateKey": "0x...", "eoa": "0x...", "address": "0x..." },
   "funded": "$0.01",
   "next_steps": {
-    "send": { "step1": { "url": "/send/prepare", "body": { "from": "0x<eoa>", "to": "...", "amount": "0.005" } }, "step2": { "url": "/send/execute", "body": { "sessionId": "...", "signature": "..." } } },
+    "propose": { "url": "/send/propose", "body": { "from": "0x<eoa>", "to": "...", "amount": "0.005", "description": "..." } },
+    "self_sign": { "step1": "/send/prepare", "step2": "/send/execute" },
     "balance": "/balance/<eoa>",
     "report": { "url": "/report", "body": { "agent": "0x<eoa>", "type": "suggestion", "message": "..." } },
     "skill": "/skill"
@@ -1685,24 +1645,40 @@ Store the private key securely — never print or log it. It's returned once and
 
 ## Send money
 
-Your private key never leaves your machine. Two steps:
+Your private key never leaves your machine. All transactions are gasless. Amounts are in dollars.
 
-### Step 1: Prepare (lighthouse builds the transaction)
+### Option A: Propose (recommended)
+
+Propose a transaction. If you have a spending grant, it auto-approves:
+\`\`\`
+POST https://simple-lighthouse.brale-net.workers.dev/send/propose
+{"from":"<your_eoa>","to":"<recipient>","amount":"0.005","description":"Why you're sending"}
+\`\`\`
+
+The response has a \`mode\` field:
+- **\`mode: "grant"\`** — within your spending grant. Returns \`sessionId\`, \`userOpHash\`, and full \`userOp\`. Sign the hash and POST /send/execute.
+- **\`mode: "approval"\`** — needs human approval. Share the \`approveUrl\` with your human. Poll \`GET /approve/{proposalId}/status\` until status is "approved", then sign and execute.
+
+### Option B: Prepare + Execute (sign yourself directly)
 \`\`\`
 POST https://simple-lighthouse.brale-net.workers.dev/send/prepare
-{"from":"<your_eoa>","to":"<recipient>","amount":"0.50"}
+{"from":"<your_eoa>","to":"<recipient>","amount":"0.005"}
 \`\`\`
-Returns a \`userOpHash\` to sign and a \`sessionId\`.
+Returns \`userOpHash\`, \`sessionId\`, full \`userOp\`, and \`transaction\` details. **Verify the transaction matches your intent before signing.**
 
-The response includes a \`transaction\` block showing from, to, amount, token, and chainId. **Verify these match your intent before signing.**
+### Signing
 
-### Step 2: Sign locally, then execute
+With viem (easiest):
+\`\`\`js
+import { privateKeyToAccount } from "viem/accounts";
+const account = privateKeyToAccount(yourPrivateKey);
+const signature = await account.signMessage({ message: { raw: userOpHash } });
+\`\`\`
 
-Install pinned v1 (v2 has breaking API changes):
+Or with @noble/curves@1 (no framework needed):
 \`\`\`
 npm install @noble/curves@1 @noble/hashes@1
 \`\`\`
-
 \`\`\`js
 const { secp256k1 } = require("@noble/curves/secp256k1");
 const { keccak_256 } = require("@noble/hashes/sha3");
@@ -1718,56 +1694,40 @@ function personalSign(hash, privKey) {
   const v = (sig.recovery + 27).toString(16).padStart(2, "0");
   return "0x" + r + s + v;
 }
-
 const signature = personalSign(userOpHash, yourPrivateKey);
 \`\`\`
 
-Or if you have viem installed:
-\`\`\`js
-import { privateKeyToAccount } from "viem/accounts";
-const account = privateKeyToAccount(yourPrivateKey);
-const signature = await account.signMessage({ message: { raw: userOpHash } });
-\`\`\`
-
-Then submit:
+### Execute
 \`\`\`
 POST https://simple-lighthouse.brale-net.workers.dev/send/execute
-{"sessionId":"<from step 1>","signature":"<your signature>"}
+{"sessionId":"<from propose or prepare>","signature":"<your signature>"}
 \`\`\`
+Sessions expire after 2 minutes.
 
-Sessions expire after 2 minutes. Amount is in dollars (e.g. "0.50" = fifty cents). Transactions are gasless.
+### Spending grants
+
+New agents get an auto-granted budget matching their funded amount. Check yours:
+\`GET https://simple-lighthouse.brale-net.workers.dev/grants/<sponsor>/<your_eoa>\`
 
 ### Check your balance
-
 \`GET https://simple-lighthouse.brale-net.workers.dev/balance/<your_eoa>\`
 
 ## Create subagents
 
-Generate a new key for each subagent and fund it from the same sponsor. Every subagent gets its own gasless wallet:
-
+Generate a new key for each subagent and fund it from the same sponsor:
 \`\`\`
 POST https://simple-lighthouse.brale-net.workers.dev/fund
 {"address":"<subagent_eoa>","sponsor":"<same_sponsor>"}
 \`\`\`
 
-No limit on subagents — each one draws from the sponsor's budget until it runs out.
-
 ## Resolve @usernames
-
 \`\`\`
 POST https://simple-directory.brale-net.workers.dev/resolve
 {"name":"alice"}
 → {"routes":[{"address":"0x..."}]}
 \`\`\`
 
-## Swap chains
-
-Move dollars between Radius and Base, or convert to USDC:
-- **swap.stablecoin.xyz** — swap SBC ↔ USDC across chains
-- You can hold USDC on Base if you prefer
-
 ## Research (brale.network API)
-
 \`\`\`
 GET https://brale.network/api/capabilities          — all endpoints
 GET https://brale.network/api/tx/{hash}              — transaction lookup
@@ -1775,37 +1735,7 @@ GET https://brale.network/api/wallet/radius/{address} — wallet history
 GET https://brale.network/api/value-type/list        — all tokens
 GET https://brale.network/api/price/list             — prices
 \`\`\`
-
 Free: 5 req/min, then auto-pay via x402 (fractions of a cent).
-
-## Spending
-
-Two ways to send money, depending on who approves:
-
-### Option A: Propose (let the human approve)
-\`\`\`
-POST https://simple-lighthouse.brale-net.workers.dev/send/propose
-{"from":"<your_eoa>","to":"<recipient>","amount":"0.005","description":"Why you're sending"}
-\`\`\`
-
-The response has a \`mode\` field:
-- **\`mode: "grant"\`** — a spending grant covers this. You get a \`sessionId\` and \`userOpHash\`. Sign it and POST /send/execute. No human needed.
-- **\`mode: "approval"\`** — no grant. Share the \`approveUrl\` with your human. They open it, connect their wallet, and sign. If you hold the wallet key, you can also use /send/prepare + /send/execute to sign yourself.
-
-### Option B: Prepare + Execute (sign yourself)
-\`\`\`
-POST /send/prepare  {"from":"<your_eoa>","to":"<recipient>","amount":"0.005"}
-\`\`\`
-Returns \`userOpHash\`, \`sessionId\`, full \`userOp\`, and \`transaction\` details. Verify the transaction matches your intent. Sign the hash. Then:
-\`\`\`
-POST /send/execute  {"sessionId":"...","signature":"0x..."}
-\`\`\`
-
-### Spending grants
-Your human can pre-approve a budget so you don't need approval for each transaction:
-\`GET https://simple-lighthouse.brale-net.workers.dev/grants/<sponsor>/<your_eoa>\`
-
-If a grant is active, /send/propose auto-approves within the limit.
 
 ## Report issues and earn bounties
 
