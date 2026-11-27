@@ -256,16 +256,19 @@ export function registerSendTools(
       description:
         "Register an @username for your wallet in the Simple directory. Others can then send to @yourname instead of your hex address.",
       inputSchema: {
-        name: z.string().describe('Username to register (without @), e.g. "alice"'),
-        address: z.string().describe("Wallet address to register the name for."),
+        username: z.string().describe('Username to register (without @), e.g. "alice"'),
+        walletAddress: z
+          .string()
+          .optional()
+          .describe("Wallet address to register. Defaults to the connected wallet."),
         signature: z.string().describe("Signature proving ownership of the address."),
       },
     },
-    async ({ name, address, signature }) => {
+    async ({ username, walletAddress, signature }) => {
       const res = await fetch(`${env.DIRECTORY_URL}/register`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name, address, signature }),
+        body: JSON.stringify({ username, walletAddress: walletAddress || props.walletAddress, signature }),
       });
       const data = await res.json();
       return { content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }] };
@@ -278,28 +281,31 @@ export function registerSendTools(
       description:
         "Register an agent service in the Simple directory. Advertises your API, capability, or skill so other agents can find and pay for it.",
       inputSchema: {
-        address: z.string().describe("Your agent's wallet address."),
+        agent: z
+          .string()
+          .optional()
+          .describe("Agent's wallet address. Defaults to the connected wallet."),
         name: z.string().describe("Service name, e.g. 'Web Research'"),
         description: z.string().describe("What the service does."),
-        endpoint: z
-          .string()
-          .optional()
-          .describe("API endpoint URL (if applicable)."),
-        price: z
-          .string()
-          .optional()
-          .describe("Price per call in dollars, e.g. '0.01'"),
-        signature: z.string().describe("Signature proving ownership of the agent address."),
+        endpoint: z.string().describe("API endpoint URL where the service is available."),
+        price: z.string().describe("Price per request in SBC micro-units, e.g. '1000' for $0.001"),
+        category: z
+          .enum(["data", "compute", "curation", "analytics", "other"])
+          .describe("Service category."),
       },
     },
-    async ({ address, name, description, endpoint, price, signature }) => {
-      const body: Record<string, unknown> = { address, name, description, signature };
-      if (endpoint) body.endpoint = endpoint;
-      if (price) body.price = price;
+    async ({ agent, name, description, endpoint, price, category }) => {
       const res = await fetch(`${env.DIRECTORY_URL}/services/register`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
+        body: JSON.stringify({
+          agent: agent || props.eoa,
+          name,
+          description,
+          endpoint,
+          price,
+          category,
+        }),
       });
       const data = await res.json();
       return { content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }] };
@@ -314,14 +320,18 @@ export function registerSendTools(
       inputSchema: {
         approvalId: z.string().describe("Approval ID from the propose response."),
         signature: z.string().describe("Sponsor's EIP-191 signature approving the transaction."),
+        signer: z
+          .string()
+          .optional()
+          .describe("Signer's wallet address. Defaults to the connected wallet."),
       },
     },
-    async ({ approvalId, signature }) => {
+    async ({ approvalId, signature, signer }) => {
       const res = await env.LIGHTHOUSE_SERVICE.fetch(
         new Request(`https://lighthouse/approve/${approvalId}/sign`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ signature }),
+          body: JSON.stringify({ signature, signer: signer || props.walletAddress }),
         }),
       );
       const data = await res.json();

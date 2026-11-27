@@ -64,8 +64,8 @@ export function registerAdminTools(
         "Create a spending grant for an agent. Allows the agent to auto-approve transactions within the grant limit.",
       inputSchema: {
         agentEoa: z.string().describe("Agent's EOA address."),
-        maxAmount: z.string().describe("Maximum spend in SBC micro-units."),
-        validHours: z
+        maxAmountUsd: z.string().describe('Maximum spend in dollars, e.g. "1.00" for $1.'),
+        durationHours: z
           .number()
           .optional()
           .describe("Grant validity in hours. Defaults to 24."),
@@ -75,7 +75,7 @@ export function registerAdminTools(
           .describe("Restrict to specific recipient addresses. Empty means anyone."),
       },
     },
-    async ({ agentEoa, maxAmount, validHours, allowedRecipients }) => {
+    async ({ agentEoa, maxAmountUsd, durationHours, allowedRecipients }) => {
       const res = await env.LIGHTHOUSE_SERVICE.fetch(
         new Request("https://lighthouse/grants", {
           method: "POST",
@@ -83,8 +83,8 @@ export function registerAdminTools(
           body: JSON.stringify({
             sponsor: props.walletAddress,
             agentEoa,
-            maxAmount,
-            validHours: validHours ?? 24,
+            maxAmountUsd,
+            durationHours: durationHours ?? 24,
             allowedRecipients: allowedRecipients ?? [],
           }),
         }),
