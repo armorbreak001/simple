@@ -605,6 +605,7 @@ app.post("/send/execute", async (c) => {
 interface Proposal {
   id: string;
   agentEoa: string;
+  sponsor: string; // sponsor address who funded this agent — must sign to approve
   userOp: string; // JSON-serialized UserOp (BigInts as 0xn... hex)
   userOpHash: string;
   transaction: {
@@ -783,17 +784,25 @@ app.post("/send/propose", async (c) => {
       entryPoint: ENTRY_POINT as string,
     };
 
+    // Find the sponsor for this agent (from escrow-agent keys)
+    let sponsorAddress = "";
+    const escrowAgentPrefix = `escrow-agent:`;
+    const agentKeys = await c.env.FUNDED.list({ prefix: escrowAgentPrefix });
+    for (const key of agentKeys.keys) {
+      // Key format: escrow-agent:{sponsor}:{agentEoa}
+      const parts = key.name.replace(escrowAgentPrefix, "").split(":");
+      if (parts.length === 2 && parts[1].toLowerCase() === senderEoa.toLowerCase()) {
+        sponsorAddress = parts[0].toLowerCase();
+        break;
+      }
+    }
+
     // Check for an active spending grant — auto-execute if within limits
-    const grantKey = `grant:${(body.sponsor ?? "").toLowerCase()}:${senderEoa.toLowerCase()}`;
-    // Try all possible sponsor keys (check escrow data for sponsor)
     let grant: SpendingGrant | null = null;
     let grantKvKey = "";
-    const escrowPrefix = "escrow:";
-    const escrowKeys = await c.env.FUNDED.list({ prefix: escrowPrefix });
-    for (const key of escrowKeys.keys) {
-      const rawSponsor = key.name.replace(escrowPrefix, "");
-      // Try lowercase key (new format) and original case (legacy)
-      for (const sp of [rawSponsor.toLowerCase(), rawSponsor]) {
+    if (sponsorAddress) {
+      // Try lowercase (new) and original case (legacy)
+      for (const sp of [sponsorAddress, sponsorAddress.toLowerCase()]) {
         const gk = `grant:${sp}:${senderEoa.toLowerCase()}`;
         const grantData = await c.env.FUNDED.get(gk);
         if (grantData) {
@@ -802,7 +811,25 @@ app.post("/send/propose", async (c) => {
           break;
         }
       }
-      if (grant) break;
+    }
+    // Fallback: scan all escrow keys if sponsor not found via agent keys
+    if (!grant) {
+      const escrowPrefix = "escrow:";
+      const escrowKeys = await c.env.FUNDED.list({ prefix: escrowPrefix });
+      for (const key of escrowKeys.keys) {
+        const rawSponsor = key.name.replace(escrowPrefix, "");
+        if (!sponsorAddress) sponsorAddress = rawSponsor.toLowerCase();
+        for (const sp of [rawSponsor.toLowerCase(), rawSponsor]) {
+          const gk = `grant:${sp}:${senderEoa.toLowerCase()}`;
+          const grantData = await c.env.FUNDED.get(gk);
+          if (grantData) {
+            grant = JSON.parse(grantData);
+            grantKvKey = gk;
+            break;
+          }
+        }
+        if (grant) break;
+      }
     }
 
     if (grant && new Date(grant.validUntil) > new Date()) {
@@ -856,6 +883,7 @@ app.post("/send/propose", async (c) => {
     const proposal: Proposal = {
       id: proposalId,
       agentEoa: senderEoa,
+      sponsor: sponsorAddress,
       userOp: serializedOp,
       userOpHash,
       transaction,
@@ -904,6 +932,9 @@ app.get("/approve/:id", async (c) => {
 
   const tx = proposal.transaction;
 
+  // Build a human-readable approval message for the wallet to sign
+  const approvalMessage = `Simple: Approve agent transaction\n\nAmount: ${tx.amount}\nTo: ${tx.toEoa}\nFrom agent: ${tx.fromEoa}${proposal.description ? `\nReason: ${proposal.description}` : ""}\nProposal: ${id}`;
+
   c.header("Content-Type", "text/html; charset=utf-8");
   return c.body(`<!DOCTYPE html>
 <html><head>
@@ -912,94 +943,153 @@ app.get("/approve/:id", async (c) => {
 <title>Approve · Simple</title>
 <style>
   * { margin: 0; padding: 0; box-sizing: border-box; }
-  body { font-family: -apple-system, system-ui, sans-serif; background: #0a0a0a; color: #fff; min-height: 100vh; display: flex; align-items: center; justify-content: center; }
-  .card { background: #161616; border: 1px solid #2a2a2a; border-radius: 16px; padding: 32px; max-width: 400px; width: 100%; }
-  .amount { font-size: 36px; font-weight: 700; text-align: center; margin: 16px 0; }
-  .label { color: #888; font-size: 13px; margin-bottom: 4px; }
-  .value { font-family: monospace; font-size: 14px; word-break: break-all; margin-bottom: 16px; }
-  .desc { background: #1a1a2e; border-radius: 8px; padding: 12px; margin-bottom: 16px; font-size: 14px; color: #ccc; }
-  .btn { width: 100%; padding: 14px; border: none; border-radius: 12px; font-size: 16px; font-weight: 600; cursor: pointer; margin-top: 8px; }
-  .btn-approve { background: #22c55e; color: #000; }
-  .btn-approve:hover { background: #16a34a; }
-  .btn-approve:disabled { background: #333; color: #666; cursor: not-allowed; }
-  .btn-reject { background: transparent; color: #888; border: 1px solid #333; }
-  .btn-reject:hover { color: #ef4444; border-color: #ef4444; }
+  body { font-family: system-ui, -apple-system, sans-serif; background: #fff; color: #171717; min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 24px; }
+  .card { max-width: 400px; width: 100%; }
+  .logo { text-align: center; margin-bottom: 8px; }
+  .logo span { font-size: 24px; font-weight: 700; color: #22c55e; }
+  .sub { text-align: center; color: #737373; font-size: 14px; margin-bottom: 32px; }
+  .amount { font-size: 32px; font-weight: 600; text-align: center; margin: 24px 0 16px; font-variant-numeric: tabular-nums; letter-spacing: -0.02em; }
+  .detail { background: #fafaf8; border: 1px solid #e5e5e5; border-radius: 12px; padding: 16px; margin-bottom: 24px; }
+  .detail-row { margin-bottom: 12px; }
+  .detail-row:last-child { margin-bottom: 0; }
+  .label { color: #737373; font-size: 12px; margin-bottom: 2px; }
+  .value { font-size: 14px; word-break: break-all; }
+  .desc { font-size: 14px; color: #171717; background: #f5f5f4; border-radius: 8px; padding: 12px; margin-bottom: 24px; }
+  .btn { width: 100%; padding: 14px; border: none; border-radius: 12px; font-size: 16px; font-weight: 500; cursor: pointer; transition: opacity 0.15s, transform 0.1s; }
+  .btn:active { transform: scale(0.98); }
+  .btn-primary { background: #171717; color: #fff; margin-bottom: 8px; }
+  .btn-primary:hover { opacity: 0.9; }
+  .btn-primary:disabled { opacity: 0.4; cursor: not-allowed; }
+  .btn-secondary { background: transparent; color: #737373; border: 1px solid #e5e5e5; }
+  .btn-secondary:hover { background: #fafaf8; }
+  .btn-secondary:disabled { opacity: 0.4; cursor: not-allowed; }
   .status { text-align: center; margin-top: 16px; font-size: 14px; }
   .status.ok { color: #22c55e; }
   .status.err { color: #ef4444; }
-  .logo { text-align: center; font-size: 24px; font-weight: 700; color: #22c55e; margin-bottom: 8px; }
-  .sub { text-align: center; color: #888; font-size: 13px; margin-bottom: 24px; }
+  .wallet-info { text-align: center; font-size: 12px; color: #737373; margin-bottom: 16px; }
+  .spinner { display: inline-block; width: 16px; height: 16px; border: 2px solid rgba(255,255,255,0.3); border-top-color: #fff; border-radius: 50%; animation: spin 0.6s linear infinite; vertical-align: middle; margin-right: 8px; }
+  @keyframes spin { to { transform: rotate(360deg); } }
 </style>
 </head><body>
 <div class="card">
-  <div class="logo">$ Simple</div>
+  <div class="logo"><span>$ Simple</span></div>
   <div class="sub">Your agent wants to send</div>
   <div class="amount">${tx.amount}</div>
 
   ${proposal.description ? `<div class="desc">${proposal.description}</div>` : ""}
 
-  <div class="label">To</div>
-  <div class="value">${tx.toEoa}</div>
+  <div class="detail">
+    <div class="detail-row">
+      <div class="label">To</div>
+      <div class="value">${tx.toEoa}</div>
+    </div>
+    <div class="detail-row">
+      <div class="label">Agent wallet</div>
+      <div class="value">${tx.fromEoa}</div>
+    </div>
+  </div>
 
-  <div class="label">From (agent wallet)</div>
-  <div class="value">${tx.fromEoa}</div>
+  <div class="wallet-info" id="walletInfo">Connect your wallet to approve</div>
 
-  <button class="btn btn-approve" id="approveBtn">Approve</button>
-  <button class="btn btn-reject" id="rejectBtn">Reject</button>
+  <button class="btn btn-primary" id="approveBtn" disabled>Connect Wallet</button>
+  <button class="btn btn-secondary" id="rejectBtn">Reject</button>
   <div class="status" id="status"></div>
 </div>
 
 <script>
 const PROPOSAL_ID = "${id}";
+const APPROVAL_MESSAGE = ${JSON.stringify(approvalMessage)};
+let provider = null;
+let connectedAccount = null;
+
+// EIP-6963: discover injected wallets
+window.addEventListener("eip6963:announceProvider", (e) => {
+  if (!provider) {
+    provider = e.detail.provider;
+    document.getElementById("approveBtn").disabled = false;
+    document.getElementById("approveBtn").textContent = "Connect & Sign";
+  }
+});
+window.dispatchEvent(new Event("eip6963:requestProvider"));
+
+// Fallback: window.ethereum
+setTimeout(() => {
+  if (!provider && window.ethereum) {
+    provider = window.ethereum;
+    document.getElementById("approveBtn").disabled = false;
+    document.getElementById("approveBtn").textContent = "Connect & Sign";
+  }
+}, 500);
 
 document.getElementById("approveBtn").addEventListener("click", async () => {
   const btn = document.getElementById("approveBtn");
   const status = document.getElementById("status");
+  const walletInfo = document.getElementById("walletInfo");
 
   try {
     btn.disabled = true;
-    btn.textContent = "Approving...";
+    btn.textContent = "Connecting...";
+
+    const accounts = await provider.request({ method: "eth_requestAccounts" });
+    connectedAccount = accounts[0];
+    walletInfo.textContent = connectedAccount.slice(0, 6) + "…" + connectedAccount.slice(-4);
+
+    btn.innerHTML = '<span class="spinner"></span>Signing...';
+
+    // Convert message to hex for personal_sign
+    const msgHex = "0x" + Array.from(new TextEncoder().encode(APPROVAL_MESSAGE)).map(b => b.toString(16).padStart(2, "0")).join("");
+    const signature = await provider.request({
+      method: "personal_sign",
+      params: [msgHex, connectedAccount],
+    });
+
+    btn.innerHTML = '<span class="spinner"></span>Verifying...';
 
     const resp = await fetch("/approve/" + PROPOSAL_ID + "/sign", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action: "approve" }),
+      body: JSON.stringify({ signature, signer: connectedAccount }),
     });
     const result = await resp.json();
 
     if (result.ok) {
       status.className = "status ok";
-      status.textContent = "✅ Approved! Your agent will sign and send the transaction.";
+      status.textContent = "Approved — your agent will send the transaction.";
       btn.textContent = "Done";
       document.getElementById("rejectBtn").disabled = true;
     } else {
       status.className = "status err";
-      status.textContent = "❌ " + (result.reason || result.error || "Failed");
+      status.textContent = result.reason === "not_sponsor" ? "This wallet isn't the sponsor. Connect the wallet that funded this agent." : (result.reason || result.error || "Failed");
       btn.textContent = "Try Again";
       btn.disabled = false;
     }
   } catch (e) {
     status.className = "status err";
-    status.textContent = "❌ " + (e.message || "Error");
+    status.textContent = e.code === 4001 ? "Signature rejected" : (e.message || "Wallet error");
     btn.textContent = "Try Again";
     btn.disabled = false;
   }
 });
 
 document.getElementById("rejectBtn").addEventListener("click", async () => {
+  const btn = document.getElementById("rejectBtn");
+  btn.disabled = true;
   await fetch("/approve/" + PROPOSAL_ID + "/reject", { method: "POST" });
   document.getElementById("status").className = "status";
   document.getElementById("status").textContent = "Rejected.";
   document.getElementById("approveBtn").disabled = true;
-  document.getElementById("rejectBtn").disabled = true;
 });
 </script>
 </body></html>`);
 });
 
-// Human approves a proposal — just marks it approved, agent signs + executes
+// Human signs to approve — verify signer is the sponsor, then mark approved
 app.post("/approve/:id/sign", async (c) => {
   const id = c.req.param("id");
+  const body = await c.req.json<{ signature: string; signer: string }>().catch(() => null);
+  if (!body?.signature || !body?.signer) {
+    return c.json({ ok: false, reason: "missing_fields", error: "signature and signer required" }, 400);
+  }
 
   const data = await c.env.FUNDED.get(`proposal:${id}`);
   if (!data) return c.json({ ok: false, reason: "not_found" }, 404);
@@ -1009,18 +1099,56 @@ app.post("/approve/:id/sign", async (c) => {
     return c.json({ ok: false, reason: `already_${proposal.status}` }, 409);
   }
 
+  // Reconstruct the approval message that was signed
+  const tx = proposal.transaction;
+  const approvalMessage = `Simple: Approve agent transaction\n\nAmount: ${tx.amount}\nTo: ${tx.toEoa}\nFrom agent: ${tx.fromEoa}${proposal.description ? `\nReason: ${proposal.description}` : ""}\nProposal: ${id}`;
+
+  // Recover the signer from the signature
+  try {
+    const { verifyMessage } = await import("viem");
+
+    const isValid = await verifyMessage({
+      address: body.signer as Hex,
+      message: approvalMessage,
+      signature: body.signature as Hex,
+    });
+
+    if (!isValid) {
+      return c.json({ ok: false, reason: "invalid_signature", error: "Signature verification failed" }, 403);
+    }
+  } catch (e) {
+    return c.json({ ok: false, reason: "signature_error", error: (e as Error).message }, 400);
+  }
+
+  // Verify signer is the sponsor (the person who funded this agent)
+  if (proposal.sponsor && body.signer.toLowerCase() !== proposal.sponsor.toLowerCase()) {
+    // Also check if the signer is the sponsor's SA
+    const signerSA = await deriveRecipientSA(body.signer as Hex, c.env);
+    if (signerSA.toLowerCase() !== proposal.sponsor.toLowerCase()) {
+      return c.json({
+        ok: false,
+        reason: "not_sponsor",
+        error: "Only the sponsor who funded this agent can approve transactions",
+        expected: proposal.sponsor,
+        got: body.signer.toLowerCase(),
+      }, 403);
+    }
+  }
+
   // Create a send session so the agent can sign + execute
   const sessionId = crypto.randomUUID();
   await c.env.FUNDED.put(`send-session:${sessionId}`, proposal.userOp, { expirationTtl: 300 });
 
-  // Mark approved with sessionId
+  // Mark approved with sessionId and approver proof
   proposal.status = "approved";
-  (proposal as Proposal & { sessionId?: string }).sessionId = sessionId;
+  (proposal as Proposal & { sessionId?: string; approvedBy?: string }).sessionId = sessionId;
+  (proposal as Proposal & { sessionId?: string; approvedBy?: string }).approvedBy = body.signer.toLowerCase();
   await c.env.FUNDED.put(`proposal:${id}`, JSON.stringify(proposal), { expirationTtl: 86400 });
 
   return c.json({
     ok: true,
     status: "approved",
+    approvedBy: body.signer.toLowerCase(),
     message: "Approved. The agent can now sign and send.",
   });
 });
