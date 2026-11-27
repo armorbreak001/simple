@@ -210,14 +210,14 @@ app.post("/onboard", async (c) => {
           step1: {
             method: "POST",
             url: "https://simple-lighthouse.brale-net.workers.dev/send/prepare",
-            body: { from: eoa, to: "<recipient>", amount: "0.50" },
+            body: { from: eoa, to: "<recipient>", amount: "0.005" },
             note: "Returns userOpHash to sign. Amount is in dollars.",
           },
           step2: {
             method: "POST",
             url: "https://simple-lighthouse.brale-net.workers.dev/send/execute",
             body: { sessionId: "<from step1>", signature: "<your EIP-191 signature>" },
-            note: "Sign the userOpHash with your private key (npm: @noble/curves). Key never leaves your machine.",
+            note: "Sign the userOpHash with your private key (npm: @noble/curves@1 @noble/hashes@1). Key never leaves your machine.",
           },
         },
         balance: `https://simple-lighthouse.brale-net.workers.dev/balance/${eoa}`,
@@ -380,7 +380,7 @@ app.post("/send/prepare", async (c) => {
       maxFeePerGas: gasPrice * 2n,
       maxPriorityFeePerGas: gasPrice,
       signature: "0x" as Hex, // placeholder
-      ...(initCode !== "0x" ? { factory: FACTORY as Hex, factoryData: initCode.slice(42) as Hex } : {}),
+      ...(initCode !== "0x" ? { factory: FACTORY as Hex, factoryData: `0x${initCode.slice(42)}` as Hex } : {}),
     };
 
     // Get paymaster sponsorship
