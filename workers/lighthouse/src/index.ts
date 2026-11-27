@@ -834,7 +834,7 @@ app.post("/send/propose", async (c) => {
 
     if (grant && new Date(grant.validUntil) > new Date()) {
       const remaining = BigInt(grant.maxAmount) - BigInt(grant.spent);
-      const recipientAllowed = !grant.allowedRecipients ||
+      const recipientAllowed = !grant.allowedRecipients || grant.allowedRecipients.length === 0 ||
         grant.allowedRecipients.includes(body.to.toLowerCase()) ||
         grant.allowedRecipients.includes(recipientAddress.toLowerCase());
 
