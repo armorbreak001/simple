@@ -211,6 +211,7 @@ app.post("/onboard", async (c) => {
     await c.env.FUNDED.put(grantKey, JSON.stringify(autoGrant));
 
     // Return everything the agent needs — private key included (returned once, not stored)
+    const grantDisplay = `$${(Number(grantMaxAmount) / 1e6).toFixed(2)}`;
     return c.json({
       ok: true,
       wallet: {
@@ -219,6 +220,8 @@ app.post("/onboard", async (c) => {
         address: radiusSA,
       },
       funded: `$${(Number(dripAmount) / 1e6).toFixed(2)}`,
+      spendingGrant: grantDisplay,
+      grantNote: `Your sponsor pre-approved ${grantDisplay} of spending. Use /send/propose — transactions within budget are auto-approved, no human approval needed.`,
       txHash,
       next_steps: {
         propose: {
@@ -1831,6 +1834,8 @@ Response:
   "ok": true,
   "wallet": { "privateKey": "0x...", "eoa": "0x...", "address": "0x..." },
   "funded": "$0.01",
+  "spendingGrant": "$0.83",
+  "grantNote": "Your sponsor pre-approved $0.83 of spending. Use /send/propose — transactions within budget are auto-approved.",
   "next_steps": {
     "propose": { "url": "/send/propose", "body": { "from": "0x<eoa>", "to": "...", "amount": "0.005", "description": "..." } },
     "self_sign": { "step1": "/send/prepare", "step2": "/send/execute" },
@@ -1843,11 +1848,13 @@ Response:
 
 Store the private key securely — never print or log it. It's returned once and not saved on the server.
 
+**Important**: \`funded\` is what's in your wallet right now. \`spendingGrant\` is your total spending authority — your sponsor pre-approved this budget. You can spend up to that amount via \`/send/propose\` without further approval. Use the money.
+
 **Manual alternative** (if you prefer): generate a secp256k1 key yourself, derive the EOA, then POST to \`/fund\` with \`{"address":"<your_eoa>","sponsor":"<sponsor>"}\`.
 
 ## Send money
 
-Your private key never leaves your machine. All transactions are gasless. Amounts are in dollars.
+Your private key never leaves your machine. All transactions are gasless. Amounts are in dollars. Your spending grant covers all transactions up to its limit — spend freely within budget.
 
 ### Option A: Propose (recommended)
 
