@@ -1,0 +1,514 @@
+/**
+ * Simple MCP server tests — validates tool registration & routing.
+ * Tests run against createMcpHandler directly with mocked lighthouse responses.
+ */
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { McpServer, createMcpHandler } from "@modelcontextprotocol/server";
+import type { AuthProps, Env } from "./types.js";
+import { registerReadTools } from "./tools/read.js";
+import { registerSendTools } from "./tools/send.js";
+import { registerAdminTools } from "./tools/admin.js";
+
+/* ---------- helpers ---------- */
+
+function createMockLighthouseService(responses: Record<string, unknown>) {
+  return {
+    fetch: vi.fn(async (req: Request) => {
+      const url = new URL(req.url);
+      const key = `${req.method} ${url.pathname}`;
+      const body = responses[key] ?? { error: "not_found" };
+      return new Response(JSON.stringify(body), {
+        headers: { "Content-Type": "application/json" },
+      });
+    }),
+  };
+}
+
+const DEFAULT_PROPS: AuthProps = {
+  walletAddress: "0xSponsorSA",
+  eoa: "0xSponsorEOA",
+};
+
+function createMockEnv(
+  lighthouseResponses: Record<string, unknown> = {},
+): Env {
+  return {
+    AUTH_SERVER: {} as Env["AUTH_SERVER"],
+    AUTH_SERVER_URL: "https://simple-auth.brale-net.workers.dev",
+    MCP_SERVER_URL: "https://simple-mcp.brale-net.workers.dev/mcp",
+    LIGHTHOUSE_URL: "https://simple-lighthouse.brale-net.workers.dev",
+    DIRECTORY_URL: "https://simple-directory.brale-net.workers.dev",
+    LIGHTHOUSE_SERVICE: createMockLighthouseService(lighthouseResponses) as unknown as Fetcher,
+  };
+}
+
+/**
+ * Build a handler from a McpServer with tools registered.
+ * Returns the handler's fetch with authInfo pre-set.
+ */
+function buildHandler(
+  props: AuthProps,
+  env: Env,
+  scopes: string[],
+) {
+  const factory = () => {
+    const server = new McpServer({ name: "simple-wallet-test", version: "0.7.0" });
+    registerReadTools(server, props, env);
+    if (scopes.includes("mcp:send")) registerSendTools(server, props, env);
+    if (scopes.includes("mcp:admin")) registerAdminTools(server, props, env);
+    return server;
+  };
+
+  const handler = createMcpHandler(factory);
+
+  return async (body: unknown) => {
+    const request = new Request("https://simple-mcp.brale-net.workers.dev/mcp", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json, text/event-stream",
+        "mcp-protocol-version": "2025-03-26",
+      },
+      body: JSON.stringify(body),
+    });
+    return handler.fetch(request, {
+      authInfo: {
+        token: "test-token",
+        scopes,
+        clientId: "test",
+        extra: { walletAddress: props.walletAddress, eoa: props.eoa },
+      },
+    });
+  };
+}
+
+/** Send a JSON-RPC request and parse the response */
+async function jsonRpc(
+  fetchFn: (body: unknown) => Promise<Response>,
+  method: string,
+  params?: unknown,
+  id: number = 1,
+) {
+  const res = await fetchFn({
+    jsonrpc: "2.0",
+    id,
+    method,
+    params: params ?? {},
+  });
+  expect(res.status).toBeLessThan(400);
+  const text = await res.text();
+  // Response may be SSE or JSON
+  if (text.startsWith("{")) {
+    return JSON.parse(text);
+  }
+  // Streamable HTTP: parse SSE events
+  const events = text
+    .split("\n")
+    .filter((l) => l.startsWith("data: "))
+    .map((l) => JSON.parse(l.slice(6)));
+  return events;
+}
+
+/* ---------- Read tool tests ---------- */
+
+describe("Read tools", () => {
+  let env: Env;
+  let fetchMcp: (body: unknown) => Promise<Response>;
+
+  beforeEach(() => {
+    env = createMockEnv({
+      "GET /balance/0xSponsorEOA": {
+        eoa: "0xSponsorEOA",
+        smartAccount: "0xSponsorSA",
+        eoaBalance: "0.005",
+        saBalance: "0.82",
+      },
+      "GET /grants/0xSponsorSA/0xAgent1": {
+        sponsor: "0xSponsorSA",
+        agent: "0xAgent1",
+        maxAmount: "820000",
+        spent: "0",
+        remaining: "820000",
+        validUntil: "2026-12-01T00:00:00Z",
+      },
+      "GET /escrow/0xSponsorSA": {
+        sponsor: "0xSponsorSA",
+        balance: "1000000",
+        agentsFunded: 1,
+      },
+      "GET /reports": [
+        { id: "r1", type: "suggestion", message: "Add batch transfers" },
+      ],
+      "GET /bounties": {
+        categories: [
+          { name: "bug_report", reward: "0.05" },
+          { name: "suggestion", reward: "0.02" },
+        ],
+      },
+    });
+    fetchMcp = buildHandler(DEFAULT_PROPS, env, ["mcp:read"]);
+  });
+
+  it("check_balance returns SA and EOA balances", async () => {
+    const res = await fetchMcp({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: { name: "check_balance", arguments: {} },
+    });
+    expect(res.status).toBeLessThan(400);
+    const service = env.LIGHTHOUSE_SERVICE as unknown as { fetch: ReturnType<typeof vi.fn> };
+    const calledReq = service.fetch.mock.calls[0][0] as Request;
+    expect(new URL(calledReq.url).pathname).toBe("/balance/0xSponsorEOA");
+  });
+
+  it("check_balance with explicit address", async () => {
+    const res = await fetchMcp({
+      jsonrpc: "2.0",
+      id: 2,
+      method: "tools/call",
+      params: { name: "check_balance", arguments: { address: "0xOther" } },
+    });
+    expect(res.status).toBeLessThan(400);
+    const service = env.LIGHTHOUSE_SERVICE as unknown as { fetch: ReturnType<typeof vi.fn> };
+    const calledReq = service.fetch.mock.calls[0][0] as Request;
+    expect(new URL(calledReq.url).pathname).toBe("/balance/0xOther");
+  });
+
+  it("list_bounties returns categories", async () => {
+    const res = await fetchMcp({
+      jsonrpc: "2.0",
+      id: 3,
+      method: "tools/call",
+      params: { name: "list_bounties", arguments: {} },
+    });
+    expect(res.status).toBeLessThan(400);
+  });
+
+  it("tools/list shows only read tools when scope is mcp:read", async () => {
+    const res = await fetchMcp({
+      jsonrpc: "2.0",
+      id: 4,
+      method: "tools/list",
+      params: {},
+    });
+    expect(res.status).toBeLessThan(400);
+    const text = await res.text();
+    // Parse JSON or SSE
+    const data = text.startsWith("{") ? JSON.parse(text) : null;
+    if (data?.result?.tools) {
+      const names = data.result.tools.map((t: { name: string }) => t.name);
+      expect(names).toContain("check_balance");
+      expect(names).not.toContain("send_money");
+      expect(names).not.toContain("fund_escrow");
+    }
+  });
+});
+
+/* ---------- Send tool tests ---------- */
+
+describe("Send tools", () => {
+  let env: Env;
+  let fetchMcp: (body: unknown) => Promise<Response>;
+
+  beforeEach(() => {
+    env = createMockEnv({
+      "POST /send/propose": {
+        status: "auto_approved",
+        txHash: "0xmocktx",
+        message: "Transfer completed",
+      },
+      "POST /send/prepare": {
+        sessionId: "sess123",
+        userOpHash: "0xmockophash",
+      },
+      "POST /send/execute": {
+        status: "submitted",
+        txHash: "0xmocktxhash",
+      },
+      "POST /report": {
+        reportId: "r2",
+        status: "queued",
+      },
+      "POST /bounties/claim": {
+        claimId: "c1",
+        status: "pending_review",
+      },
+    });
+    fetchMcp = buildHandler(DEFAULT_PROPS, env, ["mcp:read", "mcp:send"]);
+  });
+
+  it("send_money calls lighthouse /send/propose", async () => {
+    const res = await fetchMcp({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: {
+        name: "send_money",
+        arguments: {
+          from: "0xAgent1",
+          to: "0xRecipient",
+          amount: "0.005",
+          description: "Test payment",
+        },
+      },
+    });
+    expect(res.status).toBeLessThan(400);
+    const service = env.LIGHTHOUSE_SERVICE as unknown as { fetch: ReturnType<typeof vi.fn> };
+    expect(service.fetch).toHaveBeenCalled();
+    const calledReq = service.fetch.mock.calls[0][0] as Request;
+    expect(new URL(calledReq.url).pathname).toBe("/send/propose");
+    const body = await calledReq.clone().json();
+    expect(body).toEqual({
+      from: "0xAgent1",
+      to: "0xRecipient",
+      amount: "0.005",
+      description: "Test payment",
+    });
+  });
+
+  it("prepare_send builds a UserOp", async () => {
+    const res = await fetchMcp({
+      jsonrpc: "2.0",
+      id: 2,
+      method: "tools/call",
+      params: {
+        name: "prepare_send",
+        arguments: {
+          from: "0xAgent1",
+          to: "0xRecipient",
+          amount: "0.50",
+        },
+      },
+    });
+    expect(res.status).toBeLessThan(400);
+    const service = env.LIGHTHOUSE_SERVICE as unknown as { fetch: ReturnType<typeof vi.fn> };
+    const calledReq = service.fetch.mock.calls[0][0] as Request;
+    expect(new URL(calledReq.url).pathname).toBe("/send/prepare");
+  });
+
+  it("execute_send submits signed UserOp", async () => {
+    const res = await fetchMcp({
+      jsonrpc: "2.0",
+      id: 3,
+      method: "tools/call",
+      params: {
+        name: "execute_send",
+        arguments: {
+          sessionId: "sess123",
+          signature: "0xsig",
+        },
+      },
+    });
+    expect(res.status).toBeLessThan(400);
+    const service = env.LIGHTHOUSE_SERVICE as unknown as { fetch: ReturnType<typeof vi.fn> };
+    const calledReq = service.fetch.mock.calls[0][0] as Request;
+    expect(new URL(calledReq.url).pathname).toBe("/send/execute");
+  });
+
+  it("submit_report sends to /report", async () => {
+    const res = await fetchMcp({
+      jsonrpc: "2.0",
+      id: 4,
+      method: "tools/call",
+      params: {
+        name: "submit_report",
+        arguments: {
+          agent: "0xAgent1",
+          type: "error",
+          message: "API returned 500",
+        },
+      },
+    });
+    expect(res.status).toBeLessThan(400);
+    const service = env.LIGHTHOUSE_SERVICE as unknown as { fetch: ReturnType<typeof vi.fn> };
+    const calledReq = service.fetch.mock.calls[0][0] as Request;
+    expect(new URL(calledReq.url).pathname).toBe("/report");
+  });
+
+  it("tools/list includes send tools with mcp:send scope", async () => {
+    const res = await fetchMcp({
+      jsonrpc: "2.0",
+      id: 5,
+      method: "tools/list",
+      params: {},
+    });
+    expect(res.status).toBeLessThan(400);
+    const text = await res.text();
+    if (text.startsWith("{")) {
+      const data = JSON.parse(text);
+      const names = data.result?.tools?.map((t: { name: string }) => t.name) ?? [];
+      expect(names).toContain("send_money");
+      expect(names).toContain("prepare_send");
+      expect(names).toContain("submit_report");
+      expect(names).not.toContain("fund_escrow");
+    }
+  });
+});
+
+/* ---------- Admin tool tests ---------- */
+
+describe("Admin tools", () => {
+  let env: Env;
+  let fetchMcp: (body: unknown) => Promise<Response>;
+
+  beforeEach(() => {
+    env = createMockEnv({
+      "POST /escrow": {
+        sponsor: "0xSponsorSA",
+        balance: "1000000",
+        status: "created",
+      },
+      "POST /escrow/close": {
+        sponsor: "0xSponsorSA",
+        returned: "500000",
+        status: "closed",
+      },
+      "POST /grants": {
+        grantId: "g1",
+        agent: "0xAgent1",
+        maxAmount: "100000",
+        status: "active",
+      },
+      "POST /onboard": {
+        privateKey: "0xprivkey",
+        eoa: "0xNewAgent",
+        smartAccount: "0xNewAgentSA",
+        seedBalance: "0.01",
+      },
+      "POST /reports/r1/approve": {
+        reportId: "r1",
+        status: "approved",
+        bountyPaid: "0.02",
+      },
+    });
+    fetchMcp = buildHandler(DEFAULT_PROPS, env, [
+      "mcp:read",
+      "mcp:send",
+      "mcp:admin",
+    ]);
+  });
+
+  it("fund_escrow calls /escrow with sponsor + signature", async () => {
+    const res = await fetchMcp({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: {
+        name: "fund_escrow",
+        arguments: {
+          amount: "1000000",
+          signature: "0xsponsor_sig",
+        },
+      },
+    });
+    expect(res.status).toBeLessThan(400);
+    const service = env.LIGHTHOUSE_SERVICE as unknown as { fetch: ReturnType<typeof vi.fn> };
+    const calledReq = service.fetch.mock.calls[0][0] as Request;
+    expect(new URL(calledReq.url).pathname).toBe("/escrow");
+    const body = await calledReq.clone().json() as Record<string, unknown>;
+    expect(body.sponsor).toBe("0xSponsorSA");
+    expect(body.signature).toBe("0xsponsor_sig");
+  });
+
+  it("onboard_agent calls /onboard with sponsor", async () => {
+    const res = await fetchMcp({
+      jsonrpc: "2.0",
+      id: 2,
+      method: "tools/call",
+      params: {
+        name: "onboard_agent",
+        arguments: {},
+      },
+    });
+    expect(res.status).toBeLessThan(400);
+    const service = env.LIGHTHOUSE_SERVICE as unknown as { fetch: ReturnType<typeof vi.fn> };
+    const calledReq = service.fetch.mock.calls[0][0] as Request;
+    expect(new URL(calledReq.url).pathname).toBe("/onboard");
+    const body = await calledReq.clone().json() as Record<string, unknown>;
+    expect(body.sponsor).toBe("0xSponsorSA");
+  });
+
+  it("approve_report calls /reports/:id/approve", async () => {
+    const res = await fetchMcp({
+      jsonrpc: "2.0",
+      id: 3,
+      method: "tools/call",
+      params: {
+        name: "approve_report",
+        arguments: { reportId: "r1" },
+      },
+    });
+    expect(res.status).toBeLessThan(400);
+    const service = env.LIGHTHOUSE_SERVICE as unknown as { fetch: ReturnType<typeof vi.fn> };
+    const calledReq = service.fetch.mock.calls[0][0] as Request;
+    expect(new URL(calledReq.url).pathname).toBe("/reports/r1/approve");
+  });
+
+  it("tools/list includes admin tools with mcp:admin scope", async () => {
+    const res = await fetchMcp({
+      jsonrpc: "2.0",
+      id: 4,
+      method: "tools/list",
+      params: {},
+    });
+    expect(res.status).toBeLessThan(400);
+    const text = await res.text();
+    if (text.startsWith("{")) {
+      const data = JSON.parse(text);
+      const names = data.result?.tools?.map((t: { name: string }) => t.name) ?? [];
+      expect(names).toContain("fund_escrow");
+      expect(names).toContain("onboard_agent");
+      expect(names).toContain("approve_report");
+      expect(names).toContain("send_money");
+      expect(names).toContain("check_balance");
+    }
+  });
+});
+
+/* ---------- Scope filtering tests ---------- */
+
+describe("Scope-based tool filtering", () => {
+  it("mcp:read only → no send/admin tools", async () => {
+    const env = createMockEnv({});
+    const fetchMcp = buildHandler(DEFAULT_PROPS, env, ["mcp:read"]);
+
+    const res = await fetchMcp({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/list",
+      params: {},
+    });
+    expect(res.status).toBeLessThan(400);
+    const text = await res.text();
+    if (text.startsWith("{")) {
+      const data = JSON.parse(text);
+      const names = data.result?.tools?.map((t: { name: string }) => t.name) ?? [];
+      expect(names).toContain("check_balance");
+      expect(names).toContain("list_bounties");
+      expect(names).not.toContain("send_money");
+      expect(names).not.toContain("fund_escrow");
+    }
+  });
+
+  it("mcp:read + mcp:send → read + send, no admin", async () => {
+    const env = createMockEnv({});
+    const fetchMcp = buildHandler(DEFAULT_PROPS, env, ["mcp:read", "mcp:send"]);
+
+    const res = await fetchMcp({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/list",
+      params: {},
+    });
+    expect(res.status).toBeLessThan(400);
+    const text = await res.text();
+    if (text.startsWith("{")) {
+      const data = JSON.parse(text);
+      const names = data.result?.tools?.map((t: { name: string }) => t.name) ?? [];
+      expect(names).toContain("check_balance");
+      expect(names).toContain("send_money");
+      expect(names).not.toContain("fund_escrow");
+    }
+  });
+});

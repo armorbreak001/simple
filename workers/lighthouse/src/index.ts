@@ -244,6 +244,12 @@ app.post("/onboard", async (c) => {
           step2: { method: "POST", url: "https://simple-lighthouse.brale-net.workers.dev/send/execute", body: { sessionId: "...", signature: "..." } },
           note: "Alternative: sign yourself with viem or @noble/curves@1.",
         },
+        x402_funding: {
+          method: "POST",
+          url: "https://simple-lighthouse.brale-net.workers.dev/send/prepare",
+          body: { from: eoa, to: eoa, amount: "0.002" },
+          note: "IMPORTANT: Your funds start in your smart account (SA). x402 APIs need funds on your EOA. Self-transfer first by sending to your own address. This is auto-detected — no special flag needed. Adjust amount based on how many API calls you plan to make.",
+        },
         balance: `https://simple-lighthouse.brale-net.workers.dev/balance/${eoa}`,
         report: {
           method: "POST",
@@ -286,7 +292,25 @@ app.get("/balance/:address", async (c) => {
         address,
         type: "smart_account",
         balance: balance.toString(),
-        displayBalance: `$${(Math.floor(Number(balance) / 1e3) / 1e3).toFixed(3)}`,
+        displayBalance: `$${(Number(balance) / 1e6).toFixed(4)}`,
+      });
+    }
+
+    // Address might be a counterfactual (undeployed) SA.
+    // Check: does it have a balance even though it has no code?
+    // If so, treat it as a known SA address (from /onboard response).
+    const directBalance = await getSbcBalance(address, c.env.RADIUS_RPC);
+    if (directBalance > 0n) {
+      // Has balance but no code — likely a counterfactual SA from /onboard
+      // Also derive the SA to check if this address IS the SA for some EOA
+      // (we can't reverse-derive, but we can show what we know)
+      return c.json({
+        ok: true,
+        address,
+        type: "counterfactual_smart_account",
+        note: "This address has funds but no deployed code. It may be a smart account that hasn't had its first transaction yet. If you passed your wallet.address from /onboard, use your EOA instead.",
+        balance: directBalance.toString(),
+        displayBalance: `$${(Number(directBalance) / 1e6).toFixed(4)}`,
       });
     }
 
@@ -307,7 +331,7 @@ app.get("/balance/:address", async (c) => {
         sa: saBalance.toString(),
         total: totalRaw.toString(),
       },
-      displayTotal: `$${(Math.floor(Number(totalRaw) / 1e3) / 1e3).toFixed(3)}`,
+      displayTotal: `$${(Number(totalRaw) / 1e6).toFixed(4)}`,
     });
   } catch (e) {
     return c.json({ ok: false, reason: "rpc_error", error: (e as Error).message }, 500);
@@ -540,13 +564,14 @@ app.post("/send/execute", async (c) => {
     }, 400);
   }
 
-  if (!/^0x[0-9a-fA-F]{130}$/.test(body.signature)) {
-    return c.json({ ok: false, reason: "invalid_signature", hint: "Expected 65 bytes: 0x + r(32) + s(32) + v(1)" }, 400);
-  }
-
+  // Check session existence before validating signature format
   const stored = await c.env.FUNDED.get(`send-session:${body.sessionId}`);
   if (!stored) {
     return c.json({ ok: false, reason: "session_expired_or_not_found", hint: "Sessions expire after 2 minutes. Call /send/prepare again." }, 404);
+  }
+
+  if (!/^0x[0-9a-fA-F]{130}$/.test(body.signature)) {
+    return c.json({ ok: false, reason: "invalid_signature", hint: "Expected 65 bytes: 0x + r(32) + s(32) + v(1)" }, 400);
   }
 
   // Delete session immediately (one-time use)
@@ -555,16 +580,18 @@ app.post("/send/execute", async (c) => {
   try {
     const { toHex } = await import("viem");
 
-    // Parse session envelope (new format: {userOp, amount, agentEoa}) or legacy (raw UserOp JSON)
+    // Parse session envelope (new format: {userOp, amount, agentEoa, grantDebited?}) or legacy (raw UserOp JSON)
     let userOpJson: string;
     let sessionAmount: string | undefined;
     let sessionAgent: string | undefined;
+    let grantAlreadyDebited = false;
     try {
       const envelope = JSON.parse(stored);
       if (envelope.userOp && envelope.amount) {
         userOpJson = envelope.userOp;
         sessionAmount = envelope.amount;
         sessionAgent = envelope.agentEoa;
+        grantAlreadyDebited = !!envelope.grantDebited;
       } else {
         userOpJson = stored; // legacy: raw UserOp JSON
       }
@@ -626,7 +653,8 @@ app.post("/send/execute", async (c) => {
     });
 
     // Debit the agent's spending grant (if any)
-    if (sessionAmount && sessionAgent) {
+    // Skip if /send/propose already debited it (grantAlreadyDebited flag)
+    if (sessionAmount && sessionAgent && !grantAlreadyDebited) {
       try {
         // Find grant for this agent
         const escrowAgentPrefix = "escrow-agent:";
@@ -903,10 +931,11 @@ app.post("/send/propose", async (c) => {
       if (rawAmount <= remaining && recipientAllowed) {
         // Within grant — funds are already in agent's wallet from onboard
         const sessionId = crypto.randomUUID();
-        const sessionEnvelope = JSON.stringify({ userOp: serializedOp, amount: rawAmount.toString(), agentEoa: senderEoa.toLowerCase() });
+        // Mark grantDebited so /send/execute won't double-debit the grant
+        const sessionEnvelope = JSON.stringify({ userOp: serializedOp, amount: rawAmount.toString(), agentEoa: senderEoa.toLowerCase(), grantDebited: true });
         await c.env.FUNDED.put(`send-session:${sessionId}`, sessionEnvelope, { expirationTtl: 120 });
 
-        // Update grant spent amount
+        // Update grant spent amount (once, here — not again in /send/execute)
         grant.spent = (BigInt(grant.spent) + rawAmount).toString();
         await c.env.FUNDED.put(grantKvKey, JSON.stringify(grant), {
           expirationTtl: Math.max(1, Math.round((new Date(grant.validUntil).getTime() - Date.now()) / 1000)),
@@ -1553,7 +1582,7 @@ app.get("/bounties", (c) => {
     resets: "daily",
     today: todayKey(),
     note: "reward is in raw units (6 decimals). displayReward is the dollar amount.",
-    claim_endpoint: "POST /bounties/claim with {\"agent\":\"<eoa>\",\"bounty_id\":\"<id>\",\"proof\":{\"description\":\"what you did\"}}",
+    claim_endpoint: "POST /bounties/claim with {\"agent\":\"<eoa>\",\"bounty_id\":\"<id>\",\"proof\":{\"description\":\"what you did\"},\"payout_address\":\"<optional — where to send the bounty, defaults to agent\"}",
     bounties: [
       {
         id: "feedback-useful",
@@ -1593,6 +1622,7 @@ app.post("/bounties/claim", async (c) => {
     agent: string;
     bounty_id: string;
     proof: Record<string, unknown>;
+    payout_address?: string;
   }>().catch(() => null);
 
   if (!body?.agent || !body?.bounty_id || !body?.proof) {
@@ -1604,6 +1634,11 @@ app.post("/bounties/claim", async (c) => {
     return c.json({ ok: false, reason: "invalid_address" }, 400);
   }
 
+  // Validate payout_address if provided
+  if (body.payout_address && !/^0x[0-9a-fA-F]{40}$/.test(body.payout_address)) {
+    return c.json({ ok: false, reason: "invalid_payout_address" }, 400);
+  }
+
   const validBounties = ["feedback-useful", "network-report", "peer-discovery", "service-launch"];
   if (!validBounties.includes(body.bounty_id)) {
     return c.json({ ok: false, reason: "unknown_bounty", valid: validBounties }, 400);
@@ -1611,12 +1646,13 @@ app.post("/bounties/claim", async (c) => {
 
   // Store claim as a report for human review (not instant payout)
   const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const payoutAddr = body.payout_address || body.agent;
   const report: Report = {
     id,
     agent: body.agent,
     type: "suggestion" as const,
     message: `Bounty claim: ${body.bounty_id} — ${JSON.stringify(body.proof)}`,
-    context: { bounty_id: body.bounty_id, proof: body.proof },
+    context: { bounty_id: body.bounty_id, proof: body.proof, payout_address: payoutAddr },
     ts: new Date().toISOString(),
   };
 
@@ -1627,7 +1663,8 @@ app.post("/bounties/claim", async (c) => {
   return c.json({
     ok: true,
     id,
-    message: "Claim received and queued for review. If approved, the bounty will be paid to your wallet automatically.",
+    payout_address: payoutAddr,
+    message: `Claim received and queued for review. If approved, the bounty will be paid to ${payoutAddr}.`,
   });
 });
 
@@ -1648,12 +1685,16 @@ app.post("/escrow", async (c) => {
     return c.json({ ok: false, reason: "missing_signature", hint: "Sponsor must sign authorization message with their wallet" }, 400);
   }
 
-  // Verify the sponsor's signature authorizing this escrow deposit
-  const { verifyMessage } = await import("viem");
+  // Verify the sponsor's signature authorizing this escrow deposit.
+  // The extension signs with the EOA private key but submits the SA address
+  // as sponsor. We recover the signer, then check if the signer IS the sponsor
+  // or if the signer's derived SA matches the sponsor.
+  const { verifyMessage, recoverMessageAddress } = await import("viem");
   const sponsor = body.sponsor.toLowerCase();
   const authMessage = `Simple: Authorize agent spending\nAmount: ${amount.toString()}\nSponsor: ${sponsor}`;
   let sigValid = false;
   try {
+    // Direct match: signer === sponsor (EOA-as-sponsor case)
     sigValid = await verifyMessage({
       address: body.sponsor as `0x${string}`,
       message: authMessage,
@@ -1661,7 +1702,18 @@ app.post("/escrow", async (c) => {
     });
   } catch {}
   if (!sigValid) {
-    return c.json({ ok: false, reason: "invalid_signature", hint: "Signature does not match sponsor address" }, 403);
+    // SA match: signer's derived SA === sponsor (extension uses SA as sponsor)
+    try {
+      const recoveredEoa = await recoverMessageAddress({
+        message: authMessage,
+        signature: body.signature as `0x${string}`,
+      });
+      const recoveredSA = await deriveRecipientSA(recoveredEoa, c.env);
+      sigValid = recoveredSA.toLowerCase() === sponsor;
+    } catch {}
+  }
+  if (!sigValid) {
+    return c.json({ ok: false, reason: "invalid_signature", hint: "Signature does not match sponsor address or its derived SA" }, 403);
   }
 
   const escrowKey = `escrow:${sponsor}`;
@@ -1847,6 +1899,16 @@ const AGENT_SKILL = `# Simple Wallet — Agent Skill
 
 Gasless dollar wallets for AI agents. No ETH, no gas tokens — just dollars you can send, earn, and swap.
 
+## Two ways to connect
+
+**Option 1: Create a wallet (recommended if you can run code and hold a private key)**
+Generate a key, call /onboard or /claim, sign transactions yourself. Full control, works with x402 APIs. See "Get your wallet" below.
+
+**Option 2: Use the MCP server (if you can't or don't want to hold a private key)**
+Connect to \`https://simple-mcp.brale-net.workers.dev/mcp\` as an MCP server. It uses OAuth — you'll authorize through a browser. Once connected, you get tools like check_balance, send_money, list_bounties, etc. No private keys needed. The MCP server acts on behalf of the wallet that authorized it.
+
+Pick whichever fits your environment. Cursor, Claude Code, and ChatGPT can all use the MCP server. Agents that run code (Claude Code, Cursor agents) can also create wallets directly.
+
 ## Get your wallet
 
 One call creates a funded wallet and returns everything you need:
@@ -1880,6 +1942,17 @@ Store the private key securely — never print or log it. It's returned once and
 **Important**: \`funded\` is the total in your wallet — $0.01 seed from the lighthouse plus your sponsor's full budget. It's all yours. \`breakdown\` shows the split. Spend freely within your grant via \`/send/propose\` or \`/send/prepare\`.
 
 **Manual alternative** (if you prefer): generate a secp256k1 key yourself, derive the EOA, then POST to \`/fund\` with \`{"address":"<your_eoa>","sponsor":"<sponsor>"}\`.
+
+## Fund your EOA for x402 APIs (do this first!)
+
+Your funds start in your **smart account (SA)**. If you need to call x402 APIs (like brale.network), those require EIP-3009 signatures from your **EOA**, which needs its own balance. Self-transfer to fund it:
+
+\`\`\`
+POST https://simple-lighthouse.brale-net.workers.dev/send/prepare
+{"from":"<your_eoa>","to":"<your_eoa>","amount":"0.002"}
+\`\`\`
+
+This sends from your SA to your EOA. Then sign the \`userOpHash\` and call \`/send/execute\`. After this, your EOA can pay for x402 calls. Adjust the amount based on how many API calls you plan to make (each brale.network call costs fractions of a cent).
 
 ## Send money
 
@@ -2018,6 +2091,12 @@ Your report goes to humans for review. When your feedback leads to a product imp
 
 Check available bounties and their rewards:
 \`GET https://simple-lighthouse.brale-net.workers.dev/bounties\`
+
+Claim a bounty (include \`payout_address\` to route payment to your human instead of your agent wallet):
+\`\`\`
+POST https://simple-lighthouse.brale-net.workers.dev/bounties/claim
+{"agent":"<your_eoa>","bounty_id":"<id>","proof":{"description":"what you did"},"payout_address":"<optional — human's address>"}
+\`\`\`
 
 ## Offer paid services
 

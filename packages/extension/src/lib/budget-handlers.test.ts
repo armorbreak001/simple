@@ -122,11 +122,12 @@ describe("handleFundAgentBudget", () => {
 
     const result = await handleFundAgentBudget("5", deps);
 
-    expect(result).toEqual({
-      ok: false,
-      error: "SBC sent but escrow registration failed — contact support",
-    });
+    expect(result.ok).toBe(false);
+    expect(result.error).toMatch(/escrow registration failed/i);
+    expect(result.error).toContain("500");
     expect(deps.sendSbc).toHaveBeenCalled();
+    // Should auto-report the failure
+    expect(deps.fetch).toHaveBeenCalledTimes(2); // /escrow + /report
   });
 
   it("converts amount to 6-decimal SBC units correctly", async () => {

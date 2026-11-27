@@ -1,0 +1,171 @@
+/**
+ * Send tools — scope: mcp:send
+ * Propose transactions, prepare/execute UserOps, self-transfer for x402, reports, bounties.
+ */
+import type { McpServer } from "@modelcontextprotocol/server";
+import { z } from "zod";
+import type { AuthProps, Env } from "../types.js";
+
+export function registerSendTools(
+  server: McpServer,
+  props: AuthProps,
+  env: Env,
+) {
+  server.registerTool(
+    "send_money",
+    {
+      description:
+        "Send dollars to a recipient. If within your spending grant, auto-approved. Otherwise returns an approval URL for your sponsor to sign. Amounts are in dollars (e.g. '0.50' for 50 cents).",
+      inputSchema: {
+        from: z.string().describe("Your EOA address (the sender)."),
+        to: z.string().describe("Recipient address or @username."),
+        amount: z.string().describe('Dollar amount, e.g. "0.005"'),
+        description: z
+          .string()
+          .optional()
+          .describe("Why you are sending (shown in approval UI)."),
+      },
+    },
+    async ({ from, to, amount, description }) => {
+      const res = await env.LIGHTHOUSE_SERVICE.fetch(
+        new Request("https://lighthouse/send/propose", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ from, to, amount, description }),
+        }),
+      );
+      const data = await res.json();
+      return { content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }] };
+    },
+  );
+
+  server.registerTool(
+    "prepare_send",
+    {
+      description:
+        "Build a UserOp for a dollar send. Returns userOpHash and sessionId for signing. Use this when you want to sign the transaction yourself.",
+      inputSchema: {
+        from: z.string().describe("Your EOA address."),
+        to: z.string().describe("Recipient address."),
+        amount: z.string().describe('Dollar amount, e.g. "0.50"'),
+        toEoa: z
+          .boolean()
+          .optional()
+          .describe("Send directly to EOA (skip smart account routing)."),
+      },
+    },
+    async ({ from, to, amount, toEoa }) => {
+      const body: Record<string, unknown> = { from, to, amount };
+      if (toEoa) body.toEoa = true;
+      const res = await env.LIGHTHOUSE_SERVICE.fetch(
+        new Request("https://lighthouse/send/prepare", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        }),
+      );
+      const data = await res.json();
+      return { content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }] };
+    },
+  );
+
+  server.registerTool(
+    "execute_send",
+    {
+      description:
+        "Submit a signed UserOp. Provide the sessionId from prepare_send or send_money, and your EIP-191 signature of the userOpHash.",
+      inputSchema: {
+        sessionId: z.string().describe("Session ID from prepare or propose."),
+        signature: z.string().describe("Your EIP-191 signature of the userOpHash."),
+      },
+    },
+    async ({ sessionId, signature }) => {
+      const res = await env.LIGHTHOUSE_SERVICE.fetch(
+        new Request("https://lighthouse/send/execute", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ sessionId, signature }),
+        }),
+      );
+      const data = await res.json();
+      return { content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }] };
+    },
+  );
+
+  server.registerTool(
+    "self_transfer",
+    {
+      description:
+        "Transfer funds from your smart account to your EOA. Needed to fund your EOA for x402 payments (EIP-3009).",
+      inputSchema: {
+        from: z.string().describe("Your EOA address (funds go from SA to this EOA)."),
+        amount: z.string().describe('Dollar amount to transfer, e.g. "0.005"'),
+      },
+    },
+    async ({ from, amount }) => {
+      const res = await env.LIGHTHOUSE_SERVICE.fetch(
+        new Request("https://lighthouse/send/prepare", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ from, to: from, amount }),
+        }),
+      );
+      const data = await res.json();
+      return { content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }] };
+    },
+  );
+
+  server.registerTool(
+    "submit_report",
+    {
+      description:
+        "Report a bug, suggestion, or metric. Reports go to humans for review. When feedback leads to improvements, you earn a bounty.",
+      inputSchema: {
+        agent: z.string().describe("Your EOA address."),
+        type: z.enum(["error", "suggestion", "metric"]).describe("Report type."),
+        message: z.string().describe("What happened or what you suggest."),
+      },
+    },
+    async ({ agent, type, message }) => {
+      const res = await env.LIGHTHOUSE_SERVICE.fetch(
+        new Request("https://lighthouse/report", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ agent, type, message }),
+        }),
+      );
+      const data = await res.json();
+      return { content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }] };
+    },
+  );
+
+  server.registerTool(
+    "claim_bounty",
+    {
+      description:
+        "Claim a bounty for a completed task. Queued for human review (no instant payout). Set payout_address to route bounty to your human's wallet instead of your throwaway agent wallet.",
+      inputSchema: {
+        agent: z.string().describe("Your EOA address."),
+        category: z.string().describe("Bounty category to claim."),
+        evidence: z.string().describe("Evidence of completion (tx hash, description, etc)."),
+        payout_address: z
+          .string()
+          .optional()
+          .describe("Where to send the bounty. Defaults to agent address. Use your human's wallet for permanent payouts."),
+      },
+    },
+    async ({ agent, category, evidence, payout_address }) => {
+      const body: Record<string, unknown> = { agent, bounty_id: category, proof: { description: evidence } };
+      if (payout_address) body.payout_address = payout_address;
+      const res = await env.LIGHTHOUSE_SERVICE.fetch(
+        new Request("https://lighthouse/bounties/claim", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        }),
+      );
+      const data = await res.json();
+      return { content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }] };
+    },
+  );
+}

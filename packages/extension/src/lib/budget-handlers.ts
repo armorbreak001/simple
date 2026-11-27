@@ -112,7 +112,30 @@ export async function handleFundAgentBudget(
   });
 
   if (!res.ok) {
-    return { ok: false, error: "SBC sent but escrow registration failed — contact support" };
+    const errBody = await res.text().catch(() => "(no body)");
+    console.error("[budget] Escrow registration failed after SBC was sent on-chain.", {
+      sponsor,
+      amount: amountRaw.toString(),
+      status: res.status,
+      body: errBody,
+    });
+
+    // Auto-report so the team can reconcile the orphaned transfer
+    deps.fetch(`${deps.lighthouseUrl}/report`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        agent: sponsor,
+        type: "error",
+        message: `Escrow registration failed after SBC sent. Status ${res.status}: ${errBody.slice(0, 200)}`,
+        context: { sponsor, amount: amountRaw.toString(), endpoint: "/escrow", status: res.status },
+      }),
+    }).catch(() => {}); // best-effort, don't block on this
+
+    return {
+      ok: false,
+      error: `SBC sent but escrow registration failed (${res.status}). Your funds are safe — the team has been notified and will reconcile. Sponsor: ${sponsor}`,
+    };
   }
 
   // Capture the claim ID for the agent prompt

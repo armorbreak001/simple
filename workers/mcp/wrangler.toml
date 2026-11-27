@@ -1,0 +1,19 @@
+name = "simple-mcp"
+main = "src/index.ts"
+compatibility_date = "2026-11-27"
+compatibility_flags = ["nodejs_compat"]
+account_id = "d97e26cb5b43acf96255fe4f991af30e"
+
+[vars]
+AUTH_SERVER_URL = "https://simple-auth.brale-net.workers.dev"
+MCP_SERVER_URL = "https://simple-mcp.brale-net.workers.dev/mcp"
+LIGHTHOUSE_URL = "https://simple-lighthouse.brale-net.workers.dev"
+DIRECTORY_URL = "https://simple-directory.brale-net.workers.dev"
+
+[[services]]
+binding = "AUTH_SERVER"
+service = "simple-auth"
+
+[[services]]
+binding = "LIGHTHOUSE_SERVICE"
+service = "simple-lighthouse"

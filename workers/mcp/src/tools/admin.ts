@@ -1,0 +1,137 @@
+/**
+ * Admin tools — scope: mcp:admin
+ * Escrow management, grant creation, agent onboarding, report approval.
+ */
+import type { McpServer } from "@modelcontextprotocol/server";
+import { z } from "zod";
+import type { AuthProps, Env } from "../types.js";
+
+export function registerAdminTools(
+  server: McpServer,
+  props: AuthProps,
+  env: Env,
+) {
+  server.registerTool(
+    "fund_escrow",
+    {
+      description:
+        "Deposit funds to the agent escrow. The OAuth authorization already proved wallet ownership, so this registers the deposit.",
+      inputSchema: {
+        amount: z.string().describe("Amount in SBC micro-units (6 decimals). E.g. 1000000 = $1.00"),
+        signature: z.string().describe("Sponsor wallet signature authorizing the deposit."),
+      },
+    },
+    async ({ amount, signature }) => {
+      const res = await env.LIGHTHOUSE_SERVICE.fetch(
+        new Request("https://lighthouse/escrow", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            sponsor: props.walletAddress,
+            amount,
+            signature,
+          }),
+        }),
+      );
+      const data = await res.json();
+      return { content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }] };
+    },
+  );
+
+  server.registerTool(
+    "close_escrow",
+    {
+      description:
+        "Close your escrow and reclaim any remaining budget back to your smart account.",
+    },
+    async () => {
+      const res = await env.LIGHTHOUSE_SERVICE.fetch(
+        new Request("https://lighthouse/escrow/close", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ sponsor: props.walletAddress }),
+        }),
+      );
+      const data = await res.json();
+      return { content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }] };
+    },
+  );
+
+  server.registerTool(
+    "create_grant",
+    {
+      description:
+        "Create a spending grant for an agent. Allows the agent to auto-approve transactions within the grant limit.",
+      inputSchema: {
+        agentEoa: z.string().describe("Agent's EOA address."),
+        maxAmount: z.string().describe("Maximum spend in SBC micro-units."),
+        validHours: z
+          .number()
+          .optional()
+          .describe("Grant validity in hours. Defaults to 24."),
+        allowedRecipients: z
+          .array(z.string())
+          .optional()
+          .describe("Restrict to specific recipient addresses. Empty means anyone."),
+      },
+    },
+    async ({ agentEoa, maxAmount, validHours, allowedRecipients }) => {
+      const res = await env.LIGHTHOUSE_SERVICE.fetch(
+        new Request("https://lighthouse/grants", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            sponsor: props.walletAddress,
+            agentEoa,
+            maxAmount,
+            validHours: validHours ?? 24,
+            allowedRecipients: allowedRecipients ?? [],
+          }),
+        }),
+      );
+      const data = await res.json();
+      return { content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }] };
+    },
+  );
+
+  server.registerTool(
+    "onboard_agent",
+    {
+      description:
+        "Create a new agent wallet funded from your escrow. Returns the agent's private key (shown once), EOA, and smart account address.",
+    },
+    async () => {
+      const res = await env.LIGHTHOUSE_SERVICE.fetch(
+        new Request("https://lighthouse/onboard", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ sponsor: props.walletAddress }),
+        }),
+      );
+      const data = await res.json();
+      return { content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }] };
+    },
+  );
+
+  server.registerTool(
+    "approve_report",
+    {
+      description:
+        "Approve an agent's report and pay them the bounty automatically on-chain.",
+      inputSchema: {
+        reportId: z.string().describe("Report ID to approve."),
+      },
+    },
+    async ({ reportId }) => {
+      const res = await env.LIGHTHOUSE_SERVICE.fetch(
+        new Request(`https://lighthouse/reports/${reportId}/approve`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: "{}",
+        }),
+      );
+      const data = await res.json();
+      return { content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }] };
+    },
+  );
+}

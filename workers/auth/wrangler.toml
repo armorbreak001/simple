@@ -1,0 +1,13 @@
+name = "simple-auth"
+main = "src/index.ts"
+compatibility_date = "2026-11-27"
+compatibility_flags = ["nodejs_compat", "global_fetch_strictly_public"]
+account_id = "d97e26cb5b43acf96255fe4f991af30e"
+
+[vars]
+ISSUER = "https://simple-auth.brale-net.workers.dev"
+MCP_SERVER_URL = "https://simple-mcp.brale-net.workers.dev/mcp"
+
+[[kv_namespaces]]
+binding = "OAUTH_KV"
+id = "0c327e9224084d41afb10fbbe90303b8"

@@ -308,13 +308,19 @@ function AgentBudgetSection() {
   );
 }
 
-/** Copyable agent prompt — one line the user pastes into any AI agent. */
+/** Copyable agent prompt — wallet claim + optional task instructions. */
 function AgentPrompt({ claimId, sponsor, budget }: { claimId?: string; sponsor?: string; budget?: string }) {
   const [copied, setCopied] = useState(false);
+  const [task, setTask] = useState("");
 
-  const prompt = claimId
-    ? `I'm giving you a wallet with funds. Create it and start: https://simple-lighthouse.brale-net.workers.dev/claim/${claimId}`
-    : `I'm giving you a wallet with funds. Create it: POST https://simple-lighthouse.brale-net.workers.dev/onboard {"sponsor":"${sponsor}"} — store the key securely, then follow the next_steps in the response.`;
+  const MCP_URL = "https://simple-mcp.brale-net.workers.dev/mcp";
+  const MCP_ADD = `claude mcp add --transport http simple-wallet ${MCP_URL}`;
+
+  const walletLine = claimId
+    ? `I'm giving you a wallet with funds. To create it, POST to https://simple-lighthouse.brale-net.workers.dev/claim/${claimId} — store the private key securely, then follow next_steps. If you can't hold a private key, add the MCP server instead: ${MCP_ADD}`
+    : `I'm giving you a wallet with funds. To create it, POST to https://simple-lighthouse.brale-net.workers.dev/onboard {"sponsor":"${sponsor}"} — store the key securely, then follow next_steps. If you can't hold a private key, add the MCP server instead: ${MCP_ADD}`;
+
+  const prompt = task.trim() ? `${walletLine}\n\n${task.trim()}` : walletLine;
 
   const handleCopy = useCallback(() => {
     navigator.clipboard.writeText(prompt).then(() => {
@@ -328,13 +334,20 @@ function AgentPrompt({ claimId, sponsor, budget }: { claimId?: string; sponsor?:
       <p className="text-xs text-text-secondary mb-2">
         Paste this into any AI agent:
       </p>
+      <textarea
+        value={task}
+        onChange={(e) => setTask(e.target.value)}
+        placeholder="What should the agent do? (optional)"
+        rows={2}
+        className="w-full bg-white border border-border rounded-lg px-3 py-2 text-xs text-text-primary placeholder:text-text-tertiary resize-none mb-2 focus:outline-none focus:ring-1 focus:ring-primary"
+      />
       <button
         onClick={handleCopy}
         className="w-full text-left bg-white border border-border rounded-lg px-3 py-2 text-xs text-text-primary hover:bg-gray-50 transition-colors active:scale-[0.99] flex items-center gap-2"
         title="Copy to clipboard"
       >
         <span className="flex-1 leading-relaxed">
-          Agent wallet · tap to copy
+          {task.trim() ? "Wallet + instructions" : "Agent wallet"} · tap to copy
         </span>
         {copied ? (
           <Check size={12} className="text-green-600 shrink-0" />
