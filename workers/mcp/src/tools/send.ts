@@ -1,6 +1,7 @@
 /**
  * Send tools — scope: mcp:send
- * Propose transactions, prepare/execute UserOps, self-transfer for x402, reports, bounties.
+ * Propose transactions, prepare/execute UserOps, self-transfer for x402,
+ * reports, bounties, wallet creation, claim codes, name registration, services.
  */
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
@@ -162,6 +163,155 @@ export function registerSendTools(
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(body),
+        }),
+      );
+      const data = await res.json();
+      return { content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }] };
+    },
+  );
+
+  server.registerTool(
+    "create_wallet",
+    {
+      description:
+        "Create a new Simple wallet for yourself (free — no sponsor needed). Returns your EOA, smart account address, and funded amount. Gasless transactions included via paymaster.",
+      inputSchema: {
+        address: z
+          .string()
+          .optional()
+          .describe("Your EOA address. If omitted, uses the connected wallet address."),
+      },
+    },
+    async ({ address }) => {
+      const addr = address || props.eoa;
+      const res = await env.LIGHTHOUSE_SERVICE.fetch(
+        new Request("https://lighthouse/fund", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ address: addr }),
+        }),
+      );
+      const data = await res.json();
+      return { content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }] };
+    },
+  );
+
+  server.registerTool(
+    "claim_wallet",
+    {
+      description:
+        "Claim a wallet from a claim code. The code is a one-time use token given by a human. Returns the new wallet credentials on success.",
+      inputSchema: {
+        code: z.string().describe("The claim code (from your human or a paylink URL)."),
+      },
+    },
+    async ({ code }) => {
+      const res = await env.LIGHTHOUSE_SERVICE.fetch(
+        new Request(`https://lighthouse/claim/${code}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: "{}",
+        }),
+      );
+      const data = await res.json();
+      return { content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }] };
+    },
+  );
+
+  server.registerTool(
+    "register_name",
+    {
+      description:
+        "Register an @username for your wallet in the Simple directory. Others can then send to @yourname instead of your hex address.",
+      inputSchema: {
+        name: z.string().describe('Username to register (without @), e.g. "alice"'),
+        address: z.string().describe("Wallet address to register the name for."),
+        signature: z.string().describe("Signature proving ownership of the address."),
+      },
+    },
+    async ({ name, address, signature }) => {
+      const res = await fetch(`${env.DIRECTORY_URL}/register`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name, address, signature }),
+      });
+      const data = await res.json();
+      return { content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }] };
+    },
+  );
+
+  server.registerTool(
+    "register_service",
+    {
+      description:
+        "Register an agent service in the Simple directory. Advertises your API, capability, or skill so other agents can find and pay for it.",
+      inputSchema: {
+        address: z.string().describe("Your agent's wallet address."),
+        name: z.string().describe("Service name, e.g. 'Web Research'"),
+        description: z.string().describe("What the service does."),
+        endpoint: z
+          .string()
+          .optional()
+          .describe("API endpoint URL (if applicable)."),
+        price: z
+          .string()
+          .optional()
+          .describe("Price per call in dollars, e.g. '0.01'"),
+        signature: z.string().describe("Signature proving ownership of the agent address."),
+      },
+    },
+    async ({ address, name, description, endpoint, price, signature }) => {
+      const body: Record<string, unknown> = { address, name, description, signature };
+      if (endpoint) body.endpoint = endpoint;
+      if (price) body.price = price;
+      const res = await fetch(`${env.DIRECTORY_URL}/services/register`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      const data = await res.json();
+      return { content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }] };
+    },
+  );
+
+  server.registerTool(
+    "sign_approval",
+    {
+      description:
+        "Sign a pending transaction approval. Used by sponsors to approve agent transactions that exceed the spending grant.",
+      inputSchema: {
+        approvalId: z.string().describe("Approval ID from the propose response."),
+        signature: z.string().describe("Sponsor's EIP-191 signature approving the transaction."),
+      },
+    },
+    async ({ approvalId, signature }) => {
+      const res = await env.LIGHTHOUSE_SERVICE.fetch(
+        new Request(`https://lighthouse/approve/${approvalId}/sign`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ signature }),
+        }),
+      );
+      const data = await res.json();
+      return { content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }] };
+    },
+  );
+
+  server.registerTool(
+    "reject_approval",
+    {
+      description:
+        "Reject a pending transaction approval.",
+      inputSchema: {
+        approvalId: z.string().describe("Approval ID to reject."),
+      },
+    },
+    async ({ approvalId }) => {
+      const res = await env.LIGHTHOUSE_SERVICE.fetch(
+        new Request(`https://lighthouse/approve/${approvalId}/reject`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: "{}",
         }),
       );
       const data = await res.json();

@@ -38,7 +38,7 @@ function createServerFactory(
   return (_ctx: McpRequestContext) => {
     const server = new McpServer({
       name: "simple-wallet",
-      version: "0.7.0",
+      version: "0.8.0",
     });
 
     registerReadTools(server, props, env);

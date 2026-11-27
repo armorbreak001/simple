@@ -1,6 +1,7 @@
 /**
  * Read tools — scope: mcp:read
- * Balance, grants, escrow status, reports, bounties, name resolution.
+ * Balance, grants, escrow status, reports, bounties, name resolution,
+ * directory services, claim codes, approval status, skill page.
  */
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
@@ -130,6 +131,121 @@ export function registerReadTools(
       });
       const data = await res.json();
       return { content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }] };
+    },
+  );
+
+  server.registerTool(
+    "reverse_lookup",
+    {
+      description:
+        "Look up the @username registered to a wallet address.",
+      inputSchema: {
+        address: z.string().describe("Wallet address to look up."),
+      },
+    },
+    async ({ address }) => {
+      const res = await fetch(`${env.DIRECTORY_URL}/reverse/${address}`);
+      const data = await res.json();
+      return { content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }] };
+    },
+  );
+
+  server.registerTool(
+    "list_services",
+    {
+      description:
+        "List agent services registered in the directory. Shows what agents offer (APIs, skills, capabilities) and their pricing.",
+    },
+    async () => {
+      const res = await fetch(`${env.DIRECTORY_URL}/services`);
+      const data = await res.json();
+      return { content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }] };
+    },
+  );
+
+  server.registerTool(
+    "get_agent_services",
+    {
+      description:
+        "Get services offered by a specific agent address.",
+      inputSchema: {
+        address: z.string().describe("Agent's wallet address."),
+      },
+    },
+    async ({ address }) => {
+      const res = await fetch(`${env.DIRECTORY_URL}/services/agent/${address}`);
+      const data = await res.json();
+      return { content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }] };
+    },
+  );
+
+  server.registerTool(
+    "get_approval_status",
+    {
+      description:
+        "Check status of a pending transaction approval (from send_money when over grant limit).",
+      inputSchema: {
+        approvalId: z.string().describe("Approval ID from the propose response."),
+      },
+    },
+    async ({ approvalId }) => {
+      const res = await env.LIGHTHOUSE_SERVICE.fetch(
+        new Request(`https://lighthouse/approve/${approvalId}/status`),
+      );
+      const data = await res.json();
+      return { content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }] };
+    },
+  );
+
+  server.registerTool(
+    "get_suggestions",
+    {
+      description:
+        "List product improvement suggestions submitted by agents.",
+    },
+    async () => {
+      const res = await env.LIGHTHOUSE_SERVICE.fetch(
+        new Request("https://lighthouse/reports/suggestions"),
+      );
+      const data = await res.json();
+      return { content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }] };
+    },
+  );
+
+  server.registerTool(
+    "get_skill_page",
+    {
+      description:
+        "Read the Simple Wallet agent skill page. Contains documentation for all endpoints, signing examples, and x402 integration guide.",
+    },
+    async () => {
+      const res = await env.LIGHTHOUSE_SERVICE.fetch(
+        new Request("https://lighthouse/skill"),
+      );
+      const text = await res.text();
+      return { content: [{ type: "text" as const, text }] };
+    },
+  );
+
+  server.registerTool(
+    "view_claim",
+    {
+      description:
+        "View a claim code's skill page (without consuming it). Shows the sponsor, budget amount, and onboarding instructions.",
+      inputSchema: {
+        code: z.string().describe("The claim code to view."),
+      },
+    },
+    async ({ code }) => {
+      const res = await env.LIGHTHOUSE_SERVICE.fetch(
+        new Request(`https://lighthouse/claim/${code}`),
+      );
+      if (!res.ok) {
+        const data = await res.json();
+        return { content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }] };
+      }
+      const text = await res.text();
+      return { content: [{ type: "text" as const, text }] };
     },
   );
 }
