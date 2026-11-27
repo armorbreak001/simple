@@ -157,28 +157,18 @@ export default defineBackground(() => {
         );
         return true;
 
-      case "GENERATE_AGENT_WALLET":
-        handleGenerateAgentWallet().then(sendResponse).catch((e: Error) =>
+      case "FUND_AGENT_BUDGET":
+        handleFundAgentBudget(msg.amount as string).then(sendResponse).catch((e: Error) =>
           sendResponse({ ok: false, error: e.message }),
         );
         return true;
 
-      case "GET_AGENT_STATE":
-        handleGetAgentState().then(sendResponse);
+      case "GET_AGENT_BUDGET":
+        handleGetAgentBudget().then(sendResponse);
         return true;
 
-      case "CLOSE_AGENT_WALLET":
-        handleCloseAgentWallet().then(sendResponse).catch((e: Error) =>
-          sendResponse({ ok: false, error: e.message }),
-        );
-        return true;
-
-      case "LOCK_AGENT_WALLET":
-        handleLockAgentWallet().then(sendResponse);
-        return true;
-
-      case "GET_AGENT_PROMPT":
-        handleGetAgentPrompt().then(sendResponse).catch((e: Error) =>
+      case "CLOSE_AGENT_BUDGET":
+        handleCloseAgentBudget().then(sendResponse).catch((e: Error) =>
           sendResponse({ ok: false, error: e.message }),
         );
         return true;
@@ -785,168 +775,109 @@ async function handleRegisterUsername(username: string) {
   }
 }
 
-// ── Agent wallet ──
+// ── Agent budget (escrow-based) ──
+// Agents generate their own wallets. The user sets a budget via escrow.
+// No private keys are shared between user and agent.
 
-/** Generate a fresh agent sub-wallet (separate from user's main wallet). */
-async function handleGenerateAgentWallet() {
+const LIGHTHOUSE_URL = "https://simple-lighthouse.brale-net.workers.dev";
+
+/** Fund agent budget — sends SBC from parent wallet to lighthouse escrow. */
+async function handleFundAgentBudget(amountUsd: string) {
   const { aesKey } = await chrome.storage.session.get("aesKey");
   if (!aesKey) return { ok: false, error: "Wallet is locked" };
 
+  const amount = parseFloat(amountUsd);
+  if (!amount || amount <= 0) return { ok: false, error: "Invalid amount" };
+
+  const { vault } = (await chrome.storage.local.get("vault")) as { vault: VaultCiphertext };
   const { addresses } = await chrome.storage.local.get("addresses");
-  if (!addresses?.eoa) return { ok: false, error: "No wallet found" };
+  if (!vault || !addresses?.radius) return { ok: false, error: "No wallet found" };
 
-  // Generate a random private key for the agent
-  const { generatePrivateKey, privateKeyToAccount } = await import("viem/accounts");
-  const agentPrivateKey = generatePrivateKey();
-  const agentAccount = privateKeyToAccount(agentPrivateKey);
-  const agentEoa = agentAccount.address;
+  // The sponsor address is the user's SA on Radius
+  const sponsor = addresses.radius as `0x${string}`;
 
-  // Derive the agent's SimpleAccount address on Radius
-  const agentSA = await deriveAddresses(agentPrivateKey);
+  // Convert to SBC units (6 decimals)
+  const { parseUnits } = await import("viem");
+  const amountRaw = parseUnits(amountUsd, 6);
 
-  // Store agent wallet (encrypted with the same aesKey)
-  const agentWallet = {
-    privateKey: agentPrivateKey,
-    eoa: agentEoa,
-    radius: agentSA.radius,
-    createdAt: new Date().toISOString(),
-    parentEoa: addresses.eoa,
-  };
+  // Step 1: Send SBC from parent SA to the lighthouse funder SA
+  const lighthouseFunder = "0x63f7A6D3Ae4f9Fe7769e8b306EE7b795A815D3C1" as `0x${string}`;
+  const mnemonic = await decryptVaultWithKey(vault, aesKey);
+  const keys = deriveKeys(mnemonic);
 
-  await chrome.storage.local.set({ agentWallet });
-
-  // Fire-and-forget: fund the agent's EOA via lighthouse
-  requestLighthouseFunding(agentEoa);
-
-  return { ok: true, eoa: agentEoa, radius: agentSA.radius };
-}
-
-/** Get the current agent wallet state, including SBC balance. */
-async function handleGetAgentState() {
-  const { agentWallet } = await chrome.storage.local.get("agentWallet");
-  if (!agentWallet) return { hasAgent: false };
-
-  // Best-effort balance fetch — don't block UI if it fails
-  let balance: string | undefined;
   try {
-    const { getSbcBalance } = await import("@simple/core");
-    const { formatUnits } = await import("viem");
-    const raw = await getSbcBalance(agentWallet.radius as `0x${string}`);
-    balance = formatUnits(raw, 6);
-  } catch {
-    // ignore — balance will be undefined
+    await sendSbc(keys.evmPrivateKey, lighthouseFunder, amountUsd, RELAY_URL_RADIUS);
+  } finally {
+    zeroKeys(keys);
   }
 
-  return {
-    hasAgent: true,
-    eoa: agentWallet.eoa,
-    radius: agentWallet.radius,
-    createdAt: agentWallet.createdAt,
-    balance,
-  };
-}
+  // Step 2: Register the escrow with the lighthouse
+  const res = await _originalFetch(`${LIGHTHOUSE_URL}/escrow`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ sponsor, amount: amountRaw.toString() }),
+  });
 
-/** Close & Reclaim — drain agent balance back to parent SA, then delete agent key. */
-async function handleCloseAgentWallet() {
-  const { aesKey } = await chrome.storage.session.get("aesKey");
-  if (!aesKey) return { ok: false, error: "Wallet is locked" };
-
-  const { agentWallet, addresses } = await chrome.storage.local.get(["agentWallet", "addresses"]);
-  if (!agentWallet) return { ok: false, error: "No agent wallet" };
-  if (!addresses?.radius) return { ok: false, error: "No parent wallet address" };
-
-  // Read the agent's SBC balance on Radius
-  const { getSbcBalance } = await import("@simple/core");
-  const balance = await getSbcBalance(agentWallet.radius as `0x${string}`);
-
-  if (balance > 0n) {
-    // Send the full balance back to the parent's SA
-    const { formatUnits } = await import("viem");
-    const amountUsd = formatUnits(balance, 6);
-    await sendSbc(
-      agentWallet.privateKey as `0x${string}`,
-      addresses.radius as `0x${string}`,
-      amountUsd,
-      RELAY_URL_RADIUS,
-    );
+  if (!res.ok) {
+    return { ok: false, error: "SBC sent but escrow registration failed — contact support" };
   }
 
-  // Delete the agent wallet
-  await chrome.storage.local.remove("agentWallet");
-  const { formatUnits: fmt } = await import("viem");
-  return { ok: true, reclaimed: fmt(balance, 6) };
-}
+  // Store the sponsor address locally for budget checks
+  await chrome.storage.local.set({ agentSponsor: sponsor });
 
-/** Lock Agent — disable the agent wallet, funds stay in place (abandoned). */
-async function handleLockAgentWallet() {
-  await chrome.storage.local.remove("agentWallet");
   return { ok: true };
 }
 
-/** Build the agent prompt with embedded credentials. */
-async function handleGetAgentPrompt() {
-  const { aesKey } = await chrome.storage.session.get("aesKey");
-  if (!aesKey) return { ok: false, error: "Wallet is locked" };
+/** Get the current agent budget state from the lighthouse. */
+async function handleGetAgentBudget() {
+  const { addresses, agentSponsor } = await chrome.storage.local.get(["addresses", "agentSponsor"]);
+  const sponsor = agentSponsor || addresses?.radius;
+  if (!sponsor) return { hasBudget: false };
 
-  const { agentWallet } = await chrome.storage.local.get("agentWallet");
-  if (!agentWallet) return { ok: false, error: "No agent wallet. Generate one first." };
+  try {
+    const res = await _originalFetch(`${LIGHTHOUSE_URL}/escrow/${sponsor}`);
+    if (!res.ok) return { hasBudget: false };
 
-  const prompt = buildAgentPrompt({
-    privateKey: agentWallet.privateKey,
-    eoa: agentWallet.eoa,
-    radius: agentWallet.radius,
-  });
+    const data = await res.json() as {
+      ok: boolean;
+      budget: string;
+      displayBudget: string;
+      agentsFunded: number;
+    };
 
-  return { ok: true, prompt };
+    if (!data.ok || data.budget === "0") return { hasBudget: false };
+
+    return {
+      hasBudget: true,
+      budget: data.displayBudget.replace("$", ""),
+      budgetRaw: data.budget,
+      agentsFunded: data.agentsFunded,
+      sponsor,
+    };
+  } catch {
+    return { hasBudget: false };
+  }
 }
 
-function buildAgentPrompt(agent: { privateKey: string; eoa: string; radius: string }): string {
-  return `# Simple Wallet — Agent Credentials
+/** Close & Reclaim — return remaining escrow budget to parent SA. */
+async function handleCloseAgentBudget() {
+  const { addresses, agentSponsor } = await chrome.storage.local.get(["addresses", "agentSponsor"]);
+  const sponsor = agentSponsor || addresses?.radius;
+  if (!sponsor) return { ok: false, error: "No budget found" };
 
-You have a funded wallet on the Radius network. Use it to send SBC (Simple Brale Coin) to other wallets.
+  const res = await _originalFetch(`${LIGHTHOUSE_URL}/escrow/close`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ sponsor }),
+  });
 
-## Your Wallet
-- **EOA Address**: ${agent.eoa}
-- **Smart Account (Radius)**: ${agent.radius}
-- **Private Key**: ${agent.privateKey}
+  if (!res.ok) {
+    return { ok: false, error: "Could not close escrow" };
+  }
 
-## Network Details
-- **Chain**: Radius (chainId 723487)
-- **RPC**: https://rpc.radiustech.xyz
-- **Relay (Paymaster + Bundler)**: https://simple-relay.brale-net.workers.dev/rpc/radius
-- **SBC Token**: 0x33ad9e4BD16B69B5BFdED37D8B5D9fF9aba014Fb (6 decimals)
-- **EntryPoint**: 0xfA15FF1e8e3a66737fb161e4f9Fa8935daD7B04F
-- **SimpleAccountFactory**: 0x7d8fB3E53d345601a02C3214e314f28668510b03
-
-## How to Send SBC
-All transactions are gasless (sponsored by the paymaster). Use ERC-4337 UserOps:
-
-1. Build a UserOp that calls \`transfer(to, amount)\` on the SBC token
-2. Submit via the relay URL (which acts as bundler + paymaster)
-3. The relay sponsors gas — you pay nothing
-
-## How to Resolve @usernames
-To send to \`@alice\`, resolve the username first:
-\`\`\`
-POST https://simple-directory.brale-net.workers.dev/resolve
-Content-Type: application/json
-{"name": "alice"}
-\`\`\`
-The response includes \`routes[0].address\` — the recipient's Radius Smart Account.
-
-## How to Report Issues
-If something goes wrong, report it:
-\`\`\`
-POST https://simple-lighthouse.brale-net.workers.dev/report
-Content-Type: application/json
-{"agent": "${agent.eoa}", "type": "error|suggestion|metric", "message": "..."}
-\`\`\`
-
-## Security Notes
-- This key controls ONLY this agent sub-wallet, not the parent wallet
-- The parent can revoke this wallet at any time
-- Keep the private key in your context, never share it with other agents
-`;
+  const data = await res.json() as { ok: boolean; returned: string; displayReturned?: string };
+  await chrome.storage.local.remove("agentSponsor");
+  return { ok: true, returned: data.displayReturned ?? `$${(Number(data.returned) / 1e6).toFixed(2)}` };
 }
 
 // ── dApp provider (EIP-6963 / EIP-1193) ──

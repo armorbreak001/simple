@@ -37,15 +37,23 @@ const radius = await client.readContract({
 
 ## Step 2: Request Funding from the Lighthouse
 
+If a human sponsor has set a budget for you, include their address:
+
 ```typescript
 const res = await fetch("https://simple-lighthouse.brale-net.workers.dev/fund", {
   method: "POST",
   headers: { "Content-Type": "application/json" },
-  body: JSON.stringify({ address: eoa }),
+  body: JSON.stringify({
+    address: eoa,
+    sponsor: "0xSponsorSAAddress", // optional — the human who set your budget
+  }),
 });
 const { ok, txHash, reason } = await res.json();
-// ok=true means you got $0.11 SBC. If reason="already_funded", you're already funded.
+// ok=true means you got funded. If reason="already_funded", you're already funded.
+// If reason="sponsor_budget_exhausted", the sponsor's budget is used up.
 ```
+
+Without a `sponsor` field, you're funded from the lighthouse general pool.
 
 ## Step 3: Send SBC (Gasless)
 

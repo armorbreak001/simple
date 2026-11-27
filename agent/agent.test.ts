@@ -1,5 +1,6 @@
 /**
- * Agent wallet tests — validates both Mode A (prompt generation) and Mode B (self-onboarding) flows.
+ * Agent wallet tests — validates the budget-based flow where agents generate
+ * their own wallets and fund from a sponsor's escrow. No private keys are shared.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
@@ -27,12 +28,12 @@ vi.mock("viem/accounts", () => ({
 const mockFetch = vi.fn();
 globalThis.fetch = mockFetch;
 
-describe("Mode B: Self-onboarding flow", () => {
+describe("Agent self-onboarding (Mode B)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
   });
 
-  it("generates a valid key pair", async () => {
+  it("generates a valid key pair locally", async () => {
     const { generatePrivateKey, privateKeyToAccount } = await import("viem/accounts");
     const key = generatePrivateKey();
     expect(key).toMatch(/^0x[0-9a-f]{64}$/);
@@ -55,10 +56,37 @@ describe("Mode B: Self-onboarding flow", () => {
     expect(typeof result).toBe("string");
   });
 
-  it("calls lighthouse /fund with the EOA address", async () => {
+  it("calls lighthouse /fund with sponsor for budget-based funding", async () => {
     mockFetch.mockResolvedValueOnce({
       ok: true,
-      json: async () => ({ ok: true, txHash: "0xmocktx", amount: "110000" }),
+      json: async () => ({ ok: true, txHash: "0xmocktx", amount: "10000", sponsor: "0xSponsorSA" }),
+    });
+
+    const eoa = "0xAgentEoaAddress0000000000000000000000000";
+    const sponsor = "0xSponsorSA0000000000000000000000000000000";
+    const res = await fetch("https://simple-lighthouse.brale-net.workers.dev/fund", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ address: eoa, sponsor }),
+    });
+    const body = (await res.json()) as { ok: boolean; txHash: string; sponsor: string };
+
+    expect(body.ok).toBe(true);
+    expect(body.txHash).toBe("0xmocktx");
+    expect(mockFetch).toHaveBeenCalledWith(
+      "https://simple-lighthouse.brale-net.workers.dev/fund",
+      expect.objectContaining({ method: "POST" }),
+    );
+
+    // Verify the sponsor was included in the request body
+    const sentBody = JSON.parse(mockFetch.mock.calls[0][1].body);
+    expect(sentBody.sponsor).toBe(sponsor);
+  });
+
+  it("calls lighthouse /fund without sponsor for general pool", async () => {
+    mockFetch.mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({ ok: true, txHash: "0xmocktx", amount: "10000", sponsor: null }),
     });
 
     const eoa = "0xAgentEoaAddress0000000000000000000000000";
@@ -67,17 +95,13 @@ describe("Mode B: Self-onboarding flow", () => {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ address: eoa }),
     });
-    const body = (await res.json()) as { ok: boolean; txHash: string };
+    const body = (await res.json()) as { ok: boolean; sponsor: string | null };
 
     expect(body.ok).toBe(true);
-    expect(body.txHash).toBe("0xmocktx");
-    expect(mockFetch).toHaveBeenCalledWith(
-      "https://simple-lighthouse.brale-net.workers.dev/fund",
-      expect.objectContaining({ method: "POST" }),
-    );
+    expect(body.sponsor).toBeNull();
   });
 
-  it("handles lighthouse already-funded gracefully", async () => {
+  it("handles already-funded gracefully", async () => {
     mockFetch.mockResolvedValueOnce({
       ok: true,
       json: async () => ({ ok: false, reason: "already_funded" }),
@@ -91,6 +115,22 @@ describe("Mode B: Self-onboarding flow", () => {
     const body = (await res.json()) as { ok: boolean; reason: string };
     expect(body.ok).toBe(false);
     expect(body.reason).toBe("already_funded");
+  });
+
+  it("handles sponsor budget exhausted", async () => {
+    mockFetch.mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({ ok: false, reason: "sponsor_budget_exhausted" }),
+    });
+
+    const res = await fetch("https://simple-lighthouse.brale-net.workers.dev/fund", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ address: "0x1234", sponsor: "0xSponsor" }),
+    });
+    const body = (await res.json()) as { ok: boolean; reason: string };
+    expect(body.ok).toBe(false);
+    expect(body.reason).toBe("sponsor_budget_exhausted");
   });
 
   it("handles lighthouse depleted gracefully", async () => {
@@ -110,25 +150,78 @@ describe("Mode B: Self-onboarding flow", () => {
   });
 });
 
-describe("Mode A: Prompt generation", () => {
-  it("builds a valid agent prompt with credentials", () => {
-    const agent = {
-      privateKey: "0xdeadbeef01234567",
-      eoa: "0xAgentEOA",
-      radius: "0xAgentRadius",
-    };
+describe("Escrow budget lifecycle", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
 
-    // Replicate the prompt builder logic
-    const prompt = buildTestPrompt(agent);
+  it("creates an escrow deposit", async () => {
+    mockFetch.mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({ ok: true, sponsor: "0xsponsor", budget: "5000000", displayBudget: "$5.00" }),
+    });
 
-    expect(prompt).toContain(agent.privateKey);
-    expect(prompt).toContain(agent.eoa);
-    expect(prompt).toContain(agent.radius);
-    expect(prompt).toContain("Radius");
-    expect(prompt).toContain("https://rpc.radiustech.xyz");
-    expect(prompt).toContain("0x33ad9e4BD16B69B5BFdED37D8B5D9fF9aba014Fb");
-    expect(prompt).toContain("/report");
-    expect(prompt).toContain("simple-directory");
+    const res = await fetch("https://simple-lighthouse.brale-net.workers.dev/escrow", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sponsor: "0xSponsor", amount: "5000000" }),
+    });
+    const body = (await res.json()) as { ok: boolean; budget: string };
+    expect(body.ok).toBe(true);
+    expect(body.budget).toBe("5000000");
+  });
+
+  it("checks escrow status", async () => {
+    mockFetch.mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({ ok: true, budget: "4890000", displayBudget: "$4.89", agentsFunded: 1 }),
+    });
+
+    const res = await fetch("https://simple-lighthouse.brale-net.workers.dev/escrow/0xSponsor");
+    const body = (await res.json()) as { ok: boolean; agentsFunded: number };
+    expect(body.ok).toBe(true);
+    expect(body.agentsFunded).toBe(1);
+  });
+
+  it("closes escrow and returns remaining budget", async () => {
+    mockFetch.mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({ ok: true, returned: "4890000", displayReturned: "$4.89", txHash: "0xtx" }),
+    });
+
+    const res = await fetch("https://simple-lighthouse.brale-net.workers.dev/escrow/close", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sponsor: "0xSponsor" }),
+    });
+    const body = (await res.json()) as { ok: boolean; returned: string };
+    expect(body.ok).toBe(true);
+    expect(body.returned).toBe("4890000");
+  });
+});
+
+describe("No private key exposure", () => {
+  it("agent generates key locally — never sent to any API", async () => {
+    const { generatePrivateKey } = await import("viem/accounts");
+    const key = generatePrivateKey();
+
+    // The key is used locally for signing. It should NEVER appear in
+    // any fetch call body, URL, or header.
+    mockFetch.mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({ ok: true, txHash: "0x123" }),
+    });
+
+    // Agent calls /fund with only its public address
+    await fetch("https://simple-lighthouse.brale-net.workers.dev/fund", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ address: "0xAgentEoaAddress0000000000000000000000000" }),
+    });
+
+    // Verify the private key was NOT in the fetch body
+    const sentBody = mockFetch.mock.calls[0][1].body;
+    expect(sentBody).not.toContain(key);
   });
 });
 
@@ -155,30 +248,3 @@ describe("Directory resolution for agents", () => {
     expect(body.routes[0].address).toBe("0xResolvedAddress");
   });
 });
-
-function buildTestPrompt(agent: { privateKey: string; eoa: string; radius: string }): string {
-  return `# Simple Wallet — Agent Credentials
-
-You have a funded wallet on the Radius network. Use it to send SBC (Simple Brale Coin) to other wallets.
-
-## Your Wallet
-- **EOA Address**: ${agent.eoa}
-- **Smart Account (Radius)**: ${agent.radius}
-- **Private Key**: ${agent.privateKey}
-
-## Network Details
-- **Chain**: Radius (chainId 723487)
-- **RPC**: https://rpc.radiustech.xyz
-- **Relay (Paymaster + Bundler)**: https://simple-relay.brale-net.workers.dev/rpc/radius
-- **SBC Token**: 0x33ad9e4BD16B69B5BFdED37D8B5D9fF9aba014Fb (6 decimals)
-- **EntryPoint**: 0xfA15FF1e8e3a66737fb161e4f9Fa8935daD7B04F
-- **SimpleAccountFactory**: 0x7d8fB3E53d345601a02C3214e314f28668510b03
-
-## How to Resolve @usernames
-To send to \`@alice\`, resolve the username first:
-POST https://simple-directory.brale-net.workers.dev/resolve
-
-## How to Report Issues
-If something goes wrong, report it:
-POST https://simple-lighthouse.brale-net.workers.dev/report`;
-}

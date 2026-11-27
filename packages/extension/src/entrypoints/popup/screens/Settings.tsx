@@ -1,5 +1,5 @@
 import { useState, useCallback, useEffect } from "react";
-import { ArrowLeft, LogOut, Loader2, Check, AlertCircle, Bot, Copy, Lock, ArrowDownToLine } from "lucide-react";
+import { ArrowLeft, LogOut, Loader2, Check, AlertCircle, Bot, ArrowDownToLine, Plus } from "lucide-react";
 
 const USERNAME_REGEX = /^[a-z0-9_]+$/;
 const USERNAME_MIN = 3;
@@ -78,7 +78,7 @@ export function Settings({
             </span>
             <input
               type="text"
-              placeholder="alice"
+              placeholder="choose a username"
               value={usernameInput}
               onChange={(e) => {
                 setUsernameInput(e.target.value.toLowerCase().slice(0, USERNAME_MAX));
@@ -90,12 +90,10 @@ export function Settings({
             />
           </div>
 
-          {/* Inline validation */}
           {usernameInput && validationError && (
             <p className="text-xs text-danger mt-1.5 px-1">{validationError}</p>
           )}
 
-          {/* Status messages */}
           {saveState === "success" && (
             <p className="text-xs text-green-600 mt-1.5 px-1 flex items-center gap-1">
               <Check size={12} /> Registered as @{usernameInput}
@@ -107,14 +105,12 @@ export function Settings({
             </p>
           )}
 
-          {/* Current username display */}
           {username && saveState !== "success" && (
             <p className="text-xs text-text-secondary mt-1.5 px-1">
               Registered as @{username}
             </p>
           )}
 
-          {/* Save button */}
           {canSave && (
             <button
               onClick={handleSave}
@@ -133,8 +129,8 @@ export function Settings({
           )}
         </div>
 
-        {/* Agent Wallet */}
-        <AgentWalletSection />
+        {/* Agent Budget */}
+        <AgentBudgetSection />
 
         {/* Sign out */}
         <div>
@@ -151,154 +147,128 @@ export function Settings({
   );
 }
 
-// ── Agent Wallet Sub-section ──
+// ── Agent Budget Section ──
+// The user sets a budget. Agents generate their own wallets and fund from the escrow.
+// No private keys are shared.
 
-type AgentState =
-  | { hasAgent: false }
-  | { hasAgent: true; eoa: string; radius: string; createdAt: string; balance?: string };
-type AgentAction = "idle" | "generating" | "copying" | "reclaiming" | "locking";
+interface BudgetState {
+  hasBudget: boolean;
+  budget?: string;        // remaining budget in display format e.g. "0.50"
+  budgetRaw?: string;     // raw amount string from lighthouse
+  agentsFunded?: number;
+  sponsor?: string;       // parent SA address used as sponsor
+}
 
-function AgentWalletSection() {
-  const [agentState, setAgentState] = useState<AgentState | null>(null);
-  const [action, setAction] = useState<AgentAction>("idle");
-  const [copied, setCopied] = useState(false);
+type BudgetAction = "idle" | "funding" | "reclaiming";
+
+const BUDGET_PRESETS = ["1", "5", "10"];
+
+function AgentBudgetSection() {
+  const [budgetState, setBudgetState] = useState<BudgetState | null>(null);
+  const [action, setAction] = useState<BudgetAction>("idle");
   const [error, setError] = useState("");
-  const [confirmLock, setConfirmLock] = useState(false);
+  const [customAmount, setCustomAmount] = useState("");
+  const [showFundInput, setShowFundInput] = useState(false);
 
-  const loadAgentState = useCallback(() => {
-    chrome.runtime.sendMessage({ type: "GET_AGENT_STATE" }, (res: AgentState) => {
-      setAgentState(res ?? { hasAgent: false });
+  const loadBudgetState = useCallback(() => {
+    chrome.runtime.sendMessage({ type: "GET_AGENT_BUDGET" }, (res: BudgetState) => {
+      setBudgetState(res ?? { hasBudget: false });
     });
   }, []);
 
   useEffect(() => {
-    loadAgentState();
-  }, [loadAgentState]);
+    loadBudgetState();
+  }, [loadBudgetState]);
 
-  const handleGenerate = useCallback(() => {
-    setAction("generating");
+  const handleFund = useCallback((amount: string) => {
+    setAction("funding");
     setError("");
     chrome.runtime.sendMessage(
-      { type: "GENERATE_AGENT_WALLET" },
+      { type: "FUND_AGENT_BUDGET", amount },
       (res: { ok: boolean; error?: string }) => {
         if (res?.ok) {
-          loadAgentState();
+          loadBudgetState();
+          setShowFundInput(false);
+          setCustomAmount("");
         } else {
-          setError(res?.error ?? "Failed to generate agent wallet");
+          setError(res?.error ?? "Could not fund — check your balance");
         }
         setAction("idle");
       },
     );
-  }, [loadAgentState]);
+  }, [loadBudgetState]);
 
-  const handleCopyPrompt = useCallback(() => {
-    setAction("copying");
-    setError("");
-    chrome.runtime.sendMessage(
-      { type: "GET_AGENT_PROMPT" },
-      (res: { ok: boolean; prompt?: string; error?: string }) => {
-        if (res?.ok && res.prompt) {
-          navigator.clipboard.writeText(res.prompt).then(() => {
-            setCopied(true);
-            setTimeout(() => setCopied(false), 2000);
-          });
-        } else {
-          setError(res?.error ?? "Could not build prompt");
-        }
-        setAction("idle");
-      },
-    );
-  }, []);
-
-  const handleCloseAndReclaim = useCallback(() => {
+  const handleReclaim = useCallback(() => {
     setAction("reclaiming");
     setError("");
     chrome.runtime.sendMessage(
-      { type: "CLOSE_AGENT_WALLET" },
-      (res: { ok: boolean; reclaimed?: string; error?: string }) => {
+      { type: "CLOSE_AGENT_BUDGET" },
+      (res: { ok: boolean; returned?: string; error?: string }) => {
         if (res?.ok) {
-          setAgentState({ hasAgent: false });
+          loadBudgetState();
         } else {
           setError(res?.error ?? "Could not reclaim — try again");
         }
         setAction("idle");
       },
     );
-  }, []);
+  }, [loadBudgetState]);
 
-  const handleLockAgent = useCallback(() => {
-    if (!confirmLock) {
-      setConfirmLock(true);
-      return;
-    }
-    setAction("locking");
-    setError("");
-    chrome.runtime.sendMessage(
-      { type: "LOCK_AGENT_WALLET" },
-      () => {
-        setAgentState({ hasAgent: false });
-        setAction("idle");
-        setConfirmLock(false);
-      },
-    );
-  }, [confirmLock]);
+  if (!budgetState) return null;
 
-  if (!agentState) return null;
+  const hasActiveBudget = budgetState.hasBudget && budgetState.budgetRaw && BigInt(budgetState.budgetRaw) > 0n;
 
   return (
     <div>
       <label className="block text-sm font-medium text-text-secondary mb-2">
-        Agent Wallet
+        Agent Budget
       </label>
+      <p className="text-xs text-text-secondary mb-3">
+        Set a spending budget for AI agents. They create their own wallets — no keys are shared.
+      </p>
 
-      {!agentState.hasAgent ? (
-        <button
-          onClick={handleGenerate}
-          disabled={action === "generating"}
-          className="w-full flex items-center gap-3 py-3 px-4 bg-surface border border-border rounded-xl hover:bg-gray-100 transition-colors active:scale-[0.98] disabled:opacity-40"
-        >
-          {action === "generating" ? (
-            <Loader2 size={16} className="animate-spin text-text-secondary" />
-          ) : (
-            <Bot size={16} className="text-text-secondary" />
-          )}
-          <span className="text-sm font-medium">
-            {action === "generating" ? "Generating…" : "Generate Agent Wallet"}
-          </span>
-        </button>
-      ) : (
+      {hasActiveBudget ? (
         <div className="space-y-2">
-          {/* Agent address + balance */}
+          {/* Budget card */}
           <div className="bg-surface border border-border rounded-xl p-3">
-            <div className="flex items-center justify-between mb-1">
+            <div className="flex items-center justify-between mb-2">
               <div className="flex items-center gap-2">
                 <Bot size={14} className="text-accent" />
-                <span className="text-xs font-medium text-text-secondary">Agent</span>
+                <span className="text-xs font-medium text-text-secondary">Budget</span>
               </div>
-              {agentState.balance && (
-                <span className="text-xs font-medium">${agentState.balance}</span>
-              )}
+              <span className="text-sm font-semibold">${budgetState.budget}</span>
             </div>
-            <p className="text-xs font-mono text-text break-all">{agentState.eoa}</p>
+            {(budgetState.agentsFunded ?? 0) > 0 && (
+              <p className="text-xs text-text-secondary">
+                {budgetState.agentsFunded} agent{budgetState.agentsFunded === 1 ? "" : "s"} funded
+              </p>
+            )}
           </div>
 
-          {/* Copy prompt */}
-          <button
-            onClick={handleCopyPrompt}
-            disabled={action !== "idle"}
-            className="w-full flex items-center gap-3 py-2.5 px-4 bg-[rgb(var(--color-text))] text-white rounded-xl font-medium text-sm disabled:opacity-40 hover:opacity-90 transition-opacity active:scale-[0.98]"
-          >
-            {copied ? (
-              <Check size={14} />
-            ) : (
-              <Copy size={14} />
-            )}
-            {copied ? "Copied!" : "Copy Agent Prompt"}
-          </button>
+          {/* Add more budget */}
+          {!showFundInput ? (
+            <button
+              onClick={() => setShowFundInput(true)}
+              disabled={action !== "idle"}
+              className="w-full flex items-center justify-center gap-2 py-2.5 px-4 bg-surface border border-border rounded-xl text-sm font-medium hover:bg-gray-100 transition-colors active:scale-[0.98] disabled:opacity-40"
+            >
+              <Plus size={14} />
+              Add Budget
+            </button>
+          ) : (
+            <FundInput
+              presets={BUDGET_PRESETS}
+              customAmount={customAmount}
+              onCustomChange={setCustomAmount}
+              onFund={handleFund}
+              onCancel={() => { setShowFundInput(false); setCustomAmount(""); }}
+              loading={action === "funding"}
+            />
+          )}
 
-          {/* Close & Reclaim — drains agent balance back to parent, then deletes */}
+          {/* Close & Reclaim */}
           <button
-            onClick={handleCloseAndReclaim}
+            onClick={handleReclaim}
             disabled={action !== "idle"}
             className="w-full flex items-center justify-center gap-2 py-2.5 px-4 bg-surface border border-border rounded-xl text-sm font-medium hover:bg-gray-100 transition-colors active:scale-[0.98] disabled:opacity-40"
           >
@@ -309,17 +279,16 @@ function AgentWalletSection() {
             )}
             {action === "reclaiming" ? "Reclaiming…" : "Close & Reclaim"}
           </button>
-
-          {/* Lock Agent — disables agent, funds are abandoned */}
-          <button
-            onClick={handleLockAgent}
-            disabled={action !== "idle"}
-            className="w-full flex items-center justify-center gap-2 py-2.5 px-4 text-danger bg-surface border border-border rounded-xl text-sm font-medium hover:bg-red-50 transition-colors active:scale-[0.98] disabled:opacity-40"
-          >
-            <Lock size={14} />
-            {confirmLock ? "Confirm — funds will be lost" : "Lock Agent"}
-          </button>
         </div>
+      ) : (
+        /* No budget yet — show funding options */
+        <FundInput
+          presets={BUDGET_PRESETS}
+          customAmount={customAmount}
+          onCustomChange={setCustomAmount}
+          onFund={handleFund}
+          loading={action === "funding"}
+        />
       )}
 
       {error && (
@@ -327,6 +296,77 @@ function AgentWalletSection() {
           <AlertCircle size={12} /> {error}
         </p>
       )}
+    </div>
+  );
+}
+
+/** Reusable funding input with preset buttons and custom amount. */
+function FundInput({
+  presets,
+  customAmount,
+  onCustomChange,
+  onFund,
+  onCancel,
+  loading,
+}: {
+  presets: string[];
+  customAmount: string;
+  onCustomChange: (v: string) => void;
+  onFund: (amount: string) => void;
+  onCancel?: () => void;
+  loading: boolean;
+}) {
+  return (
+    <div className="space-y-2">
+      <div className="flex gap-2">
+        {presets.map((amt) => (
+          <button
+            key={amt}
+            onClick={() => onFund(amt)}
+            disabled={loading}
+            className="flex-1 py-2.5 bg-[rgb(var(--color-text))] text-white rounded-xl font-medium text-sm disabled:opacity-40 hover:opacity-90 transition-opacity active:scale-[0.98]"
+          >
+            {loading ? (
+              <Loader2 size={14} className="animate-spin mx-auto" />
+            ) : (
+              `$${amt}`
+            )}
+          </button>
+        ))}
+      </div>
+      <div className="flex gap-2">
+        <div className="relative flex-1">
+          <span className="absolute left-3 top-1/2 -translate-y-1/2 text-sm text-text-secondary">$</span>
+          <input
+            type="number"
+            placeholder="Other"
+            value={customAmount}
+            onChange={(e) => onCustomChange(e.target.value)}
+            min="0.01"
+            step="0.01"
+            disabled={loading}
+            className="w-full pl-7 pr-3 py-2.5 bg-surface border border-border rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-accent/30 focus:border-accent transition-all"
+          />
+        </div>
+        {customAmount && parseFloat(customAmount) > 0 && (
+          <button
+            onClick={() => onFund(customAmount)}
+            disabled={loading}
+            className="px-4 py-2.5 bg-[rgb(var(--color-text))] text-white rounded-xl font-medium text-sm disabled:opacity-40 hover:opacity-90 transition-opacity active:scale-[0.98]"
+          >
+            Fund
+          </button>
+        )}
+        {onCancel && (
+          <button
+            onClick={onCancel}
+            disabled={loading}
+            className="px-3 py-2.5 bg-surface border border-border rounded-xl text-sm text-text-secondary hover:bg-gray-100 transition-colors active:scale-[0.98]"
+          >
+            Cancel
+          </button>
+        )}
+      </div>
     </div>
   );
 }
