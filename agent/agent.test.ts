@@ -342,8 +342,8 @@ describe("Agent prompt consistency", () => {
    * These tests read the actual prompt source and enforce invariants:
    * - No dollar amounts (escrow balance is the user's, not the agent's)
    * - No npm install instructions (signing libraries are in /skill)
-   * - Must reference /onboard endpoint
-   * - Must tell agent to follow next_steps
+   * - Must reference /agent or /claim endpoint (not /onboard — that's internal-only now)
+   * - No npm install instructions
    */
 
   // Extract the prompt template from Settings.tsx source
@@ -353,33 +353,40 @@ describe("Agent prompt consistency", () => {
     const { readFileSync } = await import("fs");
     const src = readFileSync(new URL(SETTINGS_PATH, import.meta.url), "utf-8");
 
-    // Find the non-claim prompt line
-    const promptMatch = src.match(/`I'm giving you a wallet.*?onboard.*?`/s);
+    // Find the non-claim prompt line (now uses AGENT_URL variable)
+    const promptMatch = src.match(/`I'm giving you a wallet.*?AGENT_URL.*?`/s);
     expect(promptMatch).toBeTruthy();
     const prompt = promptMatch![0];
 
-    // Must NOT contain dollar amounts or budget references
-    expect(prompt).not.toMatch(/\$\d/);
-    expect(prompt).not.toContain("budget");
+    // Template uses ${budget} variable — that's fine (it's the agent's amount, not the escrow total)
+    // But should NOT hardcode specific dollar amounts like $5.00
+    expect(prompt).not.toMatch(/\$\d{2,}/);
+    // Should NOT reference "escrow" or "sponsor budget" — those are internal concepts
+    expect(prompt).not.toContain("escrow");
+    expect(prompt).not.toContain("sponsor");
   });
 
   it("prompt does not prescribe signing libraries", async () => {
     const { readFileSync } = await import("fs");
     const src = readFileSync(new URL(SETTINGS_PATH, import.meta.url), "utf-8");
-    const promptMatch = src.match(/`I'm giving you a wallet.*?onboard.*?`/s);
+    const promptMatch = src.match(/`I'm giving you a wallet.*?AGENT_URL.*?`/s);
     const prompt = promptMatch![0];
 
     expect(prompt).not.toContain("npm install");
     expect(prompt).not.toContain("@noble");
   });
 
-  it("prompt references /onboard and next_steps", async () => {
+  it("prompt references /agent (not /onboard) and MCP fallback", async () => {
     const { readFileSync } = await import("fs");
     const src = readFileSync(new URL(SETTINGS_PATH, import.meta.url), "utf-8");
-    const promptMatch = src.match(/`I'm giving you a wallet.*?onboard.*?`/s);
-    const prompt = promptMatch![0];
 
-    expect(prompt).toContain("/onboard");
-    expect(prompt).toContain("next_steps");
+    // The AGENT_URL constant should point to /agent
+    expect(src).toContain('https://simple-lighthouse.brale-net.workers.dev/agent');
+    // MCP fallback should be present
+    expect(src).toContain('simple-mcp.brale-net.workers.dev/mcp');
+    // /onboard should NOT appear in any agent prompt (it's internal-only now)
+    const promptMatch = src.match(/`I'm giving you a wallet.*?AGENT_URL.*?`/s);
+    const prompt = promptMatch![0];
+    expect(prompt).not.toContain("/onboard");
   });
 });

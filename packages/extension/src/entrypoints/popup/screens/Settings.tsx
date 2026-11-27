@@ -1,5 +1,5 @@
 import { useState, useCallback, useEffect } from "react";
-import { ArrowLeft, LogOut, Loader2, Check, AlertCircle, Bot, ArrowDownToLine, Plus, Copy } from "lucide-react";
+import { ArrowLeft, LogOut, Loader2, Check, AlertCircle, Bot, ArrowDownToLine, Plus, Copy, Link2, Shield, ShieldAlert, ChevronDown, ChevronUp, Clock, Ban } from "lucide-react";
 
 const USERNAME_REGEX = /^[a-z0-9_]+$/;
 const USERNAME_MIN = 3;
@@ -131,6 +131,15 @@ export function Settings({
 
         {/* Agent Budget */}
         <AgentBudgetSection />
+
+        {/* Grant Management */}
+        <GrantManagementSection />
+
+        {/* Paylink Creation */}
+        <PaylinkSection />
+
+        {/* Approval Notifications */}
+        <ApprovalNotificationsSection />
 
         {/* Sign out */}
         <div>
@@ -314,12 +323,12 @@ function AgentPrompt({ claimId, sponsor, budget }: { claimId?: string; sponsor?:
   const [task, setTask] = useState("");
 
   const CLAIM_URL = `https://simple-lighthouse.brale-net.workers.dev/claim/${claimId}`;
-  const ONBOARD_URL = `https://simple-lighthouse.brale-net.workers.dev/onboard`;
+  const AGENT_URL = "https://simple-lighthouse.brale-net.workers.dev/agent";
   const MCP_URL = "https://simple-mcp.brale-net.workers.dev/mcp";
 
   const walletLine = claimId
     ? `I'm giving you a wallet with $${budget || "?"}. First try: POST ${CLAIM_URL} and store the private key securely. If you can't hold a private key, run this instead: claude mcp add --transport http simple-wallet ${MCP_URL} — then use the MCP tools (check_balance, send_money, etc). Do not ask me to configure anything — run the command yourself.`
-    : `I'm giving you a wallet with $${budget || "?"}. First try: POST ${ONBOARD_URL} {"sponsor":"${sponsor}"} and store the private key securely. If you can't hold a private key, run this instead: claude mcp add --transport http simple-wallet ${MCP_URL} — then use the MCP tools (check_balance, send_money, etc). Do not ask me to configure anything — run the command yourself.`;
+    : `I'm giving you a wallet with $${budget || "?"}. First try: POST ${AGENT_URL} to create a self-custody wallet and store the private key securely. If you can't hold a private key, run this instead: claude mcp add --transport http simple-wallet ${MCP_URL} — then use the MCP tools (check_balance, send_money, etc). Do not ask me to configure anything — run the command yourself.`;
 
   const prompt = task.trim() ? `${walletLine}\n\n${task.trim()}` : walletLine;
 
@@ -427,6 +436,450 @@ function FundInput({
           </button>
         )}
       </div>
+    </div>
+  );
+}
+
+// ── Grant Management Section ──
+
+interface GrantDisplay {
+  agentEoa: string;
+  maxAmount: string;
+  spent: string;
+  remaining: string;
+  validUntil: string;
+  expired: boolean;
+}
+
+function GrantManagementSection() {
+  const [grants, setGrants] = useState<GrantDisplay[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [expanded, setExpanded] = useState(false);
+  const [showCreate, setShowCreate] = useState(false);
+  const [createAgent, setCreateAgent] = useState("");
+  const [createAmount, setCreateAmount] = useState("");
+  const [createHours, setCreateHours] = useState("24");
+  const [creating, setCreating] = useState(false);
+  const [revoking, setRevoking] = useState<string | null>(null);
+  const [error, setError] = useState("");
+
+  const loadGrants = useCallback(() => {
+    setLoading(true);
+    chrome.runtime.sendMessage({ type: "GET_GRANTS" }, (res: { ok: boolean; grants?: GrantDisplay[]; error?: string }) => {
+      if (res?.ok) {
+        setGrants(res.grants || []);
+      }
+      setLoading(false);
+    });
+  }, []);
+
+  useEffect(() => { loadGrants(); }, [loadGrants]);
+
+  const handleCreate = useCallback(() => {
+    if (!createAgent || !createAmount) return;
+    setCreating(true);
+    setError("");
+    chrome.runtime.sendMessage(
+      { type: "CREATE_GRANT", agentEoa: createAgent, maxAmountUsd: createAmount, durationHours: parseInt(createHours) || 24 },
+      (res: { ok: boolean; error?: string }) => {
+        if (res?.ok) {
+          loadGrants();
+          setShowCreate(false);
+          setCreateAgent("");
+          setCreateAmount("");
+        } else {
+          setError(res?.error ?? "Could not create grant");
+        }
+        setCreating(false);
+      },
+    );
+  }, [createAgent, createAmount, createHours, loadGrants]);
+
+  const handleRevoke = useCallback((agentEoa: string) => {
+    setRevoking(agentEoa);
+    chrome.runtime.sendMessage(
+      { type: "REVOKE_GRANT", agentEoa },
+      (res: { ok: boolean }) => {
+        if (res?.ok) loadGrants();
+        setRevoking(null);
+      },
+    );
+  }, [loadGrants]);
+
+  const activeGrants = grants.filter((g) => !g.expired);
+  if (loading) return null;
+
+  return (
+    <div>
+      <button
+        onClick={() => setExpanded(!expanded)}
+        aria-expanded={expanded}
+        className="flex items-center justify-between w-full text-sm font-medium text-text-secondary mb-2"
+      >
+        <span className="flex items-center gap-2">
+          <Shield size={14} />
+          Spending Grants {activeGrants.length > 0 && <span className="text-xs bg-accent/10 text-accent px-1.5 py-0.5 rounded-full">{activeGrants.length}</span>}
+        </span>
+        {expanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+      </button>
+
+      {expanded && (
+        <div className="space-y-2">
+          <p className="text-xs text-text-secondary mb-2">
+            Grants let agents spend up to a limit without asking for approval each time.
+          </p>
+
+          {activeGrants.length === 0 && !showCreate && (
+            <p className="text-xs text-text-secondary italic">No active grants</p>
+          )}
+
+          {activeGrants.map((g) => (
+            <div key={g.agentEoa} className="bg-surface border border-border rounded-xl p-3">
+              <div className="flex items-center justify-between mb-1">
+                <span className="text-xs font-mono text-text-secondary truncate max-w-[180px]">{g.agentEoa}</span>
+                <button
+                  onClick={() => handleRevoke(g.agentEoa)}
+                  disabled={revoking === g.agentEoa}
+                  className="text-xs text-danger hover:underline disabled:opacity-40"
+                >
+                  {revoking === g.agentEoa ? <Loader2 size={10} className="animate-spin" /> : "Revoke"}
+                </button>
+              </div>
+              <div className="flex items-center gap-3 text-xs">
+                <span>Limit: {g.maxAmount}</span>
+                <span>Spent: {g.spent}</span>
+                <span className="text-green-600">Left: {g.remaining}</span>
+              </div>
+              <div className="flex items-center gap-1 mt-1 text-xs text-text-secondary">
+                <Clock size={10} />
+                <span>Expires {new Date(g.validUntil).toLocaleDateString()}</span>
+              </div>
+            </div>
+          ))}
+
+          {showCreate ? (
+            <div className="bg-surface border border-border rounded-xl p-3 space-y-2">
+              <input
+                type="text"
+                placeholder="Agent EOA (0x...)"
+                value={createAgent}
+                onChange={(e) => setCreateAgent(e.target.value)}
+                className="w-full px-3 py-2 bg-white border border-border rounded-lg text-xs focus:outline-none focus:ring-1 focus:ring-accent"
+              />
+              <div className="flex gap-2">
+                <div className="relative flex-1">
+                  <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs text-text-secondary">$</span>
+                  <input
+                    type="number"
+                    placeholder="Max amount"
+                    value={createAmount}
+                    onChange={(e) => setCreateAmount(e.target.value)}
+                    className="w-full pl-6 pr-3 py-2 bg-white border border-border rounded-lg text-xs focus:outline-none focus:ring-1 focus:ring-accent"
+                  />
+                </div>
+                <div className="relative w-20">
+                  <input
+                    type="number"
+                    value={createHours}
+                    onChange={(e) => setCreateHours(e.target.value)}
+                    className="w-full px-3 py-2 bg-white border border-border rounded-lg text-xs focus:outline-none focus:ring-1 focus:ring-accent"
+                  />
+                  <span className="absolute right-2 top-1/2 -translate-y-1/2 text-xs text-text-secondary">hrs</span>
+                </div>
+              </div>
+              <div className="flex gap-2">
+                <button
+                  onClick={handleCreate}
+                  disabled={creating || !createAgent || !createAmount}
+                  className="flex-1 py-2 bg-[rgb(var(--color-text))] text-white rounded-lg text-xs font-medium disabled:opacity-40"
+                >
+                  {creating ? <Loader2 size={12} className="animate-spin mx-auto" /> : "Create Grant"}
+                </button>
+                <button
+                  onClick={() => setShowCreate(false)}
+                  className="px-3 py-2 bg-surface border border-border rounded-lg text-xs hover:bg-gray-100"
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          ) : (
+            <button
+              onClick={() => setShowCreate(true)}
+              className="w-full flex items-center justify-center gap-2 py-2.5 px-4 bg-surface border border-border rounded-xl text-sm font-medium hover:bg-gray-100 transition-colors active:scale-[0.98]"
+            >
+              <Plus size={14} />
+              New Grant
+            </button>
+          )}
+
+          {error && (
+            <p className="text-xs text-danger flex items-center gap-1">
+              <AlertCircle size={12} /> {error}
+            </p>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ── Paylink Section ──
+
+function PaylinkSection() {
+  const [expanded, setExpanded] = useState(false);
+  const [amount, setAmount] = useState("");
+  const [note, setNote] = useState("");
+  const [creating, setCreating] = useState(false);
+  const [result, setResult] = useState<{ url: string; amount: string } | null>(null);
+  const [copied, setCopied] = useState(false);
+  const [error, setError] = useState("");
+
+  const handleCreate = useCallback(() => {
+    if (!amount) return;
+    setCreating(true);
+    setError("");
+    setResult(null);
+    chrome.runtime.sendMessage(
+      { type: "CREATE_PAYLINK", amount, note },
+      (res: { ok: boolean; url?: string; amount?: string; error?: string }) => {
+        if (res?.ok && res.url) {
+          setResult({ url: res.url, amount: res.amount || amount });
+          setAmount("");
+          setNote("");
+        } else {
+          setError(res?.error ?? "Could not create paylink");
+        }
+        setCreating(false);
+      },
+    );
+  }, [amount, note]);
+
+  const handleCopy = useCallback(() => {
+    if (!result) return;
+    navigator.clipboard.writeText(result.url).then(() => {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    });
+  }, [result]);
+
+  return (
+    <div>
+      <button
+        onClick={() => setExpanded(!expanded)}
+        aria-expanded={expanded}
+        className="flex items-center justify-between w-full text-sm font-medium text-text-secondary mb-2"
+      >
+        <span className="flex items-center gap-2">
+          <Link2 size={14} />
+          Send as Link
+        </span>
+        {expanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+      </button>
+
+      {expanded && (
+        <div className="space-y-2">
+          <p className="text-xs text-text-secondary mb-2">
+            Create a one-time payment link. Anyone with the link can claim the funds.
+          </p>
+
+          {result ? (
+            <div className="bg-surface border border-border rounded-xl p-3 space-y-2">
+              <div className="flex items-center gap-2 text-xs">
+                <Check size={12} className="text-green-600" />
+                <span>Paylink created for ${result.amount}</span>
+              </div>
+              <button
+                onClick={handleCopy}
+                className="w-full text-left bg-white border border-border rounded-lg px-3 py-2 text-xs hover:bg-gray-50 flex items-center gap-2"
+              >
+                <span className="flex-1 truncate font-mono">{result.url}</span>
+                {copied ? <Check size={12} className="text-green-600" /> : <Copy size={12} className="text-text-secondary" />}
+              </button>
+              <button
+                onClick={() => setResult(null)}
+                className="w-full py-2 text-xs text-text-secondary hover:underline"
+              >
+                Create another
+              </button>
+            </div>
+          ) : (
+            <div className="bg-surface border border-border rounded-xl p-3 space-y-2">
+              <div className="relative">
+                <span className="absolute left-3 top-1/2 -translate-y-1/2 text-sm text-text-secondary">$</span>
+                <input
+                  type="number"
+                  placeholder="Amount"
+                  value={amount}
+                  onChange={(e) => setAmount(e.target.value)}
+                  min="0.01"
+                  step="0.01"
+                  disabled={creating}
+                  className="w-full pl-7 pr-3 py-2.5 bg-white border border-border rounded-lg text-sm focus:outline-none focus:ring-1 focus:ring-accent"
+                />
+              </div>
+              <input
+                type="text"
+                placeholder="Note (optional)"
+                value={note}
+                onChange={(e) => setNote(e.target.value)}
+                disabled={creating}
+                className="w-full px-3 py-2.5 bg-white border border-border rounded-lg text-sm focus:outline-none focus:ring-1 focus:ring-accent"
+              />
+              <button
+                onClick={handleCreate}
+                disabled={creating || !amount || parseFloat(amount) <= 0}
+                className="w-full py-2.5 bg-[rgb(var(--color-text))] text-white rounded-xl font-medium text-sm disabled:opacity-40 hover:opacity-90 transition-opacity active:scale-[0.98]"
+              >
+                {creating ? (
+                  <span className="flex items-center justify-center gap-2">
+                    <Loader2 size={14} className="animate-spin" />
+                    Creating…
+                  </span>
+                ) : (
+                  "Create Paylink"
+                )}
+              </button>
+            </div>
+          )}
+
+          {error && (
+            <p className="text-xs text-danger flex items-center gap-1">
+              <AlertCircle size={12} /> {error}
+            </p>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ── Approval Notifications Section ──
+
+interface ApprovalDisplay {
+  id: string;
+  agentEoa: string;
+  amount: string;
+  to: string;
+  description?: string;
+  createdAt: string;
+  status: string;
+}
+
+function ApprovalNotificationsSection() {
+  const [approvals, setApprovals] = useState<ApprovalDisplay[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [signing, setSigning] = useState<string | null>(null);
+  const [rejecting, setRejecting] = useState<string | null>(null);
+  const [error, setError] = useState("");
+
+  const loadApprovals = useCallback(() => {
+    setLoading(true);
+    chrome.runtime.sendMessage({ type: "GET_APPROVALS" }, (res: { ok: boolean; approvals?: ApprovalDisplay[] }) => {
+      if (res?.ok) {
+        setApprovals(res.approvals || []);
+      }
+      setLoading(false);
+    });
+  }, []);
+
+  useEffect(() => {
+    loadApprovals();
+    // Poll for new approvals every 15s
+    const interval = setInterval(loadApprovals, 15_000);
+    return () => clearInterval(interval);
+  }, [loadApprovals]);
+
+  const handleSign = useCallback((id: string) => {
+    setSigning(id);
+    setError("");
+    chrome.runtime.sendMessage(
+      { type: "SIGN_APPROVAL", approvalId: id },
+      (res: { ok: boolean; error?: string }) => {
+        if (chrome.runtime.lastError) {
+          setError("Background unavailable — try again");
+        } else if (res?.ok) {
+          loadApprovals();
+        } else {
+          setError(res?.error ?? "Could not approve — try again");
+        }
+        setSigning(null);
+      },
+    );
+  }, [loadApprovals]);
+
+  const handleReject = useCallback((id: string) => {
+    setRejecting(id);
+    setError("");
+    chrome.runtime.sendMessage(
+      { type: "REJECT_APPROVAL", approvalId: id },
+      (res: { ok: boolean; error?: string }) => {
+        if (chrome.runtime.lastError) {
+          setError("Background unavailable — try again");
+        } else if (res?.ok) {
+          loadApprovals();
+        } else {
+          setError(res?.error ?? "Could not reject — try again");
+        }
+        setRejecting(null);
+      },
+    );
+  }, [loadApprovals]);
+
+  const pendingApprovals = approvals.filter((a) => a.status === "pending");
+
+  if (loading && approvals.length === 0) return null;
+  if (pendingApprovals.length === 0) return null;
+
+  return (
+    <div>
+      <div className="flex items-center gap-2 text-sm font-medium text-text-secondary mb-2">
+        <ShieldAlert size={14} className="text-amber-500" />
+        <span>Pending Approvals</span>
+        <span className="text-xs bg-amber-100 text-amber-700 px-1.5 py-0.5 rounded-full">{pendingApprovals.length}</span>
+      </div>
+      <p className="text-xs text-text-secondary mb-2">
+        Your agent wants to send more than its grant allows. Approve or reject each request.
+      </p>
+
+      <div className="space-y-2">
+        {pendingApprovals.map((a) => (
+          <div key={a.id} className="bg-surface border border-amber-200 rounded-xl p-3">
+            <div className="flex items-center justify-between mb-1">
+              <span className="text-xs font-mono text-text-secondary truncate max-w-[140px]">{a.agentEoa}</span>
+              <span className="text-sm font-semibold">{a.amount}</span>
+            </div>
+            <div className="text-xs text-text-secondary mb-2">
+              To: <span className="font-mono">{a.to.slice(0, 10)}…{a.to.slice(-6)}</span>
+              {a.description && <span className="ml-2">· {a.description}</span>}
+            </div>
+            <div className="flex gap-2">
+              <button
+                onClick={() => handleSign(a.id)}
+                disabled={signing === a.id || rejecting === a.id}
+                className="flex-1 py-2 bg-green-600 text-white rounded-lg text-xs font-medium disabled:opacity-40 hover:bg-green-700 transition-colors flex items-center justify-center gap-1"
+              >
+                {signing === a.id ? <Loader2 size={10} className="animate-spin" /> : <Check size={12} />}
+                Approve
+              </button>
+              <button
+                onClick={() => handleReject(a.id)}
+                disabled={signing === a.id || rejecting === a.id}
+                className="flex-1 py-2 bg-surface border border-border rounded-lg text-xs font-medium disabled:opacity-40 hover:bg-gray-100 transition-colors flex items-center justify-center gap-1"
+              >
+                {rejecting === a.id ? <Loader2 size={10} className="animate-spin" /> : <Ban size={12} />}
+                Reject
+              </button>
+            </div>
+          </div>
+        ))}
+      </div>
+
+      {error && (
+        <p className="text-xs text-danger mt-2 flex items-center gap-1" role="alert">
+          <AlertCircle size={12} /> {error}
+        </p>
+      )}
     </div>
   );
 }

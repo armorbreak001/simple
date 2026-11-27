@@ -10,3 +10,4 @@ out/
 .output/
 .wxt/
 dist/
+SECURITY-DISCLOSURE.md

@@ -190,10 +190,26 @@ export async function handleCloseAgentBudget(deps: BudgetDeps): Promise<CloseRes
   const sponsor = agentSponsor || addresses?.radius;
   if (!sponsor) return { ok: false, error: "No budget found" };
 
+  // Sign the close request to prove sponsor ownership
+  const aesKey = await deps.getAesKey();
+  if (!aesKey) return { ok: false, error: "Wallet is locked" };
+  const vault = await deps.getVault();
+  if (!vault) return { ok: false, error: "No wallet found" };
+  const mnemonic = await deps.decryptVault(vault, aesKey);
+  const keys = deps.deriveKeys(mnemonic);
+
+  let signature: string;
+  try {
+    const closeMessage = `Simple: Close escrow\nSponsor: ${sponsor.toLowerCase()}`;
+    signature = await deps.signMessage(keys.evmPrivateKeyHex, closeMessage);
+  } finally {
+    deps.zeroKeys(keys);
+  }
+
   const res = await deps.fetch(`${deps.lighthouseUrl}/escrow/close`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ sponsor }),
+    body: JSON.stringify({ sponsor, signature }),
   });
 
   if (!res.ok) {
@@ -206,4 +222,266 @@ export async function handleCloseAgentBudget(deps: BudgetDeps): Promise<CloseRes
     ok: true,
     returned: data.displayReturned ?? `$${(Number(data.returned) / 1e6).toFixed(2)}`,
   };
+}
+
+// ── Grant Management ──
+
+export interface GrantInfo {
+  sponsor: string;
+  agentEoa: string;
+  maxAmount: string;
+  spent: string;
+  validUntil: string;
+  allowedRecipients: string[];
+  createdAt: string;
+  expired: boolean;
+  remaining: string;
+}
+
+export type GetGrantsResult =
+  | { ok: true; grants: GrantInfo[] }
+  | { ok: false; error: string };
+
+export type CreateGrantResult = { ok: true; grant: GrantInfo } | { ok: false; error: string };
+export type RevokeGrantResult = { ok: true } | { ok: false; error: string };
+
+/** List active grants for the current sponsor. */
+export async function handleGetGrants(deps: BudgetDeps): Promise<GetGrantsResult> {
+  const addresses = await deps.getAddresses();
+  const agentSponsor = await deps.getAgentSponsor();
+  const sponsor = agentSponsor || addresses?.radius;
+  if (!sponsor) return { ok: false, error: "No wallet found" };
+
+  try {
+    const res = await deps.fetch(`${deps.lighthouseUrl}/grants/${sponsor}`);
+    if (!res.ok) return { ok: false, error: "Could not fetch grants" };
+    const data = (await res.json()) as { ok: boolean; grants: GrantInfo[] };
+    return { ok: true, grants: data.grants || [] };
+  } catch {
+    return { ok: false, error: "Network error" };
+  }
+}
+
+/** Create a new spending grant for an agent. */
+export async function handleCreateGrant(
+  agentEoa: string,
+  maxAmountUsd: string,
+  durationHours: number,
+  deps: BudgetDeps,
+): Promise<CreateGrantResult> {
+  const aesKey = await deps.getAesKey();
+  if (!aesKey) return { ok: false, error: "Wallet is locked" };
+
+  const addresses = await deps.getAddresses();
+  const agentSponsor = await deps.getAgentSponsor();
+  const sponsor = agentSponsor || addresses?.radius;
+  if (!sponsor) return { ok: false, error: "No wallet found" };
+
+  const vault = await deps.getVault();
+  if (!vault) return { ok: false, error: "No vault" };
+  const mnemonic = await deps.decryptVault(vault, aesKey);
+  const keys = deps.deriveKeys(mnemonic);
+
+  let signature: string;
+  try {
+    const grantMessage = `Simple: Create grant\nSponsor: ${sponsor.toLowerCase()}\nAgent: ${agentEoa.toLowerCase()}\nAmount: ${maxAmountUsd}`;
+    signature = await deps.signMessage(keys.evmPrivateKeyHex, grantMessage);
+  } finally {
+    deps.zeroKeys(keys);
+  }
+
+  const res = await deps.fetch(`${deps.lighthouseUrl}/grants`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ sponsor, agentEoa, maxAmountUsd, durationHours, signature }),
+  });
+
+  if (!res.ok) {
+    const errBody = await res.text().catch(() => "");
+    return { ok: false, error: `Grant creation failed: ${errBody}` };
+  }
+  const data = (await res.json()) as { ok: boolean; grant: GrantInfo };
+  return { ok: true, grant: data.grant };
+}
+
+/** Revoke a grant for an agent (set maxAmount to 0). */
+export async function handleRevokeGrant(agentEoa: string, deps: BudgetDeps): Promise<RevokeGrantResult> {
+  return handleCreateGrant(agentEoa, "0", 0, deps);
+}
+
+// ── Paylink Creation ──
+
+export type CreatePaylinkResult =
+  | { ok: true; claimId: string; url: string; amount: string }
+  | { ok: false; error: string };
+
+/** Create a paylink (receive claim code) that anyone can claim. */
+export async function handleCreatePaylink(
+  amount: string,
+  note: string,
+  deps: BudgetDeps,
+): Promise<CreatePaylinkResult> {
+  const parsedAmount = parseFloat(amount);
+  if (!parsedAmount || parsedAmount <= 0) return { ok: false, error: "Invalid amount" };
+  if (parsedAmount > 100) return { ok: false, error: "Max paylink amount is $100" };
+
+  const aesKey = await deps.getAesKey();
+  if (!aesKey) return { ok: false, error: "Wallet is locked" };
+
+  const addresses = await deps.getAddresses();
+  if (!addresses?.eoa) return { ok: false, error: "No wallet found" };
+
+  const vault = await deps.getVault();
+  if (!vault) return { ok: false, error: "No vault" };
+  const mnemonic = await deps.decryptVault(vault, aesKey);
+  const keys = deps.deriveKeys(mnemonic);
+
+  let signature: string;
+  try {
+    const paylinkMessage = `Simple: Create paylink\nFrom: ${addresses.eoa.toLowerCase()}\nAmount: ${amount}`;
+    signature = await deps.signMessage(keys.evmPrivateKeyHex, paylinkMessage);
+  } finally {
+    deps.zeroKeys(keys);
+  }
+
+  const res = await deps.fetch(`${deps.lighthouseUrl}/claim/create`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ from: addresses.eoa, amount, note, signature }),
+  });
+
+  if (!res.ok) {
+    const errBody = await res.text().catch(() => "");
+    return { ok: false, error: `Paylink creation failed: ${errBody}` };
+  }
+  const data = (await res.json()) as { ok: boolean; claimId: string; url: string; amount: string };
+  return { ok: true, claimId: data.claimId, url: data.url, amount: data.amount };
+}
+
+// ── Approval Notifications ──
+
+export interface PendingApproval {
+  id: string;
+  agentEoa: string;
+  amount: string;
+  to: string;
+  reason: string;
+  createdAt: string;
+}
+
+export type GetApprovalsResult =
+  | { ok: true; approvals: PendingApproval[] }
+  | { ok: false; error: string };
+
+export type SignApprovalResult = { ok: true; txHash: string } | { ok: false; error: string };
+
+/** Get pending approvals for the current sponsor. */
+export async function handleGetApprovals(deps: BudgetDeps): Promise<GetApprovalsResult> {
+  const addresses = await deps.getAddresses();
+  const agentSponsor = await deps.getAgentSponsor();
+  const sponsor = agentSponsor || addresses?.radius;
+  if (!sponsor) return { ok: false, error: "No wallet found" };
+
+  try {
+    const res = await deps.fetch(`${deps.lighthouseUrl}/approvals/${sponsor}`);
+    if (!res.ok) return { ok: false, error: "Could not fetch approvals" };
+    const data = (await res.json()) as { ok: boolean; approvals: PendingApproval[] };
+    return { ok: true, approvals: data.approvals || [] };
+  } catch {
+    return { ok: false, error: "Network error" };
+  }
+}
+
+/** Sign an approval — authorizes an over-grant transaction. */
+export async function handleSignApproval(approvalId: string, deps: BudgetDeps): Promise<SignApprovalResult> {
+  const aesKey = await deps.getAesKey();
+  if (!aesKey) return { ok: false, error: "Wallet is locked" };
+
+  const addresses = await deps.getAddresses();
+  const agentSponsor = await deps.getAgentSponsor();
+  const sponsor = agentSponsor || addresses?.radius;
+  if (!sponsor) return { ok: false, error: "No wallet found" };
+
+  // First fetch the proposal details so we can construct the correct message
+  const detailRes = await deps.fetch(`${deps.lighthouseUrl}/approvals/${approvalId}/detail`);
+  if (!detailRes.ok) {
+    return { ok: false, error: "Could not fetch approval details" };
+  }
+  const detail = (await detailRes.json()) as {
+    ok: boolean;
+    amount?: string;
+    toEoa?: string;
+    fromEoa?: string;
+    description?: string;
+  };
+  if (!detail.ok) return { ok: false, error: "Approval not found" };
+
+  const vault = await deps.getVault();
+  if (!vault) return { ok: false, error: "No vault" };
+  const mnemonic = await deps.decryptVault(vault, aesKey);
+  const keys = deps.deriveKeys(mnemonic);
+
+  let signature: string;
+  try {
+    // Must match the exact message format used by /approve/:id/sign
+    const approveMessage = `Simple: Approve agent transaction\n\nAmount: ${detail.amount}\nTo: ${detail.toEoa}\nFrom agent: ${detail.fromEoa}${detail.description ? `\nReason: ${detail.description}` : ""}\nProposal: ${approvalId}`;
+    signature = await deps.signMessage(keys.evmPrivateKeyHex, approveMessage);
+  } finally {
+    deps.zeroKeys(keys);
+  }
+
+  const res = await deps.fetch(`${deps.lighthouseUrl}/approvals/${approvalId}/sign`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ sponsor, signature }),
+  });
+
+  if (!res.ok) {
+    const errBody = await res.text().catch(() => "");
+    return { ok: false, error: `Approval failed: ${errBody}` };
+  }
+  const data = (await res.json()) as { ok: boolean; sessionId?: string };
+  return { ok: true, txHash: data.sessionId || "approved" };
+}
+
+/** Reject an approval request — requires sponsor signature. */
+export async function handleRejectApproval(approvalId: string, deps: BudgetDeps): Promise<{ ok: boolean; error?: string }> {
+  const aesKey = await deps.getAesKey();
+  if (!aesKey) return { ok: false, error: "Wallet is locked" };
+
+  const addresses = await deps.getAddresses();
+  const agentSponsor = await deps.getAgentSponsor();
+  const sponsor = agentSponsor || addresses?.radius;
+  if (!sponsor) return { ok: false, error: "No wallet found" };
+
+  // Fetch detail to construct the right message
+  const detailRes = await deps.fetch(`${deps.lighthouseUrl}/approvals/${approvalId}/detail`);
+  const detail = detailRes.ok
+    ? (await detailRes.json()) as { ok: boolean; amount?: string; toEoa?: string; fromEoa?: string; description?: string }
+    : null;
+
+  const vault = await deps.getVault();
+  if (!vault) return { ok: false, error: "No vault" };
+  const mnemonic = await deps.decryptVault(vault, aesKey);
+  const keys = deps.deriveKeys(mnemonic);
+
+  let signature: string;
+  try {
+    const rejectMessage = `Simple: Reject transaction\nApproval: ${approvalId}\nSponsor: ${sponsor.toLowerCase()}`;
+    signature = await deps.signMessage(keys.evmPrivateKeyHex, rejectMessage);
+  } finally {
+    deps.zeroKeys(keys);
+  }
+
+  const res = await deps.fetch(`${deps.lighthouseUrl}/approvals/${approvalId}/reject`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ sponsor, signature }),
+  });
+
+  if (!res.ok) {
+    const errBody = await res.text().catch(() => "");
+    return { ok: false, error: `Reject failed: ${errBody}` };
+  }
+  return { ok: true };
 }

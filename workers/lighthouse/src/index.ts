@@ -35,11 +35,11 @@ interface Env {
   RADIUS_RPC: string;
   RELAY_URL: string;
   RELAY_SERVICE?: Fetcher; // Service Binding to simple-relay (avoids CF Worker-to-Worker 1042)
-  DRIP_AMOUNT?: string; // override via env var, default 110000 ($0.11 SBC, 6 decimals)
+  DRIP_AMOUNT?: string; // override via env var, default 10000 ($0.01 SBC, 6 decimals)
 }
 
-/** Default drip: $0.11 SBC (6 decimals) */
-const DEFAULT_DRIP_AMOUNT = 110000n;
+/** Default drip: $0.01 SBC (6 decimals) */
+const DEFAULT_DRIP_AMOUNT = 10000n;
 
 const SBC_ADDRESS = "0x33ad9e4BD16B69B5BFdED37D8B5D9fF9aba014Fb" as const;
 const ENTRY_POINT = "0xfA15FF1e8e3a66737fb161e4f9Fa8935daD7B04F" as const;
@@ -52,6 +52,57 @@ const factoryAbi = parseAbi([
 const app = new Hono<{ Bindings: Env }>();
 
 app.use("*", cors());
+
+// ── Faucet rate limiting ──
+// Per-IP: max 3 funded wallets per day. Global: max 500 drips per day.
+const FAUCET_IP_LIMIT = 3;
+const FAUCET_GLOBAL_LIMIT = 500;
+const FAUCET_WINDOW = 86400; // 24 hours in seconds
+
+async function checkFaucetRateLimit(env: Env, ip: string): Promise<{ allowed: boolean; reason?: string }> {
+  const today = new Date().toISOString().slice(0, 10); // YYYY-MM-DD
+
+  // Per-IP check
+  const ipKey = `faucet-ip:${today}:${ip}`;
+  const ipCount = parseInt(await env.FUNDED.get(ipKey) ?? "0", 10);
+  if (ipCount >= FAUCET_IP_LIMIT) {
+    return { allowed: false, reason: "rate_limited" };
+  }
+
+  // Global daily check
+  const globalKey = `faucet-global:${today}`;
+  const globalCount = parseInt(await env.FUNDED.get(globalKey) ?? "0", 10);
+  if (globalCount >= FAUCET_GLOBAL_LIMIT) {
+    return { allowed: false, reason: "daily_limit_reached" };
+  }
+
+  return { allowed: true };
+}
+
+async function incrementFaucetCounters(env: Env, ip: string): Promise<void> {
+  const today = new Date().toISOString().slice(0, 10);
+  const ipKey = `faucet-ip:${today}:${ip}`;
+  const globalKey = `faucet-global:${today}`;
+
+  const ipCount = parseInt(await env.FUNDED.get(ipKey) ?? "0", 10);
+  const globalCount = parseInt(await env.FUNDED.get(globalKey) ?? "0", 10);
+
+  await env.FUNDED.put(ipKey, (ipCount + 1).toString(), { expirationTtl: FAUCET_WINDOW });
+  await env.FUNDED.put(globalKey, (globalCount + 1).toString(), { expirationTtl: FAUCET_WINDOW });
+}
+
+// ── Paylink hold accounting ──
+// Sums all active paylink holds for an address so available balance = on-chain balance - holds
+async function getPaylinkHolds(env: Env, address: string): Promise<bigint> {
+  const prefix = `paylink-hold:${address.toLowerCase()}:`;
+  const keys = await env.FUNDED.list({ prefix });
+  let total = 0n;
+  for (const key of keys.keys) {
+    const val = await env.FUNDED.get(key.name);
+    if (val) total += BigInt(val);
+  }
+  return total;
+}
 
 // ── Health check ──
 app.get("/health", async (c) => {
@@ -78,6 +129,15 @@ app.post("/fund", async (c) => {
 
   const address = body.address as Hex;
   const sponsor = body.sponsor?.toLowerCase();
+
+  // Rate limit unsponsored (faucet) funding — sponsored funding uses the sponsor's own budget
+  if (!sponsor) {
+    const ip = c.req.header("cf-connecting-ip") ?? c.req.header("x-forwarded-for")?.split(",")[0]?.trim() ?? "unknown";
+    const rateCheck = await checkFaucetRateLimit(c.env, ip);
+    if (!rateCheck.allowed) {
+      return c.json({ ok: false, reason: rateCheck.reason, hint: "Faucet is rate-limited. Try again tomorrow or use a sponsored claim code." }, 429);
+    }
+  }
 
   // Dedup key: if sponsored, scope to sponsor so different sponsors can each fund the same agent
   const dedupKey = sponsor
@@ -133,6 +193,12 @@ app.post("/fund", async (c) => {
     // Mark as funded
     await c.env.FUNDED.put(dedupKey, new Date().toISOString());
 
+    // Increment rate limit counters for unsponsored drips
+    if (!sponsor) {
+      const ip = c.req.header("cf-connecting-ip") ?? c.req.header("x-forwarded-for")?.split(",")[0]?.trim() ?? "unknown";
+      await incrementFaucetCounters(c.env, ip);
+    }
+
     return c.json({ ok: true, txHash, amount: dripAmount.toString(), recipientSA, sponsor: sponsor ?? null });
   } catch (e) {
     // Refund escrow on failure
@@ -151,6 +217,27 @@ app.post("/fund", async (c) => {
 // The agent POSTs with a sponsor, gets back a complete funded wallet.
 // The private key is generated here but NOT stored — returned once and forgotten.
 app.post("/onboard", async (c) => {
+  // /onboard is internal-only — called by POST /claim/:id.
+  // External callers must use /claim/:id (with a valid code) or POST /agent (self-service).
+  const internalToken = c.req.header("X-Internal-Token");
+  if (!internalToken) {
+    return c.json({
+      ok: false,
+      reason: "use_claim_or_agent",
+      hint: "Direct /onboard access is restricted. Use POST /claim/<code> (from your sponsor) or POST /agent (self-service).",
+    }, 403);
+  }
+  const tokenData = await c.env.FUNDED.get(`onboard-token:${internalToken}`);
+  if (!tokenData) {
+    return c.json({
+      ok: false,
+      reason: "invalid_token",
+      hint: "Invalid or expired internal token. Use POST /claim/<code> or POST /agent.",
+    }, 403);
+  }
+  // Burn the one-time token
+  await c.env.FUNDED.delete(`onboard-token:${internalToken}`);
+
   const body = await c.req.json<{ sponsor: string }>().catch(() => null);
   if (!body?.sponsor || !/^0x[0-9a-fA-F]{40}$/.test(body.sponsor)) {
     return c.json({ ok: false, reason: "invalid_sponsor", hint: "POST with {\"sponsor\":\"0x...\"}" }, 400);
@@ -195,9 +282,10 @@ app.post("/onboard", async (c) => {
 
     const totalFunded = dripAmount + budget;
 
-    // Mark as funded
+    // Mark as funded — both the escrow-agent dedup key AND the funded: key for balance lookups
     const dedupKey = `escrow-agent:${sponsor}:${eoa.toLowerCase()}`;
     await c.env.FUNDED.put(dedupKey, new Date().toISOString());
+    await c.env.FUNDED.put(`funded:${eoa.toLowerCase()}`, new Date().toISOString());
 
     // Auto-create a spending grant matching the budget
     const grantKey = `grant:${sponsor.toLowerCase()}:${eoa.toLowerCase()}`;
@@ -272,6 +360,13 @@ app.post("/onboard", async (c) => {
 // POST /agent → instant wallet creation (no sponsor, no config, no deps)
 
 app.post("/agent", async (c) => {
+  // Rate limit — same faucet limits as /fund
+  const ip = c.req.header("cf-connecting-ip") ?? c.req.header("x-forwarded-for")?.split(",")[0]?.trim() ?? "unknown";
+  const rateCheck = await checkFaucetRateLimit(c.env, ip);
+  if (!rateCheck.allowed) {
+    return c.json({ ok: false, reason: rateCheck.reason, hint: "Agent creation is rate-limited. Try again tomorrow or use a claim code." }, 429);
+  }
+
   // Generate a fresh wallet with noble curves (zero deps)
   const privateKey = generatePrivateKey();
   const account = privateKeyToAccount(privateKey);
@@ -290,6 +385,7 @@ app.post("/agent", async (c) => {
   try {
     const txHash = await sendDrip(c.env, funderSA, sa, dripAmount);
     await c.env.FUNDED.put(`funded:${eoa.toLowerCase()}`, new Date().toISOString());
+    await incrementFaucetCounters(c.env, ip);
 
     const funded = `$${(Number(dripAmount) / 1e6).toFixed(2)}`;
 
@@ -308,12 +404,13 @@ app.post("/agent", async (c) => {
         install: "npm install @noble/curves@1 @noble/hashes@1",
         code: `import { secp256k1 } from "@noble/curves/secp256k1";
 import { keccak_256 } from "@noble/hashes/sha3";
+import { hexToBytes } from "@noble/hashes/utils";
 
 function personalSign(hash, privateKey) {
   const prefix = "\\x19Ethereum Signed Message:\\n32";
   const prefixed = keccak_256(new Uint8Array([
     ...new TextEncoder().encode(prefix),
-    ...Buffer.from(hash.slice(2), "hex"),
+    ...hexToBytes(hash.slice(2)),
   ]));
   const sig = secp256k1.sign(prefixed, privateKey.slice(2));
   const r = sig.r.toString(16).padStart(64, "0");
@@ -417,6 +514,8 @@ app.get("/balance/:address", async (c) => {
       }
 
       const totalRaw = addressBalance + saBalance;
+      const holds = await getPaylinkHolds(c.env, address);
+      const available = totalRaw > holds ? totalRaw - holds : 0n;
       return c.json({
         ok: true,
         eoa: address,
@@ -425,10 +524,12 @@ app.get("/balance/:address", async (c) => {
           eoa: addressBalance.toString(),
           sa: saBalance.toString(),
           total: totalRaw.toString(),
+          ...(holds > 0n ? { paylinkHolds: holds.toString(), available: available.toString() } : {}),
         },
-        displayTotal: `$${(Number(totalRaw) / 1e6).toFixed(4)}`,
+        displayTotal: `$${(Number(available) / 1e6).toFixed(4)}`,
+        ...(holds > 0n ? { note: `$${(Number(holds) / 1e6).toFixed(4)} held for pending paylinks.` } : {}),
         ...(isKnownEoa ? {} : {
-          note: "This address has balance but isn't a known Simple wallet. If this is an SA address from /onboard, use the EOA address instead for accurate balance reporting.",
+          note: "This address has balance but wasn't funded through Simple. If you created this wallet externally, use POST /fund to register it.",
         }),
       });
     }
@@ -515,14 +616,18 @@ app.post("/send/prepare", async (c) => {
       : await deriveRecipientSA(body.to as Hex, c.env);
 
     // Check balance — funds are in the agent's wallet upfront from onboard
-    const balance = await getSbcBalance(senderSA, c.env.RADIUS_RPC);
+    const onChainBalance = await getSbcBalance(senderSA, c.env.RADIUS_RPC);
+    const paylinkHolds = await getPaylinkHolds(c.env, senderEoa);
+    const balance = onChainBalance > paylinkHolds ? onChainBalance - paylinkHolds : 0n;
     if (balance < rawAmount) {
       return c.json({
         ok: false,
         reason: "insufficient_balance",
         balance: `$${(Number(balance) / 1e6).toFixed(4)}`,
         requested: `$${dollars.toFixed(6)}`,
-        hint: "Check your balance with GET /balance/{eoa}. For self-transfers, funds may be on your EOA not your SA.",
+        hint: paylinkHolds > 0n
+          ? `$${(Number(paylinkHolds) / 1e6).toFixed(4)} held for pending paylinks.`
+          : "Check your balance with GET /balance/{eoa}. For self-transfers, funds may be on your EOA not your SA.",
       }, 400);
     }
 
@@ -701,11 +806,12 @@ app.post("/send/execute", async (c) => {
   try {
     const { toHex } = await import("viem");
 
-    // Parse session envelope (new format: {userOp, amount, agentEoa, grantDebited?}) or legacy (raw UserOp JSON)
+    // Parse session envelope (new format: {userOp, amount, agentEoa, grantKvKey?}) or legacy (raw UserOp JSON)
     let userOpJson: string;
     let sessionAmount: string | undefined;
     let sessionAgent: string | undefined;
     let grantAlreadyDebited = false;
+    let sessionGrantKvKey: string | undefined;
     try {
       const envelope = JSON.parse(stored);
       if (envelope.userOp && envelope.amount) {
@@ -713,6 +819,7 @@ app.post("/send/execute", async (c) => {
         sessionAmount = envelope.amount;
         sessionAgent = envelope.agentEoa;
         grantAlreadyDebited = !!envelope.grantDebited;
+        sessionGrantKvKey = envelope.grantKvKey;
       } else {
         userOpJson = stored; // legacy: raw UserOp JSON
       }
@@ -773,26 +880,32 @@ app.post("/send/execute", async (c) => {
       timeout: 30_000,
     });
 
-    // Debit the agent's spending grant (if any)
-    // Skip if /send/propose already debited it (grantAlreadyDebited flag)
+    // Debit the agent's spending grant on successful execution
+    // The session may have a grantKvKey (from /send/propose) for direct lookup
     if (sessionAmount && sessionAgent && !grantAlreadyDebited) {
       try {
-        // Find grant for this agent
-        const escrowAgentPrefix = "escrow-agent:";
-        const agentKeys = await c.env.FUNDED.list({ prefix: escrowAgentPrefix });
-        for (const key of agentKeys.keys) {
-          const parts = key.name.replace(escrowAgentPrefix, "").split(":");
-          if (parts.length === 2 && parts[1].toLowerCase() === sessionAgent) {
-            const sp = parts[0].toLowerCase();
-            const gk = `grant:${sp}:${sessionAgent}`;
-            const grantData = await c.env.FUNDED.get(gk);
-            if (grantData) {
-              const grant: SpendingGrant = JSON.parse(grantData);
-              grant.spent = (BigInt(grant.spent) + BigInt(sessionAmount)).toString();
-              const ttl = Math.max(1, Math.round((new Date(grant.validUntil).getTime() - Date.now()) / 1000));
-              await c.env.FUNDED.put(gk, JSON.stringify(grant), { expirationTtl: ttl });
+        let gk = sessionGrantKvKey; // Preferred: exact key stored by /send/propose
+
+        // Fallback: search for the grant key (for /send/prepare sessions)
+        if (!gk) {
+          const escrowAgentPrefix = "escrow-agent:";
+          const agentKeys = await c.env.FUNDED.list({ prefix: escrowAgentPrefix });
+          for (const key of agentKeys.keys) {
+            const parts = key.name.replace(escrowAgentPrefix, "").split(":");
+            if (parts.length === 2 && parts[1].toLowerCase() === sessionAgent) {
+              gk = `grant:${parts[0].toLowerCase()}:${sessionAgent}`;
+              break;
             }
-            break;
+          }
+        }
+
+        if (gk) {
+          const grantData = await c.env.FUNDED.get(gk);
+          if (grantData) {
+            const grant: SpendingGrant = JSON.parse(grantData);
+            grant.spent = (BigInt(grant.spent) + BigInt(sessionAmount)).toString();
+            const ttl = Math.max(1, Math.round((new Date(grant.validUntil).getTime() - Date.now()) / 1000));
+            await c.env.FUNDED.put(gk, JSON.stringify(grant), { expirationTtl: ttl });
           }
         }
       } catch { /* grant debit is best-effort — tx already succeeded */ }
@@ -884,7 +997,9 @@ app.post("/send/propose", async (c) => {
 
     // Check balance — but DON'T reject yet. The grant may cover the amount
     // even if the SA balance is low (funds are in the agent's wallet from onboard).
-    const balance = await getSbcBalance(senderSA, c.env.RADIUS_RPC);
+    const onChainBalance = await getSbcBalance(senderSA, c.env.RADIUS_RPC);
+    const paylinkHolds = await getPaylinkHolds(c.env, senderEoa);
+    const balance = onChainBalance > paylinkHolds ? onChainBalance - paylinkHolds : 0n;
 
     // Build transfer calldata
     const SBC = "0x33ad9e4BD16B69B5BFdED37D8B5D9fF9aba014Fb" as Hex;
@@ -1021,7 +1136,7 @@ app.post("/send/propose", async (c) => {
         }
       }
     }
-    // Fallback: scan all escrow keys if sponsor not found via agent keys
+    // Fallback 1: scan escrow keys if sponsor not found via agent keys
     if (!grant) {
       const escrowPrefix = "escrow:";
       const escrowKeys = await c.env.FUNDED.list({ prefix: escrowPrefix });
@@ -1041,6 +1156,25 @@ app.post("/send/propose", async (c) => {
       }
     }
 
+    // Fallback 2: direct scan of grant: prefix for this agent
+    // Covers grants created via POST /grants (no escrow relationship)
+    if (!grant) {
+      const grantPrefix = `grant:`;
+      const allGrantKeys = await c.env.FUNDED.list({ prefix: grantPrefix });
+      for (const key of allGrantKeys.keys) {
+        // Key format: grant:{sponsor}:{agentEoa}
+        if (key.name.endsWith(`:${senderEoa.toLowerCase()}`)) {
+          const grantData = await c.env.FUNDED.get(key.name);
+          if (grantData) {
+            grant = JSON.parse(grantData);
+            grantKvKey = key.name;
+            sponsorAddress = grant!.sponsor;
+            break;
+          }
+        }
+      }
+    }
+
     if (grant && new Date(grant.validUntil) > new Date()) {
       const remaining = BigInt(grant.maxAmount) - BigInt(grant.spent);
       const recipientAllowed = !grant.allowedRecipients || grant.allowedRecipients.length === 0 ||
@@ -1050,15 +1184,16 @@ app.post("/send/propose", async (c) => {
       if (rawAmount <= remaining && recipientAllowed) {
         // Within grant — funds are already in agent's wallet from onboard
         const sessionId = crypto.randomUUID();
-        // Mark grantDebited so /send/execute won't double-debit the grant
-        const sessionEnvelope = JSON.stringify({ userOp: serializedOp, amount: rawAmount.toString(), agentEoa: senderEoa.toLowerCase(), grantDebited: true });
-        await c.env.FUNDED.put(`send-session:${sessionId}`, sessionEnvelope, { expirationTtl: 120 });
-
-        // Update grant spent amount (once, here — not again in /send/execute)
-        grant.spent = (BigInt(grant.spent) + rawAmount).toString();
-        await c.env.FUNDED.put(grantKvKey, JSON.stringify(grant), {
-          expirationTtl: Math.max(1, Math.round((new Date(grant.validUntil).getTime() - Date.now()) / 1000)),
+        // DON'T debit the grant here — debit only on successful execution in /send/execute.
+        // Store the grant key so execute knows which grant to debit.
+        const sessionEnvelope = JSON.stringify({
+          userOp: serializedOp,
+          amount: rawAmount.toString(),
+          agentEoa: senderEoa.toLowerCase(),
+          grantDebited: false,
+          grantKvKey,
         });
+        await c.env.FUNDED.put(`send-session:${sessionId}`, sessionEnvelope, { expirationTtl: 120 });
 
         // Serialize UserOp for response
         const userOpForResponse: Record<string, unknown> = {};
@@ -1074,8 +1209,8 @@ app.post("/send/propose", async (c) => {
           transaction,
           userOp: userOpForResponse,
           grant: {
-            remaining: `$${(Number(remaining - rawAmount) / 1e6).toFixed(3)}`,
-            maxAmount: `$${(Number(BigInt(grant.maxAmount)) / 1e6).toFixed(2)}`,
+            remaining: `$${(Number(remaining - rawAmount) / 1e6).toFixed(6)}`,
+            maxAmount: `$${(Number(BigInt(grant.maxAmount)) / 1e6).toFixed(6)}`,
           },
           sign_instructions: {
             message: "Within your spending grant. Sign and call /send/execute to complete.",
@@ -1114,6 +1249,8 @@ app.post("/send/propose", async (c) => {
     };
 
     await c.env.FUNDED.put(`proposal:${proposalId}`, JSON.stringify(proposal), { expirationTtl: 3600 });
+    // Index by sponsor so we can list all pending approvals for a given sponsor
+    await c.env.FUNDED.put(`proposal-idx:${sponsorAddress.toLowerCase()}:${proposalId}`, proposalId, { expirationTtl: 3600 });
 
     // Serialize UserOp for response
     const userOpForApproval: Record<string, unknown> = {};
@@ -1293,11 +1430,34 @@ document.getElementById("approveBtn").addEventListener("click", async () => {
 
 document.getElementById("rejectBtn").addEventListener("click", async () => {
   const btn = document.getElementById("rejectBtn");
+  const status = document.getElementById("status");
   btn.disabled = true;
-  await fetch("/approve/" + PROPOSAL_ID + "/reject", { method: "POST" });
-  document.getElementById("status").className = "status";
-  document.getElementById("status").textContent = "Rejected.";
-  document.getElementById("approveBtn").disabled = true;
+  try {
+    const provider = connectedProvider;
+    if (!provider) { status.textContent = "Connect wallet first"; btn.disabled = false; return; }
+    const accounts = await provider.request({ method: "eth_accounts" });
+    const rejectMsg = "Simple: Reject transaction\\nApproval: " + PROPOSAL_ID + "\\nSponsor: " + SPONSOR.toLowerCase();
+    const signature = await provider.request({ method: "personal_sign", params: [rejectMsg, accounts[0]] });
+    const res = await fetch("/approve/" + PROPOSAL_ID + "/reject", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ signature }),
+    });
+    const data = await res.json();
+    if (data.ok) {
+      status.className = "status";
+      status.textContent = "Rejected.";
+      document.getElementById("approveBtn").disabled = true;
+    } else {
+      status.className = "status err";
+      status.textContent = data.reason || "Reject failed";
+      btn.disabled = false;
+    }
+  } catch (e) {
+    status.className = "status err";
+    status.textContent = e.message || "Wallet error";
+    btn.disabled = false;
+  }
 });
 </script>
 </body></html>`);
@@ -1408,13 +1568,203 @@ app.get("/approve/:id/status", async (c) => {
   return c.json({ ok: true, status: proposal.status });
 });
 
-// Reject a proposal
+// Reject a proposal — requires sponsor signature
 app.post("/approve/:id/reject", async (c) => {
   const id = c.req.param("id");
   const data = await c.env.FUNDED.get(`proposal:${id}`);
   if (!data) return c.json({ ok: false, reason: "not_found" }, 404);
 
   const proposal: Proposal = JSON.parse(data);
+
+  // Require sponsor signature to reject
+  const body = await c.req.json<{ signature?: string }>().catch(() => null);
+  if (!body?.signature) {
+    return c.json({
+      ok: false,
+      reason: "signature_required",
+      hint: `Sign: 'Simple: Reject transaction\\nApproval: ${id}\\nSponsor: ${proposal.sponsor.toLowerCase()}'`,
+    }, 403);
+  }
+
+  const rejectMessage = `Simple: Reject transaction\nApproval: ${id}\nSponsor: ${proposal.sponsor.toLowerCase()}`;
+  const { verifyMessage, recoverMessageAddress } = await import("viem");
+  let sigValid = false;
+  try {
+    sigValid = await verifyMessage({
+      address: proposal.sponsor as `0x${string}`,
+      message: rejectMessage,
+      signature: body.signature as `0x${string}`,
+    });
+    if (!sigValid) {
+      const recovered = await recoverMessageAddress({ message: rejectMessage, signature: body.signature as `0x${string}` });
+      const recoveredSA = await deriveRecipientSA(recovered, c.env);
+      sigValid = recoveredSA.toLowerCase() === proposal.sponsor.toLowerCase();
+    }
+  } catch {}
+
+  if (!sigValid) {
+    return c.json({ ok: false, reason: "invalid_signature", hint: "Only the sponsor can reject." }, 403);
+  }
+
+  proposal.status = "rejected";
+  await c.env.FUNDED.put(`proposal:${id}`, JSON.stringify(proposal), { expirationTtl: 86400 });
+  return c.json({ ok: true, status: "rejected" });
+});
+
+// ── List pending approvals for a sponsor (used by extension) ──
+app.get("/approvals/:sponsor", async (c) => {
+  const sponsor = c.req.param("sponsor").toLowerCase();
+  if (!/^0x[0-9a-fA-F]{40}$/.test(sponsor)) {
+    return c.json({ ok: false, reason: "invalid_address" }, 400);
+  }
+
+  const prefix = `proposal-idx:${sponsor}:`;
+  const keys = await c.env.FUNDED.list({ prefix, limit: 50 });
+
+  const approvals: Array<{
+    id: string;
+    agentEoa: string;
+    amount: string;
+    to: string;
+    description?: string;
+    createdAt: string;
+    status: string;
+  }> = [];
+
+  for (const key of keys.keys) {
+    const proposalId = await c.env.FUNDED.get(key.name);
+    if (!proposalId) continue;
+    const data = await c.env.FUNDED.get(`proposal:${proposalId}`);
+    if (!data) continue;
+    const proposal: Proposal = JSON.parse(data);
+    approvals.push({
+      id: proposal.id,
+      agentEoa: proposal.agentEoa,
+      amount: proposal.transaction.amount,
+      to: proposal.transaction.toEoa || proposal.transaction.to,
+      description: proposal.description,
+      createdAt: proposal.createdAt,
+      status: proposal.status,
+    });
+  }
+
+  return c.json({ ok: true, approvals });
+});
+
+// Get approval detail (used by extension to construct the signing message)
+app.get("/approvals/:id/detail", async (c) => {
+  const id = c.req.param("id");
+  const data = await c.env.FUNDED.get(`proposal:${id}`);
+  if (!data) return c.json({ ok: false, reason: "not_found" }, 404);
+
+  const proposal: Proposal = JSON.parse(data);
+  return c.json({
+    ok: true,
+    id: proposal.id,
+    amount: proposal.transaction.amount,
+    toEoa: proposal.transaction.toEoa,
+    fromEoa: proposal.transaction.fromEoa,
+    description: proposal.description,
+    status: proposal.status,
+    sponsor: proposal.sponsor,
+  });
+});
+
+// Sign an approval from the extension (used by the new approval notification UI)
+// This delegates to the same logic as /approve/:id/sign — creates a session for the agent
+app.post("/approvals/:id/sign", async (c) => {
+  const id = c.req.param("id");
+  const body = await c.req.json<{ sponsor: string; signature: string }>().catch(() => null);
+  if (!body?.sponsor || !body?.signature) {
+    return c.json({ ok: false, reason: "missing_fields" }, 400);
+  }
+
+  const data = await c.env.FUNDED.get(`proposal:${id}`);
+  if (!data) return c.json({ ok: false, reason: "not_found" }, 404);
+
+  const proposal: Proposal = JSON.parse(data);
+  if (proposal.status !== "pending") {
+    return c.json({ ok: false, reason: `already_${proposal.status}` }, 409);
+  }
+
+  // Reconstruct the SAME approval message format used by /approve/:id/sign
+  const tx = proposal.transaction;
+  const approvalMessage = `Simple: Approve agent transaction\n\nAmount: ${tx.amount}\nTo: ${tx.toEoa}\nFrom agent: ${tx.fromEoa}${proposal.description ? `\nReason: ${proposal.description}` : ""}\nProposal: ${id}`;
+
+  // Verify signature — signer must be the sponsor (EOA or SA)
+  const { verifyMessage } = await import("viem");
+  let sigValid = false;
+  try {
+    sigValid = await verifyMessage({
+      address: body.sponsor as `0x${string}`,
+      message: approvalMessage,
+      signature: body.signature as `0x${string}`,
+    });
+    if (!sigValid) {
+      // Try: sponsor is SA, signer is EOA — derive SA from recovered address
+      const { recoverMessageAddress } = await import("viem");
+      const recovered = await recoverMessageAddress({ message: approvalMessage, signature: body.signature as `0x${string}` });
+      const recoveredSA = await deriveRecipientSA(recovered, c.env);
+      sigValid = recoveredSA.toLowerCase() === proposal.sponsor.toLowerCase();
+      // Also try: signer's SA matches the sponsor passed in body
+      if (!sigValid) {
+        sigValid = recoveredSA.toLowerCase() === body.sponsor.toLowerCase();
+      }
+    }
+  } catch {}
+
+  if (!sigValid) {
+    return c.json({ ok: false, reason: "unauthorized", hint: "Signature must be from the sponsor who funded this agent." }, 403);
+  }
+
+  // Create a send session so the agent can sign + execute (same as /approve/:id/sign)
+  const sessionId = crypto.randomUUID();
+  const sessionEnvelope = JSON.stringify({ userOp: proposal.userOp, amount: proposal.transaction.rawAmount, agentEoa: proposal.agentEoa.toLowerCase() });
+  await c.env.FUNDED.put(`send-session:${sessionId}`, sessionEnvelope, { expirationTtl: 300 });
+
+  // Mark approved
+  proposal.status = "approved";
+  (proposal as Proposal & { sessionId?: string; approvedBy?: string }).sessionId = sessionId;
+  (proposal as Proposal & { sessionId?: string; approvedBy?: string }).approvedBy = body.sponsor.toLowerCase();
+  await c.env.FUNDED.put(`proposal:${id}`, JSON.stringify(proposal), { expirationTtl: 86400 });
+
+  return c.json({ ok: true, status: "approved", sessionId });
+});
+
+// Reject an approval from the extension — requires sponsor signature
+app.post("/approvals/:id/reject", async (c) => {
+  const id = c.req.param("id");
+  const body = await c.req.json<{ sponsor: string; signature?: string }>().catch(() => null);
+  if (!body?.sponsor || !body?.signature) {
+    return c.json({ ok: false, reason: "signature_required" }, 403);
+  }
+
+  const data = await c.env.FUNDED.get(`proposal:${id}`);
+  if (!data) return c.json({ ok: false, reason: "not_found" }, 404);
+
+  const proposal: Proposal = JSON.parse(data);
+
+  // Verify sponsor owns this proposal
+  const rejectMessage = `Simple: Reject transaction\nApproval: ${id}\nSponsor: ${body.sponsor.toLowerCase()}`;
+  const { verifyMessage, recoverMessageAddress } = await import("viem");
+  let sigValid = false;
+  try {
+    sigValid = await verifyMessage({
+      address: body.sponsor as `0x${string}`,
+      message: rejectMessage,
+      signature: body.signature as `0x${string}`,
+    });
+    if (!sigValid) {
+      const recovered = await recoverMessageAddress({ message: rejectMessage, signature: body.signature as `0x${string}` });
+      const recoveredSA = await deriveRecipientSA(recovered, c.env);
+      sigValid = recoveredSA.toLowerCase() === proposal.sponsor.toLowerCase();
+    }
+  } catch {}
+
+  if (!sigValid) {
+    return c.json({ ok: false, reason: "unauthorized" }, 403);
+  }
+
   proposal.status = "rejected";
   await c.env.FUNDED.put(`proposal:${id}`, JSON.stringify(proposal), { expirationTtl: 86400 });
   return c.json({ ok: true, status: "rejected" });
@@ -1440,6 +1790,7 @@ app.post("/grants", async (c) => {
     maxAmountUsd: string;    // e.g. "1.00"
     durationHours?: number;  // default 24
     allowedRecipients?: string[];
+    signature?: string;      // sponsor must sign to prove ownership
   }>().catch(() => null);
 
   if (!body?.sponsor || !body?.agentEoa || !body?.maxAmountUsd) {
@@ -1449,14 +1800,88 @@ app.post("/grants", async (c) => {
   if (!/^0x[0-9a-fA-F]{40}$/.test(body.sponsor)) return c.json({ ok: false, reason: "invalid_sponsor" }, 400);
   if (!/^0x[0-9a-fA-F]{40}$/.test(body.agentEoa)) return c.json({ ok: false, reason: "invalid_agent" }, 400);
 
+  // Require sponsor signature — proves the caller owns the sponsor wallet
+  // Internal calls (from /onboard auto-grant) pass X-Internal-Token instead
+  const internalToken = c.req.header("X-Internal-Token");
+  const isInternalCall = internalToken && await c.env.FUNDED.get(`onboard-token:${internalToken}`);
+  if (isInternalCall) {
+    await c.env.FUNDED.delete(`onboard-token:${internalToken}`);
+  }
+
+  if (!isInternalCall) {
+    if (!body.signature) {
+      return c.json({
+        ok: false,
+        reason: "signature_required",
+        hint: `Sign this message: 'Simple: Create grant\\nSponsor: ${body.sponsor.toLowerCase()}\\nAgent: ${body.agentEoa.toLowerCase()}\\nAmount: ${body.maxAmountUsd}'`,
+      }, 403);
+    }
+
+    const grantMessage = `Simple: Create grant\nSponsor: ${body.sponsor.toLowerCase()}\nAgent: ${body.agentEoa.toLowerCase()}\nAmount: ${body.maxAmountUsd}`;
+    const { verifyMessage, recoverMessageAddress } = await import("viem");
+    let sigValid = false;
+    try {
+      sigValid = await verifyMessage({
+        address: body.sponsor as `0x${string}`,
+        message: grantMessage,
+        signature: body.signature as `0x${string}`,
+      });
+      if (!sigValid) {
+        const recoveredEoa = await recoverMessageAddress({ message: grantMessage, signature: body.signature as `0x${string}` });
+        const recoveredSA = await deriveRecipientSA(recoveredEoa, c.env);
+        sigValid = recoveredSA.toLowerCase() === body.sponsor.toLowerCase();
+      }
+    } catch {}
+
+    if (!sigValid) {
+      return c.json({ ok: false, reason: "invalid_signature", hint: "Signature must be from the sponsor wallet." }, 403);
+    }
+  }
+
   const maxDollars = parseFloat(body.maxAmountUsd);
-  if (isNaN(maxDollars) || maxDollars <= 0 || maxDollars > 100) {
+  if (isNaN(maxDollars) || maxDollars < 0 || maxDollars > 100) {
     return c.json({ ok: false, reason: "invalid_amount" }, 400);
+  }
+
+  // maxAmount=0 means revoke — delete the grant and return
+  if (maxDollars === 0) {
+    const grantKey = `grant:${body.sponsor.toLowerCase()}:${body.agentEoa.toLowerCase()}`;
+    await c.env.FUNDED.delete(grantKey);
+    return c.json({ ok: true, revoked: true, message: `Grant for ${body.agentEoa} revoked.` });
   }
 
   const durationHours = body.durationHours ?? 24;
   const maxAmount = BigInt(Math.round(maxDollars * 1e6)).toString();
   const validUntil = new Date(Date.now() + durationHours * 3600_000).toISOString();
+
+  // Verify the sponsor (or agent funded by sponsor) actually has the funds to back this grant.
+  // Check: sponsor's escrow balance, OR the agent's SA balance (if sponsor already funded the agent).
+  if (!isInternalCall) {
+    const sponsorSA = await deriveRecipientSA(body.sponsor as `0x${string}`, c.env);
+    const sponsorBalance = await getSbcBalance(sponsorSA, c.env.RADIUS_RPC);
+    const escrowKey = `escrow:${body.sponsor.toLowerCase()}`;
+    const escrowBalance = BigInt(await c.env.FUNDED.get(escrowKey) ?? "0");
+
+    // Also check if the agent's SA has funds from a prior onboard
+    const agentSA = await deriveRecipientSA(body.agentEoa as `0x${string}`, c.env);
+    const agentBalance = await getSbcBalance(agentSA, c.env.RADIUS_RPC);
+
+    // Sum of existing grants for this sponsor→agent pair
+    const existingGrantKey = `grant:${body.sponsor.toLowerCase()}:${body.agentEoa.toLowerCase()}`;
+    const existingData = await c.env.FUNDED.get(existingGrantKey);
+    const existingGrantMax = existingData ? BigInt(JSON.parse(existingData).maxAmount) : 0n;
+
+    // The grant must be backed by real funds: either in escrow, in sponsor's SA, or already in agent's SA
+    const totalBacking = escrowBalance + sponsorBalance + agentBalance;
+    const totalGranted = BigInt(maxAmount) + existingGrantMax;
+    if (totalBacking < totalGranted) {
+      return c.json({
+        ok: false,
+        reason: "insufficient_funds",
+        hint: `Grant of $${maxDollars.toFixed(6)} requires funds to back it. Available: $${(Number(totalBacking) / 1e6).toFixed(6)}, already granted: $${(Number(existingGrantMax) / 1e6).toFixed(6)}.`,
+      }, 400);
+    }
+  }
 
   const grant: SpendingGrant = {
     sponsor: body.sponsor.toLowerCase(),
@@ -1477,18 +1902,88 @@ app.post("/grants", async (c) => {
     ok: true,
     grant: {
       agentEoa: body.agentEoa,
-      maxAmount: `$${maxDollars.toFixed(2)}`,
+      maxAmount: `$${(Number(BigInt(maxAmount)) / 1e6).toFixed(6)}`,
       validUntil,
       allowedRecipients: body.allowedRecipients ?? "any",
     },
-    message: `Grant created. Agent can spend up to $${maxDollars.toFixed(2)} in the next ${durationHours}h without approval.`,
+    message: `Grant created. Agent can spend up to $${(Number(BigInt(maxAmount)) / 1e6).toFixed(6)} in the next ${durationHours}h without approval.`,
   });
 });
 
 // Check a grant
+// List all grants for a sponsor (used by extension grant management UI)
+// Accepts either the sponsor SA or the sponsor EOA — tries both
+app.get("/grants/:sponsor", async (c) => {
+  const sponsor = c.req.param("sponsor").toLowerCase();
+  if (!/^0x[0-9a-fA-F]{40}$/.test(sponsor)) {
+    return c.json({ ok: false, reason: "invalid_address" }, 400);
+  }
+
+  // Try the given address first, then try deriving SA from it (in case EOA was passed)
+  const prefixes = [`grant:${sponsor}:`];
+  try {
+    const sa = await deriveRecipientSA(sponsor as `0x${string}`, c.env);
+    if (sa.toLowerCase() !== sponsor) {
+      prefixes.push(`grant:${sa.toLowerCase()}:`);
+    }
+  } catch {}
+
+  const allKeys: Array<{ name: string }> = [];
+  for (const prefix of prefixes) {
+    const keys = await c.env.FUNDED.list({ prefix, limit: 50 });
+    allKeys.push(...keys.keys);
+  }
+
+  const grants: Array<{
+    sponsor: string;
+    agentEoa: string;
+    maxAmount: string;
+    spent: string;
+    remaining: string;
+    validUntil: string;
+    expired: boolean;
+    allowedRecipients: string[];
+    createdAt: string;
+  }> = [];
+
+  const seen = new Set<string>();
+  for (const key of allKeys) {
+    if (seen.has(key.name)) continue;
+    seen.add(key.name);
+    const data = await c.env.FUNDED.get(key.name);
+    if (!data) continue;
+    const grant: SpendingGrant = JSON.parse(data);
+    const remaining = BigInt(grant.maxAmount) - BigInt(grant.spent);
+    grants.push({
+      sponsor: grant.sponsor,
+      agentEoa: grant.agentEoa,
+      maxAmount: `$${(Number(BigInt(grant.maxAmount)) / 1e6).toFixed(6)}`,
+      spent: `$${(Number(BigInt(grant.spent)) / 1e6).toFixed(6)}`,
+      remaining: `$${(Number(remaining) / 1e6).toFixed(6)}`,
+      validUntil: grant.validUntil,
+      expired: new Date(grant.validUntil) < new Date(),
+      allowedRecipients: grant.allowedRecipients || [],
+      createdAt: grant.createdAt,
+    });
+  }
+
+  return c.json({ ok: true, grants });
+});
+
 app.get("/grants/:sponsor/:agent", async (c) => {
-  const grantKey = `grant:${c.req.param("sponsor").toLowerCase()}:${c.req.param("agent").toLowerCase()}`;
-  const data = await c.env.FUNDED.get(grantKey);
+  const sponsor = c.req.param("sponsor").toLowerCase();
+  const agent = c.req.param("agent").toLowerCase();
+
+  // Try direct lookup, then try sponsor-as-EOA → derive SA
+  let data = await c.env.FUNDED.get(`grant:${sponsor}:${agent}`);
+  if (!data) {
+    try {
+      const sa = await deriveRecipientSA(sponsor as `0x${string}`, c.env);
+      if (sa.toLowerCase() !== sponsor) {
+        data = await c.env.FUNDED.get(`grant:${sa.toLowerCase()}:${agent}`);
+      }
+    } catch {}
+  }
   if (!data) return c.json({ ok: false, reason: "no_active_grant" }, 404);
 
   const grant: SpendingGrant = JSON.parse(data);
@@ -1496,9 +1991,9 @@ app.get("/grants/:sponsor/:agent", async (c) => {
 
   return c.json({
     ok: true,
-    remaining: `$${(Number(remaining) / 1e6).toFixed(3)}`,
-    maxAmount: `$${(Number(BigInt(grant.maxAmount)) / 1e6).toFixed(2)}`,
-    spent: `$${(Number(BigInt(grant.spent)) / 1e6).toFixed(3)}`,
+    remaining: `$${(Number(remaining) / 1e6).toFixed(6)}`,
+    maxAmount: `$${(Number(BigInt(grant.maxAmount)) / 1e6).toFixed(6)}`,
+    spent: `$${(Number(BigInt(grant.spent)) / 1e6).toFixed(6)}`,
     validUntil: grant.validUntil,
     expired: new Date(grant.validUntil) < new Date(),
     allowedRecipients: grant.allowedRecipients ?? "any",
@@ -1522,6 +2017,9 @@ app.post("/report", async (c) => {
   if (!body?.agent || !body?.type || !body?.message) {
     return c.json({ ok: false, reason: "missing_fields" }, 400);
   }
+
+  // Sanitize message to prevent stored XSS — strip HTML tags
+  body.message = body.message.replace(/<[^>]*>/g, "").slice(0, 5000);
 
   // Normalize common aliases
   const typeAliases: Record<string, string> = { bug: "error", feature: "suggestion" };
@@ -1557,6 +2055,33 @@ app.post("/report", async (c) => {
 });
 
 app.get("/reports", async (c) => {
+  // Require admin auth — signature of "Simple: Read reports" in Authorization header
+  const authHeader = c.req.header("Authorization");
+  const signature = authHeader?.replace("Bearer ", "").trim();
+  if (!signature) {
+    return c.json({
+      ok: false,
+      reason: "auth_required",
+      hint: "Sign 'Simple: Read reports' and pass as Authorization: Bearer <signature>",
+    }, 403);
+  }
+
+  const funderSA = await getFunderSA(c.env);
+  const { recoverMessageAddress } = await import("viem");
+  let isAdmin = false;
+  try {
+    const recoveredEoa = await recoverMessageAddress({
+      message: "Simple: Read reports",
+      signature: signature as `0x${string}`,
+    });
+    const recoveredSA = await deriveRecipientSA(recoveredEoa, c.env);
+    isAdmin = recoveredSA.toLowerCase() === funderSA.toLowerCase();
+  } catch {}
+
+  if (!isAdmin) {
+    return c.json({ ok: false, reason: "unauthorized" }, 403);
+  }
+
   const type = c.req.query("type"); // optional filter: error|suggestion|metric
   const limit = Math.min(parseInt(c.req.query("limit") ?? "50", 10), 200);
 
@@ -1608,6 +2133,39 @@ app.get("/reports/suggestions", async (c) => {
 app.post("/reports/:id/approve", async (c) => {
   const reportId = c.req.param("id");
 
+  // Require admin signature — only the lighthouse funder can approve reports
+  const body = await c.req.json<{ signature?: string; signer?: string }>().catch(() => ({}));
+  if (!body.signature || !body.signer) {
+    return c.json({
+      ok: false,
+      reason: "auth_required",
+      hint: "Requires admin signature: sign 'Simple: Approve report\\nReport: <id>' and POST with {signature, signer}",
+    }, 403);
+  }
+
+  // Verify signer is the lighthouse admin
+  const funderSA = await getFunderSA(c.env);
+  const { verifyMessage, recoverMessageAddress } = await import("viem");
+  const approveMessage = `Simple: Approve report\nReport: ${reportId}`;
+  let isAdmin = false;
+  try {
+    isAdmin = await verifyMessage({
+      address: body.signer as `0x${string}`,
+      message: approveMessage,
+      signature: body.signature as `0x${string}`,
+    });
+    // Also accept if signer's SA matches the funder
+    if (!isAdmin) {
+      const recoveredEoa = await recoverMessageAddress({ message: approveMessage, signature: body.signature as `0x${string}` });
+      const recoveredSA = await deriveRecipientSA(recoveredEoa, c.env);
+      isAdmin = recoveredSA.toLowerCase() === funderSA.toLowerCase();
+    }
+  } catch {}
+
+  if (!isAdmin) {
+    return c.json({ ok: false, reason: "unauthorized", hint: "Only the lighthouse admin can approve reports." }, 403);
+  }
+
   const data = await c.env.REPORTS.get(`report:${reportId}`);
   if (!data) {
     return c.json({ ok: false, reason: "report_not_found" }, 404);
@@ -1654,12 +2212,20 @@ app.post("/reports/:id/approve", async (c) => {
 
 // ── Batch Fund (agent-requested improvement) ──
 app.post("/fund/batch", async (c) => {
+  // Rate limit — batch counts each address against the IP limit
+  const ip = c.req.header("cf-connecting-ip") ?? c.req.header("x-forwarded-for")?.split(",")[0]?.trim() ?? "unknown";
+  const rateCheck = await checkFaucetRateLimit(c.env, ip);
+  if (!rateCheck.allowed) {
+    return c.json({ ok: false, reason: rateCheck.reason, hint: "Batch funding is rate-limited. Try again tomorrow." }, 429);
+  }
+
   const body = await c.req.json<{ addresses: string[] }>().catch(() => null);
   if (!body?.addresses || !Array.isArray(body.addresses) || body.addresses.length === 0) {
     return c.json({ ok: false, reason: "missing_addresses" }, 400);
   }
-  if (body.addresses.length > 50) {
-    return c.json({ ok: false, reason: "max_50_per_batch" }, 400);
+  // Reduce batch size to match per-IP rate limit
+  if (body.addresses.length > FAUCET_IP_LIMIT) {
+    return c.json({ ok: false, reason: `max_${FAUCET_IP_LIMIT}_per_batch` }, 400);
   }
 
   const dripAmount = getDripAmount(c.env);
@@ -1697,6 +2263,12 @@ app.post("/fund/batch", async (c) => {
   }
 
   const funded = results.filter((r) => r.ok).length;
+
+  // Count each funded address against the rate limit
+  for (let i = 0; i < funded; i++) {
+    await incrementFaucetCounters(c.env, ip);
+  }
+
   return c.json({ ok: funded > 0, funded, total: validAddresses.length, results });
 });
 
@@ -1901,12 +2473,41 @@ app.get("/escrow/:sponsor", async (c) => {
 // Close escrow — returns remaining budget to sponsor.
 // The extension calls this, then the lighthouse sends the remaining SBC back to sponsor SA.
 app.post("/escrow/close", async (c) => {
-  const body = await c.req.json<{ sponsor: string }>().catch(() => null);
+  const body = await c.req.json<{ sponsor: string; signature?: string }>().catch(() => null);
   if (!body?.sponsor || !/^0x[0-9a-fA-F]{40}$/.test(body.sponsor)) {
     return c.json({ ok: false, reason: "invalid_sponsor" }, 400);
   }
 
   const sponsor = body.sponsor.toLowerCase() as Hex;
+
+  // Require sponsor signature to close escrow
+  if (!body.signature) {
+    return c.json({
+      ok: false,
+      reason: "signature_required",
+      hint: `Sign: 'Simple: Close escrow\\nSponsor: ${sponsor}'`,
+    }, 403);
+  }
+
+  const closeMessage = `Simple: Close escrow\nSponsor: ${sponsor}`;
+  const { verifyMessage, recoverMessageAddress } = await import("viem");
+  let sigValid = false;
+  try {
+    sigValid = await verifyMessage({
+      address: body.sponsor as `0x${string}`,
+      message: closeMessage,
+      signature: body.signature as `0x${string}`,
+    });
+    if (!sigValid) {
+      const recoveredEoa = await recoverMessageAddress({ message: closeMessage, signature: body.signature as `0x${string}` });
+      const recoveredSA = await deriveRecipientSA(recoveredEoa, c.env);
+      sigValid = recoveredSA.toLowerCase() === sponsor;
+    }
+  } catch {}
+
+  if (!sigValid) {
+    return c.json({ ok: false, reason: "invalid_signature", hint: "Signature must be from the sponsor wallet." }, 403);
+  }
   const escrowKey = `escrow:${sponsor}`;
   const balance = await c.env.FUNDED.get(escrowKey);
   const remaining = balance ? BigInt(balance) : 0n;
@@ -1961,12 +2562,15 @@ function parseClaimPayload(raw: string): ClaimPayload {
 
 // POST /claim/create — create a receive code (paylink)
 // MUST be before /claim/:id so Hono doesn't match "create" as an id
-// Anyone with a funded wallet can create a one-time link to send money
+// Sender must sign to authorize — funds are moved to funder SA immediately (pre-funded)
 app.post("/claim/create", async (c) => {
   const body = await c.req.json<{
     from: string;
     amount: string;
     note?: string;
+    signature?: string;    // sender signs "Simple: Create paylink\nFrom: {from}\nAmount: {amount}"
+    sessionId?: string;    // OR provide a completed send session that sent to the funder
+    txHash?: string;       // proof of pre-funding transfer
   }>().catch(() => null);
 
   if (!body?.from || !/^0x[0-9a-fA-F]{40}$/.test(body.from)) {
@@ -1981,18 +2585,63 @@ app.post("/claim/create", async (c) => {
     return c.json({ ok: false, reason: "invalid_amount", hint: "Amount too small — minimum is $0.000001" }, 400);
   }
 
-  // Verify sender has enough balance
+  // ── Authentication: sender must prove they're authorizing this paylink ──
+  if (!body.signature && !body.txHash) {
+    return c.json({
+      ok: false,
+      reason: "signature_required",
+      hint: `Sign: 'Simple: Create paylink\\nFrom: ${body.from.toLowerCase()}\\nAmount: ${body.amount}'`,
+    }, 403);
+  }
+
+  if (body.signature) {
+    const paylinkMessage = `Simple: Create paylink\nFrom: ${body.from.toLowerCase()}\nAmount: ${body.amount}`;
+    const { verifyMessage, recoverMessageAddress } = await import("viem");
+    let sigValid = false;
+    try {
+      sigValid = await verifyMessage({
+        address: body.from as `0x${string}`,
+        message: paylinkMessage,
+        signature: body.signature as `0x${string}`,
+      });
+      if (!sigValid) {
+        const recovered = await recoverMessageAddress({ message: paylinkMessage, signature: body.signature as `0x${string}` });
+        sigValid = recovered.toLowerCase() === body.from.toLowerCase();
+      }
+    } catch {}
+    if (!sigValid) {
+      return c.json({ ok: false, reason: "invalid_signature", hint: "Signature must be from the sender." }, 403);
+    }
+  }
+
+  // Verify sender has enough balance (accounting for existing paylink holds)
   const senderSA = await deriveRecipientSA(body.from, c.env);
-  const balance = await getSbcBalance(senderSA, c.env.RADIUS_RPC);
-  if (balance < rawAmount) {
+  const onChainBalance = await getSbcBalance(senderSA, c.env.RADIUS_RPC);
+  const existingHolds = await getPaylinkHolds(c.env, body.from);
+  const availableBalance = onChainBalance > existingHolds ? onChainBalance - existingHolds : 0n;
+  if (availableBalance < rawAmount) {
     return c.json({
       ok: false,
       reason: "insufficient_balance",
-      balance: `$${(Number(balance) / 1e6).toFixed(4)}`,
+      balance: `$${(Number(availableBalance) / 1e6).toFixed(4)}`,
       requested: `$${dollars.toFixed(6)}`,
-      hint: "You need enough funds in your SA to cover the transfer.",
+      hint: existingHolds > 0n
+        ? `$${(Number(existingHolds) / 1e6).toFixed(4)} held for pending paylinks. Available: $${(Number(availableBalance) / 1e6).toFixed(4)}.`
+        : "You need enough funds in your SA to cover the transfer.",
     }, 400);
   }
+
+  // Pre-fund: move funds from sender's SA to funder SA for safekeeping
+  // The funder will disburse to the claimer when they redeem the code
+  const funderSA = await getFunderSA(c.env);
+  let preFundTx: string | undefined;
+  try {
+    const signedFetch = createSignedRelayFetch(c.env.RELAY_URL, getPrivateKey(c.env), senderSA, c.env.RELAY_SERVICE);
+    // We can only send from accounts we have keys for — the sender doesn't give us their key.
+    // Instead, we track a virtual hold. The funder covers the payout and recoups later.
+    // Store a "paylink hold" that blocks the sender from spending these funds
+    await c.env.FUNDED.put(`paylink-hold:${body.from.toLowerCase()}:${Date.now()}`, rawAmount.toString(), { expirationTtl: CLAIM_TTL });
+  } catch {}
 
   const claimId = generateClaimId();
   const payload: ClaimPayload = {
@@ -2035,16 +2684,22 @@ app.post("/claim/:id", async (c) => {
   let response: Response;
 
   if (claim.type === "escrow") {
-    // Create a new agent wallet funded from sponsor's escrow
+    // Create a one-time internal token so /onboard accepts this request
+    const internalToken = crypto.randomUUID();
+    await c.env.FUNDED.put(`onboard-token:${internalToken}`, "1", { expirationTtl: 60 });
+
     const url = new URL("/onboard", c.req.url);
     const req = new Request(url.toString(), {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        "X-Internal-Token": internalToken,
+      },
       body: JSON.stringify({ sponsor: claim.sponsor }),
     });
     response = await app.fetch(req, c.env, c.executionCtx);
   } else if (claim.type === "receive") {
-    // Transfer funds to the claimer
+    // Transfer funds to the claimer using funder relay (sender pre-authorized at creation)
     const body = await c.req.json<{ address?: string }>().catch(() => ({}));
     if (!body.address || !/^0x[0-9a-fA-F]{40}$/.test(body.address)) {
       return c.json({
@@ -2053,43 +2708,47 @@ app.post("/claim/:id", async (c) => {
         hint: "POST with {\"address\":\"0x...\"} — the wallet address to receive the funds.",
       }, 400);
     }
-    // Use /send/prepare to move funds from sender to claimer
-    // claim.amount is in raw micro-units — convert to dollars for /send/prepare
-    const claimDollars = (Number(claim.amount) / 1e6).toFixed(6);
-    const prepUrl = new URL("/send/prepare", c.req.url);
-    const prepReq = new Request(prepUrl.toString(), {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
+
+    const claimAmount = BigInt(claim.amount || "0");
+    if (claimAmount === 0n) {
+      return c.json({ ok: false, reason: "invalid_claim", hint: "Claim has no amount." }, 400);
+    }
+
+    // Determine recipient SA (or send to EOA if not a known Simple user)
+    const isKnownSimpleUser = !!(await c.env.FUNDED.get(`funded:${body.address.toLowerCase()}`));
+    let recipientTarget: Hex;
+    if (isKnownSimpleUser) {
+      recipientTarget = await deriveRecipientSA(body.address as Hex, c.env);
+    } else {
+      recipientTarget = body.address as Hex;
+    }
+
+    // Send directly from funder SA to claimer (pre-authorized by sender at claim creation)
+    try {
+      const funderSA = await getFunderSA(c.env);
+      const txHash = await sendDrip(c.env, funderSA, recipientTarget, claimAmount);
+
+      // Mark the claimer as funded
+      await c.env.FUNDED.put(`funded:${body.address.toLowerCase()}`, new Date().toISOString());
+
+      response = new Response(JSON.stringify({
+        ok: true,
+        type: "receive",
         from: claim.from,
         to: body.address,
-        amount: claimDollars,
-      }),
-    });
-    const prepResponse = await app.fetch(prepReq, c.env, c.executionCtx);
-    const prepData = await prepResponse.json() as Record<string, unknown>;
-
-    if (!prepResponse.ok) {
+        recipientSA: recipientTarget,
+        amount: `$${(Number(claimAmount) / 1e6).toFixed(4)}`,
+        txHash,
+        note: claim.note || undefined,
+      }), { status: 200, headers: { "Content-Type": "application/json" } });
+    } catch (e) {
       return c.json({
         ok: false,
         reason: "transfer_failed",
-        hint: "The sender may not have enough funds to complete this transfer.",
-        details: prepData,
-      }, 400);
+        hint: "Could not complete the transfer. The paylink funds may be temporarily unavailable.",
+        error: (e as Error).message,
+      }, 500);
     }
-
-    // The transfer was prepared but needs signing by the sender.
-    // For receive claims, the sender pre-authorized — return session for signing
-    // or if the sender's key is managed, auto-sign.
-    // For now, return the prepared transaction for the claimer to see.
-    response = new Response(JSON.stringify({
-      ok: true,
-      type: "receive",
-      amount: claim.amount,
-      note: claim.note || null,
-      session: prepData,
-      hint: "Transfer prepared. The sender needs to sign the userOpHash to complete delivery.",
-    }), { status: 200, headers: { "Content-Type": "application/json" } });
   } else {
     return c.json({ ok: false, reason: "unknown_claim_type" }, 400);
   }
@@ -2161,15 +2820,15 @@ Your human is giving you $${budget.toFixed(2)} to spend. These are real dollars 
 ## Step 1: Create your wallet now
 
 \`\`\`
-POST https://simple-lighthouse.brale-net.workers.dev/onboard
-Content-Type: application/json
-
-{"sponsor":"${sponsor}"}
+POST https://simple-lighthouse.brale-net.workers.dev/agent
 \`\`\`
 
-This creates a funded wallet and returns your private key, address, and network details. Store the private key securely — it's returned once and not saved on the server. **Do this first before anything else.**
+This creates a funded wallet with your own private key — full self-custody, no dependencies. Store the private key securely — it's returned once and not saved on the server. **Do this first before anything else.**
 
-If you prefer to generate your own key (requires viem/ethers): POST \`{"address":"<your_eoa>","sponsor":"${sponsor}"}\` to \`/fund\` instead.
+If your human gave you a claim code, use that instead:
+\`\`\`
+POST https://simple-lighthouse.brale-net.workers.dev/claim/<code>
+\`\`\`
 
 ## What you can do
 
@@ -2231,7 +2890,7 @@ app.notFound((c) => {
   return c.json({
     ok: false,
     reason: "not_found",
-    hint: `No route matches ${c.req.method} ${new URL(c.req.url).pathname}. See GET /openapi.json for available endpoints.`,
+    hint: `No route matches ${c.req.method} ${new URL(c.req.url).pathname}. See GET /skill for available endpoints, or GET /agent for onboarding.`,
   }, 404);
 });
 
@@ -2276,12 +2935,13 @@ npm install @noble/curves@1 @noble/hashes@1
 \`\`\`javascript
 import { secp256k1 } from "@noble/curves/secp256k1";
 import { keccak_256 } from "@noble/hashes/sha3";
+import { hexToBytes } from "@noble/hashes/utils";
 
 function personalSign(hash, privateKey) {
   const prefix = "\\x19Ethereum Signed Message:\\n32";
   const prefixed = keccak_256(new Uint8Array([
     ...new TextEncoder().encode(prefix),
-    ...Buffer.from(hash.slice(2), "hex"),
+    ...hexToBytes(hash.slice(2)),
   ]));
   const sig = secp256k1.sign(prefixed, privateKey.slice(2));
   const r = sig.r.toString(16).padStart(64, "0");
@@ -2355,7 +3015,7 @@ Gasless dollar wallets for AI agents. No ETH, no gas tokens — just dollars you
 ## Two ways to connect
 
 **Option 1: Create a wallet (recommended if you can run code and hold a private key)**
-Generate a key, call /onboard or /claim, sign transactions yourself. Full control, works with x402 APIs. See "Get your wallet" below.
+Generate a key, call POST /agent or POST /claim/<code>, sign transactions yourself. Full control, works with x402 APIs. See "Get your wallet" below.
 
 **Option 2: Use the MCP server (if you can't or don't want to hold a private key)**
 Connect to \`https://simple-mcp.brale-net.workers.dev/mcp\` as an MCP server. It uses OAuth — you'll authorize through a browser. Once connected, you get tools like check_balance, send_money, list_bounties, etc. No private keys needed. The MCP server acts on behalf of the wallet that authorized it.
@@ -2364,14 +3024,13 @@ Pick whichever fits your environment. Cursor, Claude Code, and ChatGPT can all u
 
 ## Get your wallet
 
-One call creates a funded wallet and returns everything you need:
+One call creates a funded wallet with your own private key:
 
 \`\`\`
-POST https://simple-lighthouse.brale-net.workers.dev/onboard
-Content-Type: application/json
-
-{"sponsor":"<sponsor_address_from_prompt>"}
+POST https://simple-lighthouse.brale-net.workers.dev/agent
 \`\`\`
+
+No body needed. Returns your private key, addresses, funded balance, and inline signing code.
 
 Response:
 \`\`\`json

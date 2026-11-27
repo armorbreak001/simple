@@ -306,18 +306,18 @@ describe("Lighthouse /escrow", () => {
     const statusReq = new Request(`http://localhost/escrow/${SPONSOR}`);
     const statusRes = await app.fetch(statusReq, env as never);
     const status = await statusRes.json() as { budget: string };
-    // Default drip is 110000 ($0.11), so $1.00 - $0.11 = $0.89
+    // Default drip is 10000 ($0.01), so $1.00 - $0.01 = $0.99
     expect(Number(status.budget)).toBeLessThan(1000000);
   });
 
   it("rejects funding when sponsor budget is exhausted", async () => {
     const env = makeEnv();
 
-    // Create escrow with just $0.01 (10000 units) — below the drip amount
+    // Create escrow with just $0.001 (1000 units) — below the drip amount ($0.01)
     let req = new Request("http://localhost/escrow", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ sponsor: SPONSOR, amount: "10000", signature: "0xmocksig" }),
+      body: JSON.stringify({ sponsor: SPONSOR, amount: "1000", signature: "0xmocksig" }),
     });
     await app.fetch(req, env as never);
 
@@ -344,11 +344,11 @@ describe("Lighthouse /escrow", () => {
     });
     await app.fetch(req, env as never);
 
-    // Close escrow
+    // Close escrow (now requires signature)
     req = new Request("http://localhost/escrow/close", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ sponsor: SPONSOR }),
+      body: JSON.stringify({ sponsor: SPONSOR, signature: "0xmocksig" }),
     });
     const res = await app.fetch(req, env as never);
     expect(res.status).toBe(200);
@@ -362,7 +362,7 @@ describe("Lighthouse /escrow", () => {
     const req = new Request("http://localhost/escrow/close", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ sponsor: SPONSOR }),
+      body: JSON.stringify({ sponsor: SPONSOR, signature: "0xmocksig" }),
     });
     const res = await app.fetch(req, makeEnv() as never);
     expect(res.status).toBe(200);

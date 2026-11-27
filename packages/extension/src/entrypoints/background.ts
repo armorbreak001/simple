@@ -40,6 +40,13 @@ import {
   handleFundAgentBudget as _fundBudget,
   handleGetAgentBudget as _getBudget,
   handleCloseAgentBudget as _closeBudget,
+  handleGetGrants as _getGrants,
+  handleCreateGrant as _createGrant,
+  handleRevokeGrant as _revokeGrant,
+  handleCreatePaylink as _createPaylink,
+  handleGetApprovals as _getApprovals,
+  handleSignApproval as _signApproval,
+  handleRejectApproval as _rejectApproval,
   type BudgetDeps,
 } from "../lib/budget-handlers";
 
@@ -175,6 +182,51 @@ export default defineBackground(() => {
 
       case "CLOSE_AGENT_BUDGET":
         handleCloseAgentBudget().then(sendResponse).catch((e: Error) =>
+          sendResponse({ ok: false, error: e.message }),
+        );
+        return true;
+
+      // ── Grant management ──
+      case "GET_GRANTS":
+        handleGetGrants().then(sendResponse);
+        return true;
+
+      case "CREATE_GRANT":
+        handleCreateGrant(
+          msg.agentEoa as string,
+          msg.maxAmountUsd as string,
+          (msg.durationHours as number) ?? 24,
+        ).then(sendResponse).catch((e: Error) =>
+          sendResponse({ ok: false, error: e.message }),
+        );
+        return true;
+
+      case "REVOKE_GRANT":
+        handleRevokeGrant(msg.agentEoa as string).then(sendResponse).catch((e: Error) =>
+          sendResponse({ ok: false, error: e.message }),
+        );
+        return true;
+
+      // ── Paylinks ──
+      case "CREATE_PAYLINK":
+        handleCreatePaylink(msg.amount as string, (msg.note as string) ?? "").then(sendResponse).catch((e: Error) =>
+          sendResponse({ ok: false, error: e.message }),
+        );
+        return true;
+
+      // ── Approvals ──
+      case "GET_APPROVALS":
+        handleGetApprovals().then(sendResponse);
+        return true;
+
+      case "SIGN_APPROVAL":
+        handleSignApproval(msg.approvalId as string).then(sendResponse).catch((e: Error) =>
+          sendResponse({ ok: false, error: e.message }),
+        );
+        return true;
+
+      case "REJECT_APPROVAL":
+        handleRejectApproval(msg.approvalId as string).then(sendResponse).catch((e: Error) =>
           sendResponse({ ok: false, error: e.message }),
         );
         return true;
@@ -835,6 +887,37 @@ async function handleGetAgentBudget() {
 
 async function handleCloseAgentBudget() {
   return _closeBudget(budgetDeps());
+}
+
+// ── Grant management ──
+async function handleGetGrants() {
+  return _getGrants(budgetDeps());
+}
+
+async function handleCreateGrant(agentEoa: string, maxAmountUsd: string, durationHours: number) {
+  return _createGrant(agentEoa, maxAmountUsd, durationHours, budgetDeps());
+}
+
+async function handleRevokeGrant(agentEoa: string) {
+  return _revokeGrant(agentEoa, budgetDeps());
+}
+
+// ── Paylinks ──
+async function handleCreatePaylink(amount: string, note: string) {
+  return _createPaylink(amount, note, budgetDeps());
+}
+
+// ── Approvals ──
+async function handleGetApprovals() {
+  return _getApprovals(budgetDeps());
+}
+
+async function handleSignApproval(approvalId: string) {
+  return _signApproval(approvalId, budgetDeps());
+}
+
+async function handleRejectApproval(approvalId: string) {
+  return _rejectApproval(approvalId, budgetDeps());
 }
 
 // ── dApp provider (EIP-6963 / EIP-1193) ──

@@ -60,7 +60,7 @@ const oauthServer = new OAuthResourceServer<Env, AuthProps>({
     resource: "https://simple-mcp.brale-net.workers.dev/mcp",
     authorization_servers: ["https://simple-auth.brale-net.workers.dev"],
   },
-  requiredScopes: ["mcp:read"],
+  requiredScopes: ["mcp:read", "mcp:send", "mcp:admin"],
   validateToken: (env) => env.AUTH_SERVER.validateToken,
   handler: {
     async fetch(

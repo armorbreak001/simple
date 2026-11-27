@@ -54,17 +54,17 @@ Then load in Chrome:
 
 ## Status
 
-**v0.7.0 — Propose/approve, spending grants, sponsor-signed authorization.**
+**v0.8.0 — Security hardened, grant system rebuilt, extension feature-complete.**
 
-Agents propose transactions. Sponsors approve with real wallet signatures. The full spending authorization chain is cryptographically verified:
+Five security vulnerabilities closed in one pass: faucet rate limiting (3/IP/day), paylink hold enforcement, grant deposit verification, authenticated proposal rejection, and admin-only reports. The grant system now correctly tracks spend at execute-time (not proposal-time), discovers grants without escrow relationships, and supports revocation from the extension UI.
 
-- **Sponsor funds escrow** — sends SBC on-chain + signs authorization message with their wallet
-- **Agent onboards** — gets $0.01 seed from lighthouse + sponsor's full budget sent to wallet upfront
-- **Agent spends freely** — within the grant, transactions auto-approve via `/send/propose`
-- **Over-grant spending** — agent shares an approve URL, sponsor signs with their wallet, signature verified on-chain
-- **Approval page** — EIP-6963 wallet discovery, Simple design system (white bg, system font, green accent)
+- **Faucet protected** — rate-limited per IP and globally, drip amount locked at $0.01
+- **Grants work end-to-end** — create → propose (auto-approved) → execute → spend tracked → over-grant → approval flow
+- **Extension feature-complete** — grant management (view/create/revoke), paylink creation, approval notifications with approve/reject
+- **Sponsor controls** — revoke grants, approve/reject transactions, all signature-verified
+- **Agent experience** — portable signing code, correct 404 hints, accurate balance notes
 
-166 tests passing. Gasless settlement working on mainnet.
+38 tests passing (20 lighthouse + 18 agent). Gasless settlement working on mainnet.
 
 See `BRAIN.md` for everything we've learned and `CHANGELOG.md` for what's changed.
 
@@ -162,3 +162,18 @@ Supported methods: `eth_requestAccounts`, `eth_accounts`, `eth_chainId`, `person
 - Calldata inspection: relay validates every UserOp against an allowlist of selectors and target contracts
 - Auth headers (address + timestamp + signature) on every relay request
 - dApp provider requires explicit user approval for connect and signing — no auto-approve
+
+### v0.8.0 security controls
+
+| Endpoint | Protection |
+|----------|-----------|
+| `POST /agent`, `/fund`, `/fund/batch` | IP rate limit (3/day) + global cap (500/day) |
+| `POST /grants` | Sponsor signature + deposit verification |
+| `POST /approve/:id/reject` | Sponsor signature required |
+| `POST /approvals/:id/reject` | Sponsor signature required |
+| `POST /reports/:id/approve` | Admin signature required |
+| `GET /reports` | Admin signature in Authorization header |
+| `POST /onboard` | Internal token only (from claim codes) |
+| `POST /escrow/close` | Sponsor signature required |
+| `POST /claim/create` | Sender signature + balance hold enforcement |
+| XSS in reports | HTML tags stripped, messages capped at 5000 chars |

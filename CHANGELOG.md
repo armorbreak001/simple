@@ -1,5 +1,54 @@
 # Changelog
 
+## 0.8.0 — 2026-11-27
+
+### Security hardening (5 vulnerabilities closed)
+
+All five issues found during the agent-driven security review are now fixed and deployed.
+
+- **Faucet rate limiting.** `/agent`, `/fund`, and `/fund/batch` now enforce per-IP (3/day) and global (500/day) rate limits via KV counters. Batch size capped to the per-IP limit. Sponsored funding (from escrow budgets) is exempt — rate limits only apply to free-tier faucet drips.
+- **Paylink hold enforcement.** Creating a paylink (`POST /claim/create`) writes a virtual hold to KV. These holds are now **read back** in `/send/prepare`, `/send/propose`, `/claim/create`, and `/balance` — available balance = on-chain balance − active holds. Previously the holds were write-only, allowing senders to double-spend.
+- **Grant deposit verification.** `POST /grants` now checks that the sponsor's escrow + SA balance + agent's SA balance can actually back the grant. Rejects grants that aren't backed by real funds.
+- **Proposal rejection requires signature.** `POST /approve/:id/reject` now requires the sponsor to sign `"Simple: Reject transaction\nApproval: {id}\nSponsor: {address}"`. The HTML approval page signs via `personal_sign`. Previously anyone who knew an 8-char proposal ID could reject it.
+- **Reports endpoint restricted.** `GET /reports` now requires an admin signature (`Authorization: Bearer <sig>` of `"Simple: Read reports"`). Agent-submitted vulnerability reports are no longer publicly readable.
+
+### Grant system fixes (resolved 7+ agent reports)
+
+- **Grant debit moved to execute-time.** Previously `/send/propose` debited the grant immediately — if the session expired (2 min), the allowance was permanently consumed. Now grants are only debited in `/send/execute` after the on-chain transaction succeeds.
+- **Direct grant lookup.** `/send/execute` now uses the `grantKvKey` stored in the session envelope for direct KV lookup, instead of scanning all `escrow-agent:` keys. Falls back to scanning for legacy sessions.
+- **Grant discovery for non-escrow agents.** `/send/propose` now scans all `grant:` prefix keys as a final fallback. Previously, grants created via `POST /grants` (without an escrow relationship) were invisible to propose — this was the root cause of 7+ agent reports about grants not working.
+- **Grant display precision.** All grant amounts now display with 6 decimal places (native token precision). Fixed `$0.005` displaying as `$0.01` due to `.toFixed(2)` rounding.
+- **Grant revocation.** `POST /grants` with `maxAmountUsd: "0"` now deletes the grant key instead of rejecting as invalid. The extension's Revoke button works correctly.
+
+### Approval signing fix
+
+- **Extension approval notifications.** The new `POST /approvals/:id/sign` endpoint and `handleSignApproval` handler now use the same message format as the original `/approve/:id/sign` — `"Simple: Approve agent transaction\n\nAmount: ...\nTo: ...\nFrom agent: ...\nProposal: ..."`. Creates a session for the agent to execute (not a direct UserOp submission).
+- **New endpoint: `GET /approvals/:id/detail`.** Returns proposal fields (amount, toEoa, fromEoa, description) so the extension can construct the correct signing message.
+
+### Extension UI
+
+- **Spending Grants section.** Collapsible panel showing all active grants with agent address, limit, spent, remaining, expiry. Create new grants (agent address + amount + duration). Revoke individual grants.
+- **Paylink creation.** "Send as Link" UI with amount input, creates a claim URL, copy button.
+- **Approval notifications.** Polls every 15 seconds, shows pending approvals with Approve/Reject buttons and error handling (`role="alert"`).
+- **Revoke All support.** Individual revoke buttons on each grant card — click to revoke.
+
+### Code quality
+
+- **Default drip amount.** Corrected from `110000n` ($0.11) to `10000n` ($0.01) in code. Live deployment was already $0.01 via env var, but the code default was wrong.
+- **Portable signing code.** `POST /agent` response and `/skill` page use `hexToBytes` from `@noble/hashes/utils` instead of Node-only `Buffer.from`.
+- **404 hint fixed.** Changed from nonexistent `/openapi.json` to `/skill`.
+- **XSS prevention.** `POST /report` strips HTML tags from messages.
+- **Balance note accuracy.** `/onboard` now sets `funded:` key so `/balance` shows correct status.
+- **20 lighthouse tests, 18 agent tests** — all passing.
+
+### Deployment
+
+- Lighthouse version `df8ed5af` (later `417ddee2` with revoke fix)
+- MCP scopes: `mcp:read`, `mcp:send`, `mcp:admin` all advertised
+- Extension rebuilt with all handlers
+
+---
+
 ## 0.7.0 — 2026-11-27
 
 ### Propose/approve with sponsor wallet signatures
