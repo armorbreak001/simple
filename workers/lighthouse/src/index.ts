@@ -296,42 +296,41 @@ app.get("/balance/:address", async (c) => {
       });
     }
 
-    // Address might be a counterfactual (undeployed) SA.
-    // Check: does it have a balance even though it has no code?
-    // If so, treat it as a known SA address (from /onboard response).
-    const directBalance = await getSbcBalance(address, c.env.RADIUS_RPC);
-    if (directBalance > 0n) {
-      // Has balance but no code — likely a counterfactual SA from /onboard
-      // Also derive the SA to check if this address IS the SA for some EOA
-      // (we can't reverse-derive, but we can show what we know)
-      return c.json({
-        ok: true,
-        address,
-        type: "counterfactual_smart_account",
-        note: "This address has funds but no deployed code. It may be a smart account that hasn't had its first transaction yet. If you passed your wallet.address from /onboard, use your EOA instead.",
-        balance: directBalance.toString(),
-        displayBalance: `$${(Number(directBalance) / 1e6).toFixed(4)}`,
-      });
-    }
-
-    // Address is an EOA — derive its SA and check both
+    // Try treating the address as an EOA — derive its SA and check both
     const sa = await deriveRecipientSA(address, c.env);
     const [eoaBalance, saBalance] = await Promise.all([
       getSbcBalance(address, c.env.RADIUS_RPC),
       getSbcBalance(sa, c.env.RADIUS_RPC),
     ]);
 
-    const totalRaw = eoaBalance + saBalance;
+    // If the derived SA has balance or code, this is a real EOA
+    if (eoaBalance > 0n || saBalance > 0n) {
+      const totalRaw = eoaBalance + saBalance;
+      return c.json({
+        ok: true,
+        eoa: address,
+        sa,
+        balances: {
+          eoa: eoaBalance.toString(),
+          sa: saBalance.toString(),
+          total: totalRaw.toString(),
+        },
+        displayTotal: `$${(Number(totalRaw) / 1e6).toFixed(4)}`,
+      });
+    }
+
+    // Neither the address nor its derived SA has balance — zero balance
+    // Could be an unused EOA or a counterfactual SA we can't reverse-derive
     return c.json({
       ok: true,
       eoa: address,
       sa,
       balances: {
-        eoa: eoaBalance.toString(),
-        sa: saBalance.toString(),
-        total: totalRaw.toString(),
+        eoa: "0",
+        sa: "0",
+        total: "0",
       },
-      displayTotal: `$${(Number(totalRaw) / 1e6).toFixed(4)}`,
+      displayTotal: "$0.0000",
     });
   } catch (e) {
     return c.json({ ok: false, reason: "rpc_error", error: (e as Error).message }, 500);
