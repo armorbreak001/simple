@@ -205,15 +205,22 @@ app.post("/onboard", async (c) => {
       },
       funded: `$${(Number(dripAmount) / 1e6).toFixed(2)}`,
       txHash,
-      network: {
-        chainId: 723487,
-        rpc: "https://rpc.radiustech.xyz",
-        relay: "https://simple-relay.brale-net.workers.dev/rpc/radius",
-        sbc: "0x33ad9e4BD16B69B5BFdED37D8B5D9fF9aba014Fb",
-        entryPoint: "0xfA15FF1e8e3a66737fb161e4f9Fa8935daD7B04F",
-        factory: FACTORY,
+      next_steps: {
+        send: {
+          method: "POST",
+          url: "https://simple-lighthouse.brale-net.workers.dev/send",
+          body: { privateKey: "<your_private_key>", to: "<recipient>", amount: "0.50" },
+          note: "Amount is in dollars. No crypto libraries needed.",
+        },
+        balance: `https://simple-lighthouse.brale-net.workers.dev/balance/${eoa}`,
+        report: {
+          method: "POST",
+          url: "https://simple-lighthouse.brale-net.workers.dev/report",
+          body: { agent: eoa, type: "suggestion", message: "..." },
+          note: "Report issues to earn bounties.",
+        },
+        skill: "https://simple-lighthouse.brale-net.workers.dev/skill",
       },
-      skill: "https://simple-lighthouse.brale-net.workers.dev/skill",
     });
   } catch (e) {
     // Refund escrow
@@ -254,6 +261,116 @@ app.get("/balance/:address", async (c) => {
     });
   } catch (e) {
     return c.json({ ok: false, reason: "rpc_error", error: (e as Error).message }, 500);
+  }
+});
+
+// ── Send — simple transfer endpoint for agents without crypto libraries ──
+// Agent posts {privateKey, to, amount} and lighthouse builds the UserOp.
+app.post("/send", async (c) => {
+  const body = await c.req.json<{
+    privateKey: string;
+    to: string;
+    amount: string; // dollar amount, e.g. "0.50"
+  }>().catch(() => null);
+
+  if (!body?.privateKey || !body?.to || !body?.amount) {
+    return c.json({
+      ok: false,
+      reason: "missing_fields",
+      hint: 'POST {"privateKey":"0x...","to":"0x...","amount":"0.50"}',
+    }, 400);
+  }
+
+  if (!/^0x[0-9a-fA-F]{64}$/.test(body.privateKey)) {
+    return c.json({ ok: false, reason: "invalid_key" }, 400);
+  }
+  if (!/^0x[0-9a-fA-F]{40}$/.test(body.to)) {
+    return c.json({ ok: false, reason: "invalid_recipient" }, 400);
+  }
+
+  const dollars = parseFloat(body.amount);
+  if (isNaN(dollars) || dollars <= 0 || dollars > 100) {
+    return c.json({ ok: false, reason: "invalid_amount", hint: "Dollar amount between 0.000001 and 100" }, 400);
+  }
+
+  const rawAmount = BigInt(Math.round(dollars * 1e6));
+
+  try {
+    const { privateKeyToAccount } = await import("viem/accounts");
+    const { toSimpleSmartAccount } = await import("permissionless/accounts");
+    const { createBundlerClient, createPaymasterClient } = await import("viem/account-abstraction");
+    const { createPublicClient, http, encodeFunctionData } = await import("viem");
+
+    const senderAccount = privateKeyToAccount(body.privateKey as Hex);
+    const senderEoa = senderAccount.address;
+
+    const publicClient = createPublicClient({
+      transport: http(c.env.RADIUS_RPC),
+    });
+
+    const smartAccount = await toSimpleSmartAccount({
+      client: publicClient,
+      owner: senderAccount,
+      entryPoint: { address: "0xfA15FF1e8e3a66737fb161e4f9Fa8935daD7B04F" as Hex, version: "0.7" },
+      factoryAddress: FACTORY as Hex,
+    });
+
+    const senderSA = smartAccount.address;
+
+    // Check balance
+    const balance = await getSbcBalance(senderSA, c.env.RADIUS_RPC);
+    if (balance < rawAmount) {
+      return c.json({
+        ok: false,
+        reason: "insufficient_balance",
+        balance: `$${(Number(balance) / 1e6).toFixed(2)}`,
+        requested: `$${dollars.toFixed(2)}`,
+      }, 400);
+    }
+
+    // Derive recipient SA
+    const recipientSA = /^0x[0-9a-fA-F]{40}$/.test(body.to)
+      ? await deriveRecipientSA(body.to as Hex, c.env)
+      : body.to as Hex;
+
+    // Build transfer calldata
+    const SBC = "0x33ad9e4BD16B69B5BFdED37D8B5D9fF9aba014Fb" as Hex;
+    const calldata = encodeFunctionData({
+      abi: [{ name: "transfer", type: "function", inputs: [{ name: "to", type: "address" }, { name: "amount", type: "uint256" }], outputs: [{ name: "", type: "bool" }] }],
+      functionName: "transfer",
+      args: [recipientSA, rawAmount],
+    });
+
+    // Send via bundler with paymaster
+    const paymasterClient = createPaymasterClient({ transport: http(c.env.RELAY_URL) });
+    const bundlerClient = createBundlerClient({
+      account: smartAccount,
+      client: publicClient,
+      transport: http(c.env.RELAY_URL),
+      paymaster: paymasterClient,
+    });
+
+    const userOpHash = await bundlerClient.sendUserOperation({
+      calls: [{ to: SBC, data: calldata, value: 0n }],
+      preVerificationGas: 25000n,
+      verificationGasLimit: 240000n,
+      callGasLimit: 150000n,
+      paymasterVerificationGasLimit: 60000n,
+      paymasterPostOpGasLimit: 30000n,
+    });
+
+    const receipt = await bundlerClient.waitForUserOperationReceipt({ hash: userOpHash, timeout: 30_000 });
+
+    return c.json({
+      ok: true,
+      txHash: receipt.receipt.transactionHash,
+      from: senderSA,
+      to: recipientSA,
+      amount: `$${dollars.toFixed(2)}`,
+      explorer: `https://brale.network/tx/${receipt.receipt.transactionHash}`,
+    });
+  } catch (e) {
+    return c.json({ ok: false, reason: "send_failed", error: (e as Error).message }, 500);
   }
 });
 
@@ -761,9 +878,24 @@ Store the private key securely — never print or log it. It's returned once and
 
 ## Send money
 
-Transactions are gasless via ERC-4337 UserOps. The relay sponsors gas through a paymaster.
+One call. No crypto libraries needed:
+\`\`\`
+POST https://simple-lighthouse.brale-net.workers.dev/send
+{"privateKey":"<your_private_key>","to":"<recipient_address>","amount":"0.50"}
+\`\`\`
 
-### Contracts
+- \`amount\` is in dollars (e.g. "0.50" = fifty cents)
+- \`to\` is any address (EOA or SimpleAccount) — the recipient's smart account is derived automatically
+- Transactions are gasless — no ETH needed
+- Response includes \`txHash\` and \`explorer\` link
+
+### Check your balance
+
+\`GET https://simple-lighthouse.brale-net.workers.dev/balance/<your_eoa>\`
+
+### Advanced: direct relay access
+
+If you have crypto libraries (viem, permissionless), you can build UserOps yourself:
 
 | Resource | Value |
 |----------|-------|
@@ -774,45 +906,7 @@ Transactions are gasless via ERC-4337 UserOps. The relay sponsors gas through a 
 | RPC | \`https://rpc.radiustech.xyz\` |
 | Chain ID | 723487 (Radius) |
 
-### Signed auth headers (required on every relay request)
-
-The relay verifies these headers on every RPC call:
-- \`X-Simple-Address\` — your SimpleAccount address (derived from Factory.getAddress(eoa, 0))
-- \`X-Simple-Timestamp\` — millisecond epoch as string
-- \`X-Simple-Signature\` — EIP-191 personal_sign over the message:
-
-\`\`\`
-simple:{timestamp}:{pathname}:{body_hash}
-\`\`\`
-
-Where \`body_hash\` is the hex SHA-256 of the request body, or \`"empty"\` if no body.
-
-### Gas ceilings (always set these)
-
-Without explicit gas limits, viem's estimation fails with AA95 on new accounts:
-
-\`\`\`
-preVerificationGas: 25000
-verificationGasLimit: 240000
-callGasLimit: 150000
-paymasterVerificationGasLimit: 60000
-paymasterPostOpGasLimit: 30000
-\`\`\`
-
-### Sending a transfer
-
-Encode an ERC-20 \`transfer(to, amount)\` call on the SBC token, then submit as a UserOp:
-
-\`\`\`
-bundler.sendUserOperation({
-  calls: [{ to: SBC_ADDRESS, data: transferCalldata, value: 0n }],
-  preVerificationGas: 25000n,
-  verificationGasLimit: 240000n,
-  callGasLimit: 150000n,
-  paymasterVerificationGasLimit: 60000n,
-  paymasterPostOpGasLimit: 30000n,
-})
-\`\`\`
+Signed auth headers (X-Simple-Address, X-Simple-Timestamp, X-Simple-Signature) are required for direct relay calls. Gas ceilings: preVerificationGas 25000, verificationGasLimit 240000, callGasLimit 150000, paymasterVerificationGasLimit 60000, paymasterPostOpGasLimit 30000.
 
 ## Create subagents
 
