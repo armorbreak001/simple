@@ -97,8 +97,8 @@ export default defineBackground(() => {
         handleGetState().then(sendResponse);
         return true;
 
-      case "LOCK":
-        handleLock().then(sendResponse);
+      case "SIGN_OUT":
+        handleSignOut().then(sendResponse);
         return true;
 
       case "REFRESH_BALANCE":
@@ -167,8 +167,14 @@ export default defineBackground(() => {
         handleGetAgentState().then(sendResponse);
         return true;
 
-      case "REVOKE_AGENT_WALLET":
-        handleRevokeAgentWallet().then(sendResponse);
+      case "CLOSE_AGENT_WALLET":
+        handleCloseAgentWallet().then(sendResponse).catch((e: Error) =>
+          sendResponse({ ok: false, error: e.message }),
+        );
+        return true;
+
+      case "LOCK_AGENT_WALLET":
+        handleLockAgentWallet().then(sendResponse);
         return true;
 
       case "GET_AGENT_PROMPT":
@@ -428,9 +434,17 @@ async function handleUnlock(password: string) {
   }
 }
 
-// ── LOCK ──
+// ── AUTO-LOCK — clears session key, requires password to re-enter ──
 async function handleLock() {
   await chrome.storage.session.remove("aesKey");
+  setSignedFetchConfig(null);
+  chrome.alarms.clear(AUTO_LOCK_ALARM);
+}
+
+// ── SIGN OUT — wipe everything, user starts fresh ──
+async function handleSignOut() {
+  await chrome.storage.session.clear();
+  await chrome.storage.local.clear();
   setSignedFetchConfig(null);
   chrome.alarms.clear(AUTO_LOCK_ALARM);
   return { ok: true };
@@ -807,20 +821,64 @@ async function handleGenerateAgentWallet() {
   return { ok: true, eoa: agentEoa, radius: agentSA.radius };
 }
 
-/** Get the current agent wallet state. */
+/** Get the current agent wallet state, including SBC balance. */
 async function handleGetAgentState() {
   const { agentWallet } = await chrome.storage.local.get("agentWallet");
   if (!agentWallet) return { hasAgent: false };
+
+  // Best-effort balance fetch — don't block UI if it fails
+  let balance: string | undefined;
+  try {
+    const { getSbcBalance } = await import("@simple/core");
+    const { formatUnits } = await import("viem");
+    const raw = await getSbcBalance(agentWallet.radius as `0x${string}`);
+    balance = formatUnits(raw, 6);
+  } catch {
+    // ignore — balance will be undefined
+  }
+
   return {
     hasAgent: true,
     eoa: agentWallet.eoa,
     radius: agentWallet.radius,
     createdAt: agentWallet.createdAt,
+    balance,
   };
 }
 
-/** Revoke/delete the agent wallet. */
-async function handleRevokeAgentWallet() {
+/** Close & Reclaim — drain agent balance back to parent SA, then delete agent key. */
+async function handleCloseAgentWallet() {
+  const { aesKey } = await chrome.storage.session.get("aesKey");
+  if (!aesKey) return { ok: false, error: "Wallet is locked" };
+
+  const { agentWallet, addresses } = await chrome.storage.local.get(["agentWallet", "addresses"]);
+  if (!agentWallet) return { ok: false, error: "No agent wallet" };
+  if (!addresses?.radius) return { ok: false, error: "No parent wallet address" };
+
+  // Read the agent's SBC balance on Radius
+  const { getSbcBalance } = await import("@simple/core");
+  const balance = await getSbcBalance(agentWallet.radius as `0x${string}`);
+
+  if (balance > 0n) {
+    // Send the full balance back to the parent's SA
+    const { formatUnits } = await import("viem");
+    const amountUsd = formatUnits(balance, 6);
+    await sendSbc(
+      agentWallet.privateKey as `0x${string}`,
+      addresses.radius as `0x${string}`,
+      amountUsd,
+      RELAY_URL_RADIUS,
+    );
+  }
+
+  // Delete the agent wallet
+  await chrome.storage.local.remove("agentWallet");
+  const { formatUnits: fmt } = await import("viem");
+  return { ok: true, reclaimed: fmt(balance, 6) };
+}
+
+/** Lock Agent — disable the agent wallet, funds stay in place (abandoned). */
+async function handleLockAgentWallet() {
   await chrome.storage.local.remove("agentWallet");
   return { ok: true };
 }

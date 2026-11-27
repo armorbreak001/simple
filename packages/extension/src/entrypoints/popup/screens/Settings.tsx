@@ -1,5 +1,5 @@
 import { useState, useCallback, useEffect } from "react";
-import { ArrowLeft, Lock, Loader2, Check, AlertCircle, Bot, Copy, Trash2 } from "lucide-react";
+import { ArrowLeft, LogOut, Loader2, Check, AlertCircle, Bot, Copy, Lock, ArrowDownToLine } from "lucide-react";
 
 const USERNAME_REGEX = /^[a-z0-9_]+$/;
 const USERNAME_MIN = 3;
@@ -17,12 +17,12 @@ type SaveState = "idle" | "saving" | "success" | "error";
 export function Settings({
   username,
   onBack,
-  onLock,
+  onSignOut,
   onUsernameChanged,
 }: {
   username?: string;
   onBack: () => void;
-  onLock: () => void;
+  onSignOut: () => void;
   onUsernameChanged: () => void;
 }) {
   const [usernameInput, setUsernameInput] = useState(username ?? "");
@@ -136,14 +136,14 @@ export function Settings({
         {/* Agent Wallet */}
         <AgentWalletSection />
 
-        {/* Lock wallet */}
+        {/* Sign out */}
         <div>
           <button
-            onClick={onLock}
+            onClick={onSignOut}
             className="w-full flex items-center gap-3 py-3 px-4 bg-surface border border-border rounded-xl hover:bg-gray-100 transition-colors active:scale-[0.98]"
           >
-            <Lock size={16} className="text-text-secondary" />
-            <span className="text-sm font-medium">Lock Wallet</span>
+            <LogOut size={16} className="text-text-secondary" />
+            <span className="text-sm font-medium">Sign Out</span>
           </button>
         </div>
       </div>
@@ -153,14 +153,17 @@ export function Settings({
 
 // ── Agent Wallet Sub-section ──
 
-type AgentState = { hasAgent: false } | { hasAgent: true; eoa: string; radius: string; createdAt: string };
-type AgentAction = "idle" | "generating" | "copying" | "revoking";
+type AgentState =
+  | { hasAgent: false }
+  | { hasAgent: true; eoa: string; radius: string; createdAt: string; balance?: string };
+type AgentAction = "idle" | "generating" | "copying" | "reclaiming" | "locking";
 
 function AgentWalletSection() {
   const [agentState, setAgentState] = useState<AgentState | null>(null);
   const [action, setAction] = useState<AgentAction>("idle");
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState("");
+  const [confirmLock, setConfirmLock] = useState(false);
 
   const loadAgentState = useCallback(() => {
     chrome.runtime.sendMessage({ type: "GET_AGENT_STATE" }, (res: AgentState) => {
@@ -207,13 +210,38 @@ function AgentWalletSection() {
     );
   }, []);
 
-  const handleRevoke = useCallback(() => {
-    setAction("revoking");
-    chrome.runtime.sendMessage({ type: "REVOKE_AGENT_WALLET" }, () => {
-      setAgentState({ hasAgent: false });
-      setAction("idle");
-    });
+  const handleCloseAndReclaim = useCallback(() => {
+    setAction("reclaiming");
+    setError("");
+    chrome.runtime.sendMessage(
+      { type: "CLOSE_AGENT_WALLET" },
+      (res: { ok: boolean; reclaimed?: string; error?: string }) => {
+        if (res?.ok) {
+          setAgentState({ hasAgent: false });
+        } else {
+          setError(res?.error ?? "Could not reclaim — try again");
+        }
+        setAction("idle");
+      },
+    );
   }, []);
+
+  const handleLockAgent = useCallback(() => {
+    if (!confirmLock) {
+      setConfirmLock(true);
+      return;
+    }
+    setAction("locking");
+    setError("");
+    chrome.runtime.sendMessage(
+      { type: "LOCK_AGENT_WALLET" },
+      () => {
+        setAgentState({ hasAgent: false });
+        setAction("idle");
+        setConfirmLock(false);
+      },
+    );
+  }, [confirmLock]);
 
   if (!agentState) return null;
 
@@ -240,11 +268,16 @@ function AgentWalletSection() {
         </button>
       ) : (
         <div className="space-y-2">
-          {/* Agent address */}
+          {/* Agent address + balance */}
           <div className="bg-surface border border-border rounded-xl p-3">
-            <div className="flex items-center gap-2 mb-1">
-              <Bot size={14} className="text-accent" />
-              <span className="text-xs font-medium text-text-secondary">Agent EOA</span>
+            <div className="flex items-center justify-between mb-1">
+              <div className="flex items-center gap-2">
+                <Bot size={14} className="text-accent" />
+                <span className="text-xs font-medium text-text-secondary">Agent</span>
+              </div>
+              {agentState.balance && (
+                <span className="text-xs font-medium">${agentState.balance}</span>
+              )}
             </div>
             <p className="text-xs font-mono text-text break-all">{agentState.eoa}</p>
           </div>
@@ -263,14 +296,28 @@ function AgentWalletSection() {
             {copied ? "Copied!" : "Copy Agent Prompt"}
           </button>
 
-          {/* Revoke */}
+          {/* Close & Reclaim — drains agent balance back to parent, then deletes */}
           <button
-            onClick={handleRevoke}
+            onClick={handleCloseAndReclaim}
+            disabled={action !== "idle"}
+            className="w-full flex items-center justify-center gap-2 py-2.5 px-4 bg-surface border border-border rounded-xl text-sm font-medium hover:bg-gray-100 transition-colors active:scale-[0.98] disabled:opacity-40"
+          >
+            {action === "reclaiming" ? (
+              <Loader2 size={14} className="animate-spin" />
+            ) : (
+              <ArrowDownToLine size={14} />
+            )}
+            {action === "reclaiming" ? "Reclaiming…" : "Close & Reclaim"}
+          </button>
+
+          {/* Lock Agent — disables agent, funds are abandoned */}
+          <button
+            onClick={handleLockAgent}
             disabled={action !== "idle"}
             className="w-full flex items-center justify-center gap-2 py-2.5 px-4 text-danger bg-surface border border-border rounded-xl text-sm font-medium hover:bg-red-50 transition-colors active:scale-[0.98] disabled:opacity-40"
           >
-            <Trash2 size={14} />
-            Revoke Agent Wallet
+            <Lock size={14} />
+            {confirmLock ? "Confirm — funds will be lost" : "Lock Agent"}
           </button>
         </div>
       )}

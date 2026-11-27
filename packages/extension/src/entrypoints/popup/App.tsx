@@ -161,10 +161,10 @@ export function App() {
         <Settings
           username={state.username}
           onBack={() => setScreen("home")}
-          onLock={() => {
-            chrome.runtime.sendMessage({ type: "LOCK" }, async () => {
+          onSignOut={() => {
+            chrome.runtime.sendMessage({ type: "SIGN_OUT" }, async () => {
               await refreshState();
-              setScreen("unlock");
+              setScreen("onboarding");
             });
           }}
           onUsernameChanged={async () => {
