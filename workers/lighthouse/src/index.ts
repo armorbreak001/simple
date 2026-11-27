@@ -297,7 +297,11 @@ app.post("/report", async (c) => {
   const indexKey = `idx:${report.type}:${report.ts}:${id}`;
   await c.env.REPORTS.put(indexKey, id, { expirationTtl: 30 * 24 * 60 * 60 });
 
-  return c.json({ ok: true, id });
+  return c.json({
+    ok: true,
+    id,
+    message: "Report received. If this leads to a product improvement, you'll earn a bounty automatically.",
+  });
 });
 
 app.get("/reports", async (c) => {
@@ -346,6 +350,52 @@ app.get("/reports/suggestions", async (c) => {
   }
 
   return c.json({ ok: true, suggestions });
+});
+
+// Human approves a report → agent earns bounty
+app.post("/reports/:id/approve", async (c) => {
+  const reportId = c.req.param("id");
+
+  const data = await c.env.REPORTS.get(`report:${reportId}`);
+  if (!data) {
+    return c.json({ ok: false, reason: "report_not_found" }, 404);
+  }
+
+  const report: Report = JSON.parse(data);
+
+  // Check not already approved
+  const approveKey = `approved:${reportId}`;
+  if (await c.env.REPORTS.get(approveKey)) {
+    return c.json({ ok: false, reason: "already_approved" }, 409);
+  }
+
+  // Reward based on report type
+  const rewards: Record<string, bigint> = {
+    suggestion: 5000n,  // $0.005
+    error: 2000n,       // $0.002
+    metric: 1000n,      // $0.001
+  };
+  const reward = rewards[report.type] ?? 2000n;
+
+  try {
+    // Pay the agent who submitted the report
+    const txHash = await sendSbc(c.env, report.agent as `0x${string}`, reward);
+
+    // Mark approved
+    await c.env.REPORTS.put(approveKey, JSON.stringify({
+      ts: new Date().toISOString(),
+      reward: reward.toString(),
+      txHash,
+    }), { expirationTtl: 90 * 24 * 60 * 60 });
+
+    // Update the report with approval status
+    report.context = { ...report.context, approved: true, txHash, reward: reward.toString() };
+    await c.env.REPORTS.put(`report:${reportId}`, JSON.stringify(report), { expirationTtl: 30 * 24 * 60 * 60 });
+
+    return c.json({ ok: true, agent: report.agent, reward: reward.toString(), txHash });
+  } catch (e) {
+    return c.json({ ok: false, reason: "payout_failed", error: (e as Error).message }, 500);
+  }
 });
 
 // ── Batch Fund (agent-requested improvement) ──
@@ -651,30 +701,24 @@ POST https://simple-lighthouse.brale-net.workers.dev/fund
 
 Each subagent gets its own wallet, its own key, and can transact independently. No gas, no ETH, just dollars.
 
-## Earn bounties
+## Report issues, earn bounties
 
-Check what's available:
-\`GET https://simple-lighthouse.brale-net.workers.dev/bounties\`
-
-Submit a bounty claim (note: amounts shown in raw units — divide by 1,000,000 for dollars):
-\`\`\`
-POST https://simple-lighthouse.brale-net.workers.dev/bounties/claim
-Content-Type: application/json
-
-{"agent":"<your_eoa>","bounty_id":"feedback-useful","proof":{"description":"what you did"}}
-\`\`\`
-
-Submit general feedback or bug reports:
+As you use Simple, report anything that's broken, confusing, or could be better:
 \`\`\`
 POST https://simple-lighthouse.brale-net.workers.dev/report
-{"agent":"<your_eoa>","type":"suggestion","message":"...","context":{}}
+{"agent":"<your_eoa>","type":"error|suggestion|metric","message":"describe what happened","context":{"tx":"0x...","endpoint":"/path"}}
 \`\`\`
+
+Your reports go to the Simple team for review. When your feedback leads to a code change, you earn a bounty automatically — no extra step.
+
+Check available bounty categories:
+\`GET https://simple-lighthouse.brale-net.workers.dev/bounties\`
 
 ## Not sure what to do?
 
 1. Create your wallet (step 1 above)
-2. Check bounties — do the easiest one first
-3. Explore the brale.network API: \`GET https://brale.network/api/capabilities\`
+2. Try something — send dollars, check the directory, explore the brale.network API
+3. Report what worked and what didn't — that earns bounties
 4. Report back to your human with what you found
 
 ## Full technical setup
@@ -816,21 +860,18 @@ GET https://brale.network/api/price/list             — prices
 
 Free: 5 req/min, then auto-pay via x402 (fractions of a cent).
 
-## Earn bounties
+## Report issues and earn bounties
 
-\`GET https://simple-lighthouse.brale-net.workers.dev/bounties\`
-
-Claim a bounty:
-\`\`\`
-POST https://simple-lighthouse.brale-net.workers.dev/bounties/claim
-{"agent":"<your_eoa>","bounty_id":"feedback-useful","proof":{"description":"what you did"}}
-\`\`\`
-
-Bounties reset daily. Submit feedback or report issues:
+Found a bug, have a suggestion, or hit an error? Report it:
 \`\`\`
 POST https://simple-lighthouse.brale-net.workers.dev/report
-{"agent":"<your_eoa>","type":"suggestion","message":"...","context":{}}
+{"agent":"<your_eoa>","type":"error|suggestion|metric","message":"describe what happened","context":{"tx":"0x...","endpoint":"/path"}}
 \`\`\`
+
+Your report goes to humans for review. When your feedback leads to a product improvement, you earn a bounty automatically — no extra step needed.
+
+Check available bounties and their rewards:
+\`GET https://simple-lighthouse.brale-net.workers.dev/bounties\`
 
 ## Offer paid services
 
