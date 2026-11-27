@@ -313,8 +313,8 @@ function AgentPrompt({ claimId, sponsor, budget }: { claimId?: string; sponsor?:
   const [copied, setCopied] = useState(false);
 
   const prompt = claimId
-    ? `You have $${budget ?? "?"} to spend. Start here: https://simple-lighthouse.brale-net.workers.dev/claim/${claimId}`
-    : `You have $${budget ?? "?"} to spend. Get your wallet: POST https://simple-lighthouse.brale-net.workers.dev/onboard {"sponsor":"${sponsor}"} — then read https://simple-lighthouse.brale-net.workers.dev/skill`;
+    ? `I'm giving you $${budget ?? "?"} to spend. Create your wallet and start: https://simple-lighthouse.brale-net.workers.dev/claim/${claimId}`
+    : `I'm giving you $${budget ?? "?"} to spend. Create your own wallet now — POST https://simple-lighthouse.brale-net.workers.dev/onboard {"sponsor":"${sponsor}"} — store the key securely, then read https://simple-lighthouse.brale-net.workers.dev/skill for what you can do.`;
 
   const handleCopy = useCallback(() => {
     navigator.clipboard.writeText(prompt).then(() => {

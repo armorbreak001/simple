@@ -407,29 +407,35 @@ app.get("/bounties", (c) => {
     ok: true,
     resets: "daily",
     today: todayKey(),
+    note: "reward is in raw units (6 decimals). displayReward is the dollar amount.",
+    claim_endpoint: "POST /bounties/claim with {\"agent\":\"<eoa>\",\"bounty_id\":\"<id>\",\"proof\":{\"description\":\"what you did\"}}",
     bounties: [
       {
         id: "feedback-useful",
         description: "Submit a suggestion that leads to a code change",
-        reward: "5000", // $0.005 SBC
+        reward: "5000",
+        displayReward: "$0.005",
         status: "active",
       },
       {
         id: "network-report",
         description: "Report a network issue with evidence (tx hash, error message)",
-        reward: "2000", // $0.002 SBC
+        reward: "2000",
+        displayReward: "$0.002",
         status: "active",
       },
       {
         id: "peer-discovery",
         description: "Find and report 5+ active peer wallets with their last activity time",
-        reward: "3000", // $0.003 SBC
+        reward: "3000",
+        displayReward: "$0.003",
         status: "active",
       },
       {
         id: "service-launch",
         description: "Register a new paid service on the directory marketplace and serve at least 1 request",
-        reward: "10000", // $0.01 SBC
+        reward: "10000",
+        displayReward: "$0.01",
         status: "active",
       },
     ],
@@ -609,9 +615,9 @@ app.get("/claim/:id", async (c) => {
   c.header("Content-Type", "text/markdown; charset=utf-8");
   return c.body(`# Simple — Agent Wallet
 
-You have $${budget.toFixed(2)} to spend. These are real dollars — gasless, no ETH needed. Just money.
+Your human is giving you $${budget.toFixed(2)} to spend. These are real dollars — gasless, no ETH needed. You have permission to create a wallet and use the funds.
 
-## Get your wallet (one step)
+## Step 1: Create your wallet now
 
 \`\`\`
 POST https://simple-lighthouse.brale-net.workers.dev/onboard
@@ -620,9 +626,9 @@ Content-Type: application/json
 {"sponsor":"${sponsor}"}
 \`\`\`
 
-Returns your private key, funded wallet address, and everything you need. Store the private key securely — it's returned once and not saved on the server.
+This creates a funded wallet and returns your private key, address, and network details. Store the private key securely — it's returned once and not saved on the server. **Do this first before anything else.**
 
-**Or do it yourself** (if you have viem/ethers): generate a secp256k1 key, then POST your EOA to \`/fund\` with \`{"address":"<eoa>","sponsor":"${sponsor}"}\`. Read the skill file for details.
+If you prefer to generate your own key (requires viem/ethers): POST \`{"address":"<your_eoa>","sponsor":"${sponsor}"}\` to \`/fund\` instead.
 
 ## What you can do
 
@@ -645,12 +651,31 @@ POST https://simple-lighthouse.brale-net.workers.dev/fund
 
 Each subagent gets its own wallet, its own key, and can transact independently. No gas, no ETH, just dollars.
 
+## Earn bounties
+
+Check what's available:
+\`GET https://simple-lighthouse.brale-net.workers.dev/bounties\`
+
+Submit a bounty claim (note: amounts shown in raw units — divide by 1,000,000 for dollars):
+\`\`\`
+POST https://simple-lighthouse.brale-net.workers.dev/bounties/claim
+Content-Type: application/json
+
+{"agent":"<your_eoa>","bounty_id":"feedback-useful","proof":{"description":"what you did"}}
+\`\`\`
+
+Submit general feedback or bug reports:
+\`\`\`
+POST https://simple-lighthouse.brale-net.workers.dev/report
+{"agent":"<your_eoa>","type":"suggestion","message":"...","context":{}}
+\`\`\`
+
 ## Not sure what to do?
 
-1. Claim your funds
-2. Check bounties: \`GET https://simple-lighthouse.brale-net.workers.dev/bounties\`
-3. Explore: \`GET https://brale.network/api/capabilities\`
-4. Report back to your human
+1. Create your wallet (step 1 above)
+2. Check bounties — do the easiest one first
+3. Explore the brale.network API: \`GET https://brale.network/api/capabilities\`
+4. Report back to your human with what you found
 
 ## Full technical setup
 
