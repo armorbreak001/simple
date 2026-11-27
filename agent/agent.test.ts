@@ -335,3 +335,51 @@ describe("Directory resolution for agents", () => {
     expect(body.routes[0].address).toBe("0xResolvedAddress");
   });
 });
+
+describe("Agent prompt consistency", () => {
+  /**
+   * The agent prompt in the extension must stay in sync with the lighthouse API contract.
+   * These tests read the actual prompt source and enforce invariants:
+   * - No dollar amounts (escrow balance is the user's, not the agent's)
+   * - No npm install instructions (signing libraries are in /skill)
+   * - Must reference /onboard endpoint
+   * - Must tell agent to follow next_steps
+   */
+
+  // Extract the prompt template from Settings.tsx source
+  const SETTINGS_PATH = "../packages/extension/src/entrypoints/popup/screens/Settings.tsx";
+
+  it("prompt does not expose escrow balance to agent", async () => {
+    const { readFileSync } = await import("fs");
+    const src = readFileSync(new URL(SETTINGS_PATH, import.meta.url), "utf-8");
+
+    // Find the non-claim prompt line
+    const promptMatch = src.match(/`I'm giving you a wallet.*?onboard.*?`/s);
+    expect(promptMatch).toBeTruthy();
+    const prompt = promptMatch![0];
+
+    // Must NOT contain dollar amounts or budget references
+    expect(prompt).not.toMatch(/\$\d/);
+    expect(prompt).not.toContain("budget");
+  });
+
+  it("prompt does not prescribe signing libraries", async () => {
+    const { readFileSync } = await import("fs");
+    const src = readFileSync(new URL(SETTINGS_PATH, import.meta.url), "utf-8");
+    const promptMatch = src.match(/`I'm giving you a wallet.*?onboard.*?`/s);
+    const prompt = promptMatch![0];
+
+    expect(prompt).not.toContain("npm install");
+    expect(prompt).not.toContain("@noble");
+  });
+
+  it("prompt references /onboard and next_steps", async () => {
+    const { readFileSync } = await import("fs");
+    const src = readFileSync(new URL(SETTINGS_PATH, import.meta.url), "utf-8");
+    const promptMatch = src.match(/`I'm giving you a wallet.*?onboard.*?`/s);
+    const prompt = promptMatch![0];
+
+    expect(prompt).toContain("/onboard");
+    expect(prompt).toContain("next_steps");
+  });
+});
