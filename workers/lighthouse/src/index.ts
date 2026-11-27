@@ -196,7 +196,7 @@ app.post("/onboard", async (c) => {
     await c.env.FUNDED.put(dedupKey, new Date().toISOString());
 
     // Auto-create a spending grant so the agent can propose without waiting for human approval
-    const grantKey = `grant:${sponsor}:${eoa.toLowerCase()}`;
+    const grantKey = `grant:${sponsor.toLowerCase()}:${eoa.toLowerCase()}`;
     const grantMaxAmount = dripAmount.toString(); // grant matches the funded amount
     const grantValidUntil = new Date(Date.now() + 24 * 3600_000).toISOString(); // 24h
     const autoGrant: SpendingGrant = {
@@ -260,7 +260,25 @@ app.get("/balance/:address", async (c) => {
   const address = getAddress(rawAddress) as Hex;
 
   try {
-    // Return both EOA and SA balances
+    // Check if address is already a smart account (has code deployed)
+    const { createPublicClient, http } = await import("viem");
+    const publicClient = createPublicClient({ transport: http(c.env.RADIUS_RPC) });
+    const code = await publicClient.getCode({ address });
+    const isContract = code !== undefined && code !== "0x";
+
+    if (isContract) {
+      // Address is already a smart account — just check its balance directly
+      const balance = await getSbcBalance(address, c.env.RADIUS_RPC);
+      return c.json({
+        ok: true,
+        address,
+        type: "smart_account",
+        balance: balance.toString(),
+        displayBalance: `$${(Math.floor(Number(balance) / 1e3) / 1e3).toFixed(3)}`,
+      });
+    }
+
+    // Address is an EOA — derive its SA and check both
     const sa = await deriveRecipientSA(address, c.env);
     const [eoaBalance, saBalance] = await Promise.all([
       getSbcBalance(address, c.env.RADIUS_RPC),
@@ -773,14 +791,18 @@ app.post("/send/propose", async (c) => {
     const escrowPrefix = "escrow:";
     const escrowKeys = await c.env.FUNDED.list({ prefix: escrowPrefix });
     for (const key of escrowKeys.keys) {
-      const sponsorAddr = key.name.replace(escrowPrefix, "");
-      const gk = `grant:${sponsorAddr}:${senderEoa.toLowerCase()}`;
-      const grantData = await c.env.FUNDED.get(gk);
-      if (grantData) {
-        grant = JSON.parse(grantData);
-        grantKvKey = gk;
-        break;
+      const rawSponsor = key.name.replace(escrowPrefix, "");
+      // Try lowercase key (new format) and original case (legacy)
+      for (const sp of [rawSponsor.toLowerCase(), rawSponsor]) {
+        const gk = `grant:${sp}:${senderEoa.toLowerCase()}`;
+        const grantData = await c.env.FUNDED.get(gk);
+        if (grantData) {
+          grant = JSON.parse(grantData);
+          grantKvKey = gk;
+          break;
+        }
       }
+      if (grant) break;
     }
 
     if (grant && new Date(grant.validUntil) > new Date()) {
