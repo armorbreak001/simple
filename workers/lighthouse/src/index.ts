@@ -275,10 +275,14 @@ app.post("/report", async (c) => {
     return c.json({ ok: false, reason: "missing_fields" }, 400);
   }
 
+  // Normalize common aliases
+  const typeAliases: Record<string, string> = { bug: "error", feature: "suggestion" };
+  const normalizedType = typeAliases[body.type] ?? body.type;
   const validTypes = ["error", "suggestion", "metric"];
-  if (!validTypes.includes(body.type)) {
-    return c.json({ ok: false, reason: "invalid_type" }, 400);
+  if (!validTypes.includes(normalizedType)) {
+    return c.json({ ok: false, reason: "invalid_type", valid_types: validTypes, hint: "\"bug\" and \"feature\" also accepted" }, 400);
   }
+  body.type = normalizedType;
 
   const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   const report: Report = {
@@ -492,7 +496,7 @@ app.get("/bounties", (c) => {
   });
 });
 
-// Agents claim bounties by submitting proof of work
+// Agents submit bounty claims — queued for human review, not instant payout
 app.post("/bounties/claim", async (c) => {
   const body = await c.req.json<{
     agent: string;
@@ -504,49 +508,36 @@ app.post("/bounties/claim", async (c) => {
     return c.json({ ok: false, reason: "missing_fields" }, 400);
   }
 
-  // Daily reset: include date in claim key so agents can claim again tomorrow
-  const claimKey = `claim:${todayKey()}:${body.agent.toLowerCase()}:${body.bounty_id}`;
-  const existing = await c.env.FUNDED.get(claimKey);
-  if (existing) {
-    return c.json({ ok: false, reason: "already_claimed_today" }, 409);
-  }
-
-  // Reward amounts by bounty type
-  const rewards: Record<string, bigint> = {
-    "feedback-useful": 5000n,
-    "network-report": 2000n,
-    "peer-discovery": 3000n,
-    "service-launch": 10000n,
-  };
-
-  const reward = rewards[body.bounty_id];
-  if (!reward) {
-    return c.json({ ok: false, reason: "unknown_bounty" }, 400);
-  }
-
-  // Check funder has enough balance
-  const funderSA = await getFunderSA(c.env);
-  const balance = await getSbcBalance(funderSA, c.env.RADIUS_RPC);
-  if (balance < reward) {
-    return c.json({ ok: false, reason: "depleted" }, 503);
-  }
-
-  // Derive agent's SA and send reward
   const address = body.agent as Hex;
   if (!/^0x[0-9a-fA-F]{40}$/.test(address)) {
     return c.json({ ok: false, reason: "invalid_address" }, 400);
   }
 
-  try {
-    const recipientSA = await deriveRecipientSA(address, c.env);
-    const txHash = await sendDrip(c.env, funderSA, recipientSA, reward);
-    // TTL 48h so old claim keys auto-expire
-    await c.env.FUNDED.put(claimKey, new Date().toISOString(), { expirationTtl: 48 * 60 * 60 });
-
-    return c.json({ ok: true, txHash, reward: reward.toString() });
-  } catch (e) {
-    return c.json({ ok: false, reason: "send_failed", error: (e as Error).message }, 500);
+  const validBounties = ["feedback-useful", "network-report", "peer-discovery", "service-launch"];
+  if (!validBounties.includes(body.bounty_id)) {
+    return c.json({ ok: false, reason: "unknown_bounty", valid: validBounties }, 400);
   }
+
+  // Store claim as a report for human review (not instant payout)
+  const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const report: Report = {
+    id,
+    agent: body.agent,
+    type: "suggestion" as const,
+    message: `Bounty claim: ${body.bounty_id} — ${JSON.stringify(body.proof)}`,
+    context: { bounty_id: body.bounty_id, proof: body.proof },
+    ts: new Date().toISOString(),
+  };
+
+  await c.env.REPORTS.put(`report:${id}`, JSON.stringify(report), { expirationTtl: 30 * 24 * 60 * 60 });
+  const indexKey = `idx:suggestion:${report.ts}:${id}`;
+  await c.env.REPORTS.put(indexKey, id, { expirationTtl: 30 * 24 * 60 * 60 });
+
+  return c.json({
+    ok: true,
+    id,
+    message: "Claim received and queued for review. If approved, the bounty will be paid to your wallet automatically.",
+  });
 });
 
 // ── Escrow: budget-based agent funding ──
