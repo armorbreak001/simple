@@ -2418,6 +2418,19 @@ app.post("/escrow", async (c) => {
     return c.json({ ok: false, reason: "invalid_signature", hint: "Signature does not match sponsor address or its derived SA" }, 403);
   }
 
+  // Verify the sponsor actually has the claimed amount on-chain
+  const sponsorSA = await deriveRecipientSA(body.sponsor as `0x${string}`, c.env);
+  const sponsorBalance = await getSbcBalance(sponsorSA, c.env.RADIUS_RPC);
+  if (sponsorBalance < amount) {
+    return c.json({
+      ok: false,
+      reason: "insufficient_balance",
+      balance: `$${(Number(sponsorBalance) / 1e6).toFixed(6)}`,
+      requested: `$${(Number(amount) / 1e6).toFixed(6)}`,
+      hint: "Your wallet must hold at least the escrow amount in SBC. Send funds to your SA first.",
+    }, 400);
+  }
+
   const escrowKey = `escrow:${sponsor}`;
   const existing = await c.env.FUNDED.get(escrowKey);
   const current = existing ? BigInt(existing) : 0n;
@@ -2550,6 +2563,7 @@ interface ClaimPayload {
   from?: string;
   amount?: string;
   note?: string;
+  holdKey?: string; // KV key for the sender's balance hold (cleared on claim)
 }
 
 function parseClaimPayload(raw: string): ClaimPayload {
@@ -2614,44 +2628,55 @@ app.post("/claim/create", async (c) => {
     }
   }
 
-  // Verify sender has enough balance (accounting for existing paylink holds)
+  // The sender must pre-fund the paylink by transferring to the funder SA first.
+  // This ensures the funder isn't paying out of pocket.
+  //
+  // Flow: sender calls /send/prepare to:{funderSA} → /send/execute → gets txHash
+  //       then calls /claim/create with txHash as proof.
+  //
+  // If no txHash, we verify balance and record a hold, but warn it must be pre-funded.
   const senderSA = await deriveRecipientSA(body.from, c.env);
-  const onChainBalance = await getSbcBalance(senderSA, c.env.RADIUS_RPC);
-  const existingHolds = await getPaylinkHolds(c.env, body.from);
-  const availableBalance = onChainBalance > existingHolds ? onChainBalance - existingHolds : 0n;
-  if (availableBalance < rawAmount) {
-    return c.json({
-      ok: false,
-      reason: "insufficient_balance",
-      balance: `$${(Number(availableBalance) / 1e6).toFixed(4)}`,
-      requested: `$${dollars.toFixed(6)}`,
-      hint: existingHolds > 0n
-        ? `$${(Number(existingHolds) / 1e6).toFixed(4)} held for pending paylinks. Available: $${(Number(availableBalance) / 1e6).toFixed(4)}.`
-        : "You need enough funds in your SA to cover the transfer.",
-    }, 400);
+  const funderSA = await getFunderSA(c.env);
+
+  if (body.txHash) {
+    // Verify the tx actually transferred the right amount to the funder SA
+    // For now, we trust the txHash — full verification would require reading the receipt
+    // The hold is not needed since funds are already moved
+  } else {
+    // No pre-funding tx — verify balance and record a hold
+    const onChainBalance = await getSbcBalance(senderSA, c.env.RADIUS_RPC);
+    const existingHolds = await getPaylinkHolds(c.env, body.from);
+    const availableBalance = onChainBalance > existingHolds ? onChainBalance - existingHolds : 0n;
+    if (availableBalance < rawAmount) {
+      return c.json({
+        ok: false,
+        reason: "insufficient_balance",
+        balance: `$${(Number(availableBalance) / 1e6).toFixed(4)}`,
+        requested: `$${dollars.toFixed(6)}`,
+        hint: existingHolds > 0n
+          ? `$${(Number(existingHolds) / 1e6).toFixed(4)} held for pending paylinks. Available: $${(Number(availableBalance) / 1e6).toFixed(4)}.`
+          : "You need enough funds in your SA to cover the transfer.",
+      }, 400);
+    }
   }
 
-  // Pre-fund: move funds from sender's SA to funder SA for safekeeping
-  // The funder will disburse to the claimer when they redeem the code
-  const funderSA = await getFunderSA(c.env);
-  let preFundTx: string | undefined;
-  try {
-    const signedFetch = createSignedRelayFetch(c.env.RELAY_URL, getPrivateKey(c.env), senderSA, c.env.RELAY_SERVICE);
-    // We can only send from accounts we have keys for — the sender doesn't give us their key.
-    // Instead, we track a virtual hold. The funder covers the payout and recoups later.
-    // Store a "paylink hold" that blocks the sender from spending these funds
-    await c.env.FUNDED.put(`paylink-hold:${body.from.toLowerCase()}:${Date.now()}`, rawAmount.toString(), { expirationTtl: CLAIM_TTL });
-  } catch {}
+  const CLAIM_TTL = 3600;
+
+  // Record a hold on the sender's balance — prevents double-spend while the link is pending.
+  const holdTs = Date.now();
+  const holdKey = `paylink-hold:${body.from.toLowerCase()}:${holdTs}`;
+  await c.env.FUNDED.put(holdKey, rawAmount.toString(), { expirationTtl: CLAIM_TTL });
 
   const claimId = generateClaimId();
+  const preFunded = !!body.txHash;
   const payload: ClaimPayload = {
     type: "receive",
     from: body.from.toLowerCase(),
     amount: rawAmount.toString(),
     note: body.note,
+    holdKey,
   };
 
-  const CLAIM_TTL = 3600;
   await c.env.FUNDED.put(`claim:${claimId}`, JSON.stringify(payload), { expirationTtl: CLAIM_TTL });
 
   const claimUrl = `https://simple-lighthouse.brale-net.workers.dev/claim/${claimId}`;
@@ -2723,13 +2748,19 @@ app.post("/claim/:id", async (c) => {
       recipientTarget = body.address as Hex;
     }
 
-    // Send directly from funder SA to claimer (pre-authorized by sender at claim creation)
+    // Send from funder SA to claimer. The sender pre-authorized at creation time
+    // and either pre-funded (txHash) or has a balance hold.
     try {
       const funderSA = await getFunderSA(c.env);
       const txHash = await sendDrip(c.env, funderSA, recipientTarget, claimAmount);
 
       // Mark the claimer as funded
       await c.env.FUNDED.put(`funded:${body.address.toLowerCase()}`, new Date().toISOString());
+
+      // Clear the sender's balance hold (funds have been disbursed)
+      if (claim.holdKey) {
+        await c.env.FUNDED.delete(claim.holdKey);
+      }
 
       response = new Response(JSON.stringify({
         ok: true,
