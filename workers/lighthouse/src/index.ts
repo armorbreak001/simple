@@ -195,6 +195,21 @@ app.post("/onboard", async (c) => {
     const dedupKey = `escrow-agent:${sponsor}:${eoa.toLowerCase()}`;
     await c.env.FUNDED.put(dedupKey, new Date().toISOString());
 
+    // Auto-create a spending grant so the agent can propose without waiting for human approval
+    const grantKey = `grant:${sponsor}:${eoa.toLowerCase()}`;
+    const grantMaxAmount = dripAmount.toString(); // grant matches the funded amount
+    const grantValidUntil = new Date(Date.now() + 24 * 3600_000).toISOString(); // 24h
+    const autoGrant: SpendingGrant = {
+      sponsor: sponsor.toLowerCase(),
+      agentEoa: eoa.toLowerCase(),
+      maxAmount: grantMaxAmount,
+      spent: "0",
+      validUntil: grantValidUntil,
+      allowedRecipients: [],
+      createdAt: new Date().toISOString(),
+    };
+    await c.env.FUNDED.put(grantKey, JSON.stringify(autoGrant));
+
     // Return everything the agent needs — private key included (returned once, not stored)
     return c.json({
       ok: true,
