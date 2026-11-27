@@ -265,7 +265,7 @@ app.get("/balance/:address", async (c) => {
         sa: saBalance.toString(),
         total: totalRaw.toString(),
       },
-      displayTotal: `$${(Number(totalRaw) / 1e6).toFixed(2)}`,
+      displayTotal: `$${(Math.floor(Number(totalRaw) / 1e3) / 1e3).toFixed(3)}`,
     });
   } catch (e) {
     return c.json({ ok: false, reason: "rpc_error", error: (e as Error).message }, 500);
@@ -320,8 +320,8 @@ app.post("/send/prepare", async (c) => {
       return c.json({
         ok: false,
         reason: "insufficient_balance",
-        balance: `$${(Number(balance) / 1e6).toFixed(2)}`,
-        requested: `$${dollars.toFixed(2)}`,
+        balance: `$${(Math.floor(Number(balance) / 1e3) / 1e3).toFixed(3)}`,
+        requested: `$${dollars.toFixed(6)}`,
       }, 400);
     }
 
@@ -402,7 +402,7 @@ app.post("/send/prepare", async (c) => {
           maxPriorityFeePerGas: toHex(userOp.maxPriorityFeePerGas),
           signature: userOp.signature,
           ...(userOp.factory ? { factory: userOp.factory, factoryData: userOp.factoryData } : {}),
-        }, ENTRY_POINT],
+        }, ENTRY_POINT, toHex(723487), {}],
       }),
     });
     const paymasterData = await paymasterResp.json() as { result?: { paymaster: Hex; paymasterData: Hex; paymasterVerificationGasLimit: Hex; paymasterPostOpGasLimit: Hex } };
@@ -439,29 +439,21 @@ app.post("/send/prepare", async (c) => {
       ok: true,
       sessionId,
       userOpHash,
-      from: senderSA,
-      to: recipientSA,
-      amount: `$${dollars.toFixed(2)}`,
+      transaction: {
+        from: senderSA,
+        fromEoa: senderEoa,
+        to: recipientSA,
+        toEoa: body.to,
+        amount: `$${dollars.toFixed(6)}`,
+        rawAmount: rawAmount.toString(),
+        token: "0x33ad9e4BD16B69B5BFdED37D8B5D9fF9aba014Fb",
+        chainId: 723487,
+        note: "Verify these match your intent before signing the userOpHash.",
+      },
       sign_instructions: {
         message: `Sign this hash with EIP-191 personal_sign using your private key.`,
         hash: userOpHash,
-        example_noble: [
-          'npm install @noble/curves @noble/hashes',
-          'const { secp256k1 } = require("@noble/curves/secp256k1");',
-          'const { keccak_256 } = require("@noble/hashes/sha3");',
-          'const { bytesToHex, hexToBytes } = require("@noble/hashes/utils");',
-          '',
-          'function personalSign(hash, privKey) {',
-          '  const hashBytes = hexToBytes(hash.slice(2));',
-          '  const prefix = new TextEncoder().encode("\\x19Ethereum Signed Message:\\n32");',
-          '  const prefixed = keccak_256(new Uint8Array([...prefix, ...hashBytes]));',
-          '  const sig = secp256k1.sign(prefixed, hexToBytes(privKey.slice(2)));',
-          '  const r = sig.r.toString(16).padStart(64, "0");',
-          '  const s = sig.s.toString(16).padStart(64, "0");',
-          '  const v = (sig.recovery + 27).toString(16).padStart(2, "0");',
-          '  return "0x" + r + s + v;',
-          '}',
-        ],
+        example: 'npm install @noble/curves@1 @noble/hashes@1 — then see /skill for the personalSign function.',
       },
       expires_in: 120,
     });
@@ -1055,8 +1047,12 @@ Response:
   "ok": true,
   "wallet": { "privateKey": "0x...", "eoa": "0x...", "address": "0x..." },
   "funded": "$0.01",
-  "network": { "chainId": 723487, "rpc": "...", "relay": "...", "sbc": "...", ... },
-  "skill": "https://simple-lighthouse.brale-net.workers.dev/skill"
+  "next_steps": {
+    "send": { "step1": { "url": "/send/prepare", "body": { "from": "0x<eoa>", "to": "...", "amount": "0.005" } }, "step2": { "url": "/send/execute", "body": { "sessionId": "...", "signature": "..." } } },
+    "balance": "/balance/<eoa>",
+    "report": { "url": "/report", "body": { "agent": "0x<eoa>", "type": "suggestion", "message": "..." } },
+    "skill": "/skill"
+  }
 }
 \`\`\`
 
@@ -1075,12 +1071,19 @@ POST https://simple-lighthouse.brale-net.workers.dev/send/prepare
 \`\`\`
 Returns a \`userOpHash\` to sign and a \`sessionId\`.
 
+The response includes a \`transaction\` block showing from, to, amount, token, and chainId. **Verify these match your intent before signing.**
+
 ### Step 2: Sign locally, then execute
+
+Install pinned v1 (v2 has breaking API changes):
+\`\`\`
+npm install @noble/curves@1 @noble/hashes@1
+\`\`\`
+
 \`\`\`js
-// npm install @noble/curves @noble/hashes
 const { secp256k1 } = require("@noble/curves/secp256k1");
 const { keccak_256 } = require("@noble/hashes/sha3");
-const { bytesToHex, hexToBytes } = require("@noble/hashes/utils");
+const { hexToBytes } = require("@noble/hashes/utils");
 
 function personalSign(hash, privKey) {
   const hashBytes = hexToBytes(hash.slice(2));
