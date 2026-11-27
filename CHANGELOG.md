@@ -2,22 +2,42 @@
 
 ## 0.6.1 — 2026-11-27
 
-### Secure agent wallet lifecycle
-- **agent/lib/agent-wallet.ts** — generate, save (0600 permissions), load, check existence
-- **agent/onboard.ts** — rewritten: `--store` + `--sponsor` args, never prints private keys
-- **agent/send.ts** — loads wallet from store (no creds file), explicit gas ceilings
-- **agent/SKILL.md** — rewritten with security-first patterns and store-based key management
+### Self-custody agent wallets (prepare/execute)
+- **`POST /send/prepare`** — lighthouse builds UserOp, returns `userOpHash` + `transaction` block for verification
+- **`POST /send/execute`** — agent sends EIP-191 signature, lighthouse submits. **Private key never leaves the agent.**
+- Replaced custodial `/send` (accepted raw private key) with two-step self-custody pattern
+- Modeled after [Light](https://itislight.com/agent) — agent generates keys, signs locally, server never sees them
+- `/skill` page includes complete 15-line `personalSign` function for `@noble/curves@1`
 
-### Agent prompt (UI)
-- Budget screen now shows a self-contained, copyable prompt for any AI agent
-- Includes lighthouse URL, contract addresses, and security instructions
-- Agent can act on the prompt without prior knowledge of Simple
+### Agent onboarding
+- **`POST /onboard`** — one-step wallet creation + funding (no crypto libraries needed by agent)
+- **`GET /claim/:id`** — short claim page with explicit "You have permission to create a wallet"
+- **`GET /skill`** — comprehensive technical reference (signing, gas ceilings, swaps, subagents, bounties)
+- One-line copyable prompt in extension: "I have a $X budget for you. Create your wallet…"
 
-### Bug fixes
-- **Settings button unclickable** — balance area's `-mt-12` stole clicks from gear icon (z-index fix)
-- **Budget fund crash** — `evmPrivateKey` (Uint8Array) passed instead of `evmPrivateKeyHex` (Hex string)
-- **Agent send: missing chain** — `createPublicClient` needed `defineChain()` for nonce queries
-- **Agent send: AA95 out of gas** — added gas ceilings for new account deployment
+### Agent feedback loop
+- **`POST /report`** — agents submit bugs/suggestions as they encounter them
+- **`POST /reports/:id/approve`** — human reviews, agent gets paid automatically onchain
+- **`/bounties/claim` gated** — no longer pays instantly; queues for human review (closed drain vulnerability)
+- Accepts `type: "bug"` as alias for `"error"`, error response lists valid types
+- **5 agent reports approved and paid** across 2 agent wallets ($0.019 total)
+
+### Real-world agent testing (Claude Code)
+Claude tested every endpoint and found 8 bugs, all fixed:
+1. **Settings button unclickable** — z-index fix on header
+2. **Budget fund crash** — `evmPrivateKey` (Uint8Array) → `evmPrivateKeyHex` (Hex)
+3. **Agent send: missing chain** — added `defineChain()` for public client
+4. **Agent send: AA95 out of gas** — added gas ceilings
+5. **`/send/prepare` paymaster error** — ERC-7677 requires 4 params, we sent 2
+6. **`/send/prepare` factoryData missing `0x` prefix** — broke every first send for new accounts
+7. **Signing code broken on `@noble/curves` v2** — pinned to v1 in instructions
+8. **`/bounties/claim` paid instantly with no review** — anyone could drain the funder balance
+
+### Jargon removal
+- "Send stablecoins to this address" → "Send dollars to this address"
+- "Recipient doesn't accept SBC on Radius" → "Recipient can't receive dollars here"
+- No SBC, no Radius, no blockchain in any user-facing UI — just dollars
+- Balance display floors instead of rounding ($0.017 shows as `$0.017` not `$0.02`)
 
 ## 0.6.0 — 2026-11-27
 

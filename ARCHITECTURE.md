@@ -117,22 +117,40 @@ Proxies bundler + paymaster RPCs. Keeps API keys server-side. Enforces calldata 
 
 Cloudflare Worker at `simple-lighthouse.brale-net.workers.dev`.
 
-Funds new wallets and manages agent budget escrow.
+Funds wallets, manages escrow, provides agent-facing API, and processes feedback.
 
+**Agent onboarding & spending:**
 | Endpoint | What |
 |----------|------|
-| `POST /fund` | Send $0.01 SBC to a new wallet's SA. Optional `sponsor` field debits from escrow instead of the pool. |
-| `POST /escrow` | Register a budget deposit. Sponsor sends SBC to lighthouse funder, then calls this to record the amount. Additive — multiple deposits accumulate. |
-| `GET /escrow/:sponsor` | Check budget remaining, number of agents funded. |
-| `POST /escrow/close` | Reclaim remaining budget. Sends SBC back to sponsor's SA, deletes escrow record. |
-| `POST /report` | Agent feedback (errors, suggestions, network reports). |
-| `GET /reports/suggestions` | Aggregated agent suggestions. |
-| `POST /bounty` | Reward agents for useful contributions. |
+| `POST /onboard` | One-step: generate wallet + fund from sponsor escrow. Returns private key once (agent stores it securely). |
+| `POST /send/prepare` | Build a UserOp, return `userOpHash` + `transaction` block. Agent verifies intent, signs hash locally. |
+| `POST /send/execute` | Accept agent's signature, submit the signed UserOp. **Private key never sent to server.** |
+| `GET /balance/:address` | EOA + SA balances in one call. |
+| `GET /skill` | Full technical reference: signing code, gas ceilings, swaps, subagents, bounties. |
+| `GET /claim/:id` | Short claim page from sponsor prompt. Explicit permission to create wallet. |
+
+**Escrow & funding:**
+| Endpoint | What |
+|----------|------|
+| `POST /fund` | Send $0.01 SBC to a new wallet's SA. Optional `sponsor` field debits from escrow. |
+| `POST /escrow` | Register a budget deposit. Additive — multiple deposits accumulate. Returns `claimId`. |
+| `GET /escrow/:sponsor` | Check budget remaining, agents funded. |
+| `POST /escrow/close` | Reclaim remaining budget → sponsor's SA. |
+
+**Feedback loop (report → review → pay):**
+| Endpoint | What |
+|----------|------|
+| `POST /report` | Agent submits bugs/suggestions. Accepts `type: error\|suggestion\|metric` (aliases: `bug`, `feature`). |
+| `GET /reports` | All reports (filterable by type). |
+| `GET /reports/suggestions` | Suggestions only. |
+| `POST /reports/:id/approve` | Human approves → agent gets paid onchain automatically. |
+| `GET /bounties` | Available bounty categories with dollar amounts. |
+| `POST /bounties/claim` | Queues claim for human review (no instant payout). |
 | `GET /health` | Funder balance and status. |
 
-**Storage:** Cloudflare KV (`FUNDED` namespace for fund dedup + escrow data, `REPORTS` for agent feedback).
+**Storage:** Cloudflare KV (`FUNDED` for fund dedup + escrow + send sessions, `REPORTS` for agent feedback).
 
-**Funder:** One private key (`LIGHTHOUSE_KEY` secret) → derives SimpleAccount on Radius. This SA holds the funding pool and processes all drips.
+**Funder:** One private key (`LIGHTHOUSE_KEY` secret) → derives SimpleAccount on Radius. This SA holds the funding pool and processes all drips. Also used for relay auth on agent send/execute submissions.
 
 ### Directory Worker — `workers/directory/`
 
@@ -157,10 +175,13 @@ Agents are autonomous programs that hold their own wallets and transact on Radiu
 ### How it works
 
 1. **User sets a budget** in Settings (e.g. $5). Extension sends SBC to the lighthouse funder, then registers the escrow.
-2. **Agent generates its own keys** — BIP-39 mnemonic, derives EOA and SimpleAccount. The agent's private key never leaves the agent.
-3. **Agent requests funding** — calls `POST /fund` with its SA address and the sponsor's address. Lighthouse debits the escrow and drips SBC to the agent.
-4. **Agent transacts** — sends SBC, calls contracts, whatever it needs. Uses signed relay fetch for auth.
-5. **User reclaims** — "Close & Reclaim" in Settings calls `POST /escrow/close`. Remaining budget returns to the user's SA.
+2. **User copies one-line prompt** into any AI agent (Claude Code, GPT, etc.)
+3. **Agent calls `POST /onboard`** — lighthouse generates a wallet, funds it from escrow ($0.01 drip), returns the private key once.
+4. **Agent installs `@noble/curves@1`** — pure JS, no native deps. Used for signing.
+5. **Agent sends via prepare/execute** — `POST /send/prepare` builds the UserOp, agent signs the hash locally with `personalSign()`, `POST /send/execute` submits. **Private key never leaves the agent.**
+6. **Agent reports issues** — `POST /report` submits bugs/suggestions found during use.
+7. **Human reviews** — `GET /reports/suggestions`, then `POST /reports/:id/approve` to pay the agent.
+8. **User reclaims** — "Close & Reclaim" in Settings calls `POST /escrow/close`. Remaining budget returns to the user's SA.
 
 ### Files
 
@@ -224,14 +245,26 @@ Someone sends USDC to user's EOA on Base
 User opens Settings → Agent Budget → $5 preset
   → background sends 5 SBC from user's SA to lighthouse funder SA
   → background calls POST /escrow { sponsor: userSA, amount: "5000000" }
-  → lighthouse records budget in KV
+  → lighthouse records budget in KV, returns claimId
+  → settings shows copyable prompt: "I have a $5 budget for you..."
 
-Agent (Claude, GPT, or any AI):
-  → generates own BIP-39 mnemonic
-  → derives EOA and SimpleAccount on Radius
-  → calls POST /fund { address: agentSA, sponsor: userSA }
-  → lighthouse checks escrow, debits $0.01, drips to agent SA
-  → agent can now send SBC on Radius
+Agent (Claude Code, GPT, or any AI):
+  → calls POST /onboard { sponsor: userSA }
+  → lighthouse generates wallet, debits $0.01 from escrow, funds SA
+  → agent stores private key securely, reads /skill
+  → npm install @noble/curves@1 @noble/hashes@1
+
+Agent sends money:
+  → POST /send/prepare { from: agentEOA, to: recipient, amount: "0.005" }
+  → lighthouse builds UserOp, returns userOpHash + transaction details
+  → agent verifies transaction block, signs hash locally with personalSign()
+  → POST /send/execute { sessionId, signature }
+  → lighthouse submits signed UserOp via relay (agent key never sent)
+
+Agent reports issues:
+  → POST /report { agent: eoa, type: "bug", message: "..." }
+  → human reviews at GET /reports/suggestions
+  → POST /reports/:id/approve → agent gets paid onchain
 
 User taps "Close & Reclaim":
   → POST /escrow/close { sponsor: userSA }
