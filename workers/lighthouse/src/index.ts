@@ -555,8 +555,10 @@ app.get("/balance/:address", async (c) => {
       });
     }
 
-    // Check if this address is a known funded EOA
-    const isKnownEoa = !!(await c.env.FUNDED.get(`funded:${address.toLowerCase()}`));
+    // Check if this address is a known Simple wallet — funded: key set by lighthouse,
+    // OR has an on-chain SA balance (extension-created wallets never hit the lighthouse
+    // but are still real Simple wallets with deployed smart accounts).
+    const hasFundedKey = !!(await c.env.FUNDED.get(`funded:${address.toLowerCase()}`));
 
     // Try treating the address as an EOA — derive its SA and check both
     const sa = await deriveRecipientSA(address, c.env);
@@ -565,8 +567,12 @@ app.get("/balance/:address", async (c) => {
       getSbcBalance(sa, c.env.RADIUS_RPC),
     ]);
 
-    // If this is a known EOA or its derived SA has balance, return the full pair
-    if (isKnownEoa || saBalance > 0n || addressBalance > 0n) {
+    // A wallet is "known" if: has funded: key, OR its SA has balance (extension-created),
+    // OR has any on-chain balance at all.
+    const isKnownWallet = hasFundedKey || saBalance > 0n;
+
+    // If this is a known wallet or has any balance, return the full pair
+    if (isKnownWallet || addressBalance > 0n) {
       // Sanity check: if the derived SA is the same as the input, this address
       // is likely being used as an SA already. Warn the user.
       if (sa.toLowerCase() === address.toLowerCase()) {
@@ -594,10 +600,12 @@ app.get("/balance/:address", async (c) => {
           ...(holds > 0n ? { paylinkHolds: holds.toString(), available: available.toString() } : {}),
         },
         displayTotal: `$${(Number(available) / 1e6).toFixed(4)}`,
-        ...(holds > 0n ? { note: `$${(Number(holds) / 1e6).toFixed(4)} held for pending paylinks.` } : {}),
-        ...(isKnownEoa ? {} : {
-          note: "This address has balance but wasn't funded through Simple. If you created this wallet externally, use POST /fund to register it.",
-        }),
+        ...((() => {
+          const notes: string[] = [];
+          if (holds > 0n) notes.push(`$${(Number(holds) / 1e6).toFixed(4)} held for pending paylinks.`);
+          if (!isKnownWallet) notes.push("This EOA has balance but no smart account funds. Use POST /agent with {address} to register it.");
+          return notes.length ? { note: notes.join(" ") } : {};
+        })()),
       });
     }
 
