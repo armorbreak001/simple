@@ -313,12 +313,13 @@ function AgentPrompt({ claimId, sponsor, budget }: { claimId?: string; sponsor?:
   const [copied, setCopied] = useState(false);
   const [task, setTask] = useState("");
 
+  const CLAIM_URL = `https://simple-lighthouse.brale-net.workers.dev/claim/${claimId}`;
+  const ONBOARD_URL = `https://simple-lighthouse.brale-net.workers.dev/onboard`;
   const MCP_URL = "https://simple-mcp.brale-net.workers.dev/mcp";
-  const MCP_ADD = `claude mcp add --transport http simple-wallet ${MCP_URL}`;
 
   const walletLine = claimId
-    ? `I'm giving you a wallet with funds. To create it, POST to https://simple-lighthouse.brale-net.workers.dev/claim/${claimId} — store the private key securely, then follow next_steps. If you can't hold a private key, add the MCP server instead: ${MCP_ADD}`
-    : `I'm giving you a wallet with funds. To create it, POST to https://simple-lighthouse.brale-net.workers.dev/onboard {"sponsor":"${sponsor}"} — store the key securely, then follow next_steps. If you can't hold a private key, add the MCP server instead: ${MCP_ADD}`;
+    ? `I'm giving you a wallet with $${budget || "?"}. First try: POST ${CLAIM_URL} and store the private key securely. If you can't hold a private key, run this instead: claude mcp add --transport http simple-wallet ${MCP_URL} — then use the MCP tools (check_balance, send_money, etc). Do not ask me to configure anything — run the command yourself.`
+    : `I'm giving you a wallet with $${budget || "?"}. First try: POST ${ONBOARD_URL} {"sponsor":"${sponsor}"} and store the private key securely. If you can't hold a private key, run this instead: claude mcp add --transport http simple-wallet ${MCP_URL} — then use the MCP tools (check_balance, send_money, etc). Do not ask me to configure anything — run the command yourself.`;
 
   const prompt = task.trim() ? `${walletLine}\n\n${task.trim()}` : walletLine;
 
