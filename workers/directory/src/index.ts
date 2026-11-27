@@ -32,15 +32,23 @@ app.get("/.well-known/directory.json", (c) => {
 
 // ── Resolve ──
 app.post("/resolve", async (c) => {
-  const body = await c.req.json<{ address: string }>().catch(() => null);
-  if (!body?.address || !body.address.includes("@")) {
+  const body = await c.req.json<{ address?: string; name?: string }>().catch(() => null);
+
+  // Accept {"name":"alice"}, {"name":"@alice"}, or {"address":"alice@simple"}
+  let resolveAddress = body?.address;
+  if (!resolveAddress && body?.name) {
+    const cleanName = body.name.replace(/^@/, "");
+    resolveAddress = cleanName.includes("@") ? cleanName : `${cleanName}@simple`;
+  }
+
+  if (!resolveAddress || !resolveAddress.includes("@")) {
     return c.json(
-      { type: "about:blank", title: "Bad Request", status: 400, detail: "Missing or invalid address" },
+      { type: "about:blank", title: "Bad Request", status: 400, detail: "Missing or invalid address. Use {\"name\":\"alice\"} or {\"address\":\"alice@domain\"}" },
       400,
     );
   }
 
-  const [username] = body.address.split("@");
+  const [username] = resolveAddress.split("@");
   if (!username) {
     return c.json(
       { type: "about:blank", title: "Bad Request", status: 400, detail: "Invalid address format" },
@@ -61,7 +69,7 @@ app.post("/resolve", async (c) => {
 
   const contract = {
     version: "1.0",
-    address: body.address,
+    address: resolveAddress,
     routes: [
       {
         destination: walletAddress,

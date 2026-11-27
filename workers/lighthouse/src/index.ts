@@ -197,7 +197,7 @@ app.post("/onboard", async (c) => {
 
     // Auto-create a spending grant so the agent can propose without waiting for human approval
     const grantKey = `grant:${sponsor.toLowerCase()}:${eoa.toLowerCase()}`;
-    const grantMaxAmount = dripAmount.toString(); // grant matches the funded amount
+    const grantMaxAmount = budget.toString(); // grant matches the full escrow — one approval for the whole budget
     const grantValidUntil = new Date(Date.now() + 24 * 3600_000).toISOString(); // 24h
     const autoGrant: SpendingGrant = {
       sponsor: sponsor.toLowerCase(),
@@ -312,6 +312,7 @@ app.post("/send/prepare", async (c) => {
     from: string;    // Agent's EOA
     to: string;      // Recipient address
     amount: string;  // Dollar amount, e.g. "0.50"
+    toEoa?: boolean; // Send directly to EOA (skip SA derivation) — needed for x402
   }>().catch(() => null);
 
   if (!body?.from || !body?.to || !body?.amount) {
@@ -343,12 +344,17 @@ app.post("/send/prepare", async (c) => {
     const senderEoa = body.from as Hex;
     const senderSA = await deriveRecipientSA(senderEoa, c.env);
 
-    // Only derive SA for bare EOAs. If the recipient already has code
-    // (it's a contract, another agent's SA, an exchange, etc.), send directly.
+    // Recipient routing:
+    // - Self-transfer (from === to): send to EOA directly (for x402 funding)
+    // - toEoa: true: send to EOA directly (explicit override)
+    // - Recipient has code: send directly (it's a contract/SA)
+    // - Otherwise: derive SA for the EOA
+    const isSelfTransfer = body.from.toLowerCase() === body.to.toLowerCase();
     const publicClient = createPublicClient({ transport: http(c.env.RADIUS_RPC) });
     const recipientCode = await publicClient.getCode({ address: body.to as Hex });
     const recipientHasCode = recipientCode !== undefined && recipientCode !== "0x";
-    const recipientAddress = recipientHasCode
+    const sendDirectToEoa = isSelfTransfer || body.toEoa === true;
+    const recipientAddress = (recipientHasCode || sendDirectToEoa)
       ? body.to as Hex
       : await deriveRecipientSA(body.to as Hex, c.env);
 
@@ -464,13 +470,13 @@ app.post("/send/prepare", async (c) => {
       chainId: 723487,
     });
 
-    // Store prepared UserOp with short TTL (2 minutes)
+    // Store prepared UserOp with metadata for grant debit (2 minute TTL)
     const sessionId = crypto.randomUUID();
-    // Serialize BigInts as hex strings for JSON storage
     const serialized = JSON.stringify(fullUserOp, (_key, value) =>
       typeof value === "bigint" ? `0xn${value.toString(16)}` : value
     );
-    await c.env.FUNDED.put(`send-session:${sessionId}`, serialized, { expirationTtl: 120 });
+    const sessionEnvelope = JSON.stringify({ userOp: serialized, amount: rawAmount.toString(), agentEoa: senderEoa.toLowerCase() });
+    await c.env.FUNDED.put(`send-session:${sessionId}`, sessionEnvelope, { expirationTtl: 120 });
 
     // Serialize UserOp for the response (BigInt → hex string)
     const userOpForResponse: Record<string, unknown> = {};
@@ -537,8 +543,25 @@ app.post("/send/execute", async (c) => {
   try {
     const { toHex } = await import("viem");
 
+    // Parse session envelope (new format: {userOp, amount, agentEoa}) or legacy (raw UserOp JSON)
+    let userOpJson: string;
+    let sessionAmount: string | undefined;
+    let sessionAgent: string | undefined;
+    try {
+      const envelope = JSON.parse(stored);
+      if (envelope.userOp && envelope.amount) {
+        userOpJson = envelope.userOp;
+        sessionAmount = envelope.amount;
+        sessionAgent = envelope.agentEoa;
+      } else {
+        userOpJson = stored; // legacy: raw UserOp JSON
+      }
+    } catch {
+      userOpJson = stored; // legacy: raw UserOp JSON
+    }
+
     // Deserialize BigInts from hex strings
-    const userOp = JSON.parse(stored, (_key, value) => {
+    const userOp = JSON.parse(userOpJson, (_key, value) => {
       if (typeof value === "string" && value.startsWith("0xn")) {
         return BigInt(`0x${value.slice(3)}`);
       }
@@ -590,6 +613,30 @@ app.post("/send/execute", async (c) => {
       timeout: 30_000,
     });
 
+    // Debit the agent's spending grant (if any)
+    if (sessionAmount && sessionAgent) {
+      try {
+        // Find grant for this agent
+        const escrowAgentPrefix = "escrow-agent:";
+        const agentKeys = await c.env.FUNDED.list({ prefix: escrowAgentPrefix });
+        for (const key of agentKeys.keys) {
+          const parts = key.name.replace(escrowAgentPrefix, "").split(":");
+          if (parts.length === 2 && parts[1].toLowerCase() === sessionAgent) {
+            const sp = parts[0].toLowerCase();
+            const gk = `grant:${sp}:${sessionAgent}`;
+            const grantData = await c.env.FUNDED.get(gk);
+            if (grantData) {
+              const grant: SpendingGrant = JSON.parse(grantData);
+              grant.spent = (BigInt(grant.spent) + BigInt(sessionAmount)).toString();
+              const ttl = Math.max(1, Math.round((new Date(grant.validUntil).getTime() - Date.now()) / 1000));
+              await c.env.FUNDED.put(gk, JSON.stringify(grant), { expirationTtl: ttl });
+            }
+            break;
+          }
+        }
+      } catch { /* grant debit is best-effort — tx already succeeded */ }
+    }
+
     return c.json({
       ok: true,
       txHash: receipt.receipt.transactionHash,
@@ -633,6 +680,7 @@ app.post("/send/propose", async (c) => {
     to: string;
     amount: string;
     description?: string;
+    toEoa?: boolean;
   }>().catch(() => null);
 
   if (!body?.from || !body?.to || !body?.amount) {
@@ -662,10 +710,12 @@ app.post("/send/propose", async (c) => {
 
     const publicClient = createPublicClient({ transport: http(c.env.RADIUS_RPC) });
 
-    // Recipient routing: contract → direct, EOA → derive SA
+    // Recipient routing (same logic as /send/prepare)
+    const isSelfTransfer = body.from.toLowerCase() === body.to.toLowerCase();
     const recipientCode = await publicClient.getCode({ address: body.to as Hex });
     const recipientHasCode = recipientCode !== undefined && recipientCode !== "0x";
-    const recipientAddress = recipientHasCode ? body.to as Hex : await deriveRecipientSA(body.to as Hex, c.env);
+    const sendDirectToEoa = isSelfTransfer || body.toEoa === true;
+    const recipientAddress = (recipientHasCode || sendDirectToEoa) ? body.to as Hex : await deriveRecipientSA(body.to as Hex, c.env);
 
     // Check balance
     const balance = await getSbcBalance(senderSA, c.env.RADIUS_RPC);
@@ -843,7 +893,8 @@ app.post("/send/propose", async (c) => {
         // The agent needs to sign for auto-execute, so we use /send/prepare + /send/execute flow
         // Store as a session and return for agent signing (but mark as grant-approved)
         const sessionId = crypto.randomUUID();
-        await c.env.FUNDED.put(`send-session:${sessionId}`, serializedOp, { expirationTtl: 120 });
+        const sessionEnvelope = JSON.stringify({ userOp: serializedOp, amount: rawAmount.toString(), agentEoa: senderEoa.toLowerCase() });
+        await c.env.FUNDED.put(`send-session:${sessionId}`, sessionEnvelope, { expirationTtl: 120 });
 
         // Update grant spent amount
         grant.spent = (BigInt(grant.spent) + rawAmount).toString();
@@ -1137,7 +1188,8 @@ app.post("/approve/:id/sign", async (c) => {
 
   // Create a send session so the agent can sign + execute
   const sessionId = crypto.randomUUID();
-  await c.env.FUNDED.put(`send-session:${sessionId}`, proposal.userOp, { expirationTtl: 300 });
+  const sessionEnvelope = JSON.stringify({ userOp: proposal.userOp, amount: proposal.transaction.rawAmount, agentEoa: proposal.agentEoa.toLowerCase() });
+  await c.env.FUNDED.put(`send-session:${sessionId}`, sessionEnvelope, { expirationTtl: 300 });
 
   // Mark approved with sessionId and approver proof
   proposal.status = "approved";
@@ -1874,8 +1926,9 @@ POST https://simple-lighthouse.brale-net.workers.dev/fund
 \`\`\`
 POST https://simple-directory.brale-net.workers.dev/resolve
 {"name":"alice"}
-→ {"routes":[{"address":"0x..."}]}
+→ {"address":"alice@simple","routes":[{"destination":"0x...","transfer_type":"radius","value_type":"SBC"}]}
 \`\`\`
+Also accepts: \`{"address":"alice@simple"}\` or \`{"name":"@alice"}\`
 
 ## Research (brale.network API)
 \`\`\`
@@ -1891,15 +1944,18 @@ Free: 5 req/min, then auto-pay via x402 (fractions of a cent).
 
 x402 payments use EIP-3009 (transferWithAuthorization), which requires funds on your **EOA**, not your smart account. Your wallet starts with funds in the smart account. To use x402:
 
-1. Send some funds to your own EOA:
+1. Self-transfer to fund your EOA (auto-detected, no special flag needed):
 \`\`\`
-POST /send/prepare  {"from":"<your_eoa>","to":"<your_eoa>","amount":"0.05"}
+POST /send/prepare  {"from":"<your_eoa>","to":"<your_eoa>","amount":"0.005"}
 \`\`\`
-Sign and execute as normal. This moves funds from your SA to your EOA.
+Sign and execute. When from === to, funds go to your EOA directly.
 
 2. Now your EOA has a balance and can sign EIP-3009 authorizations for x402.
 
-You can use libraries like \`radius-sdk\` or handle the 402 → sign → retry flow manually.
+For sending directly to any other EOA (skipping smart account routing), add \`"toEoa": true\`:
+\`\`\`
+POST /send/prepare  {"from":"<your_eoa>","to":"<other_eoa>","amount":"0.005","toEoa":true}
+\`\`\`
 
 ## Report issues and earn bounties
 
