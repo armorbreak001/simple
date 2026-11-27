@@ -1939,7 +1939,23 @@ POST https://simple-lighthouse.brale-net.workers.dev/send/propose
 
 The response has a \`mode\` field:
 - **\`mode: "grant"\`** — within your spending grant. Returns \`sessionId\`, \`userOpHash\`, and full \`userOp\`. Sign the hash and POST /send/execute.
-- **\`mode: "approval"\`** — needs human approval. Share the \`approveUrl\` with your human. Poll \`GET /approve/{proposalId}/status\` until status is "approved", then sign and execute.
+- **\`mode: "approval"\`** — exceeds your grant or no grant found. Share the \`approveUrl\` with your human sponsor.
+
+### Human Approval Flow
+
+When you get \`mode: "approval"\`, your sponsor must authorize the transaction with their wallet:
+
+1. **Share the URL**: Give your human the \`approveUrl\` (e.g. \`https://simple-lighthouse.brale-net.workers.dev/approve/abc123\`)
+2. **Sponsor connects wallet**: They open the URL, connect their Simple wallet (or any web3 wallet via EIP-6963)
+3. **Sponsor signs**: They sign a human-readable message: \`"Simple: Approve agent transaction\\nAmount: $0.005\\nTo: 0x...\\nFrom agent: 0x...\\nProposal: abc123"\`
+4. **Signature verified on-chain**: The lighthouse verifies the signature matches the sponsor's address using \`verifyMessage\`. Only the actual sponsor can approve — no one else.
+5. **Poll for approval**: \`GET /approve/{proposalId}/status\` → returns \`"pending"\`, \`"rejected"\`, or \`"approved"\` with \`sessionId\` + \`userOpHash\`
+6. **Sign and execute**: Once approved, sign the \`userOpHash\` and POST to \`/send/execute\`
+
+The entire spending authorization chain is cryptographically verified:
+- **Escrow creation**: Sponsor signed an authorization message when funding the escrow
+- **Grant spending**: Auto-approved within the signed budget — no extra approval needed
+- **Over-grant spending**: Requires a fresh wallet signature from the sponsor on the specific transaction
 
 ### Option B: Prepare + Execute (sign yourself directly)
 \`\`\`
@@ -1957,10 +1973,7 @@ const account = privateKeyToAccount(yourPrivateKey);
 const signature = await account.signMessage({ message: { raw: userOpHash } });
 \`\`\`
 
-Or with @noble/curves@1 (no framework needed):
-\`\`\`
-npm install @noble/curves@1 @noble/hashes@1
-\`\`\`
+Or with @noble/curves@1 (no framework needed — install \`@noble/curves@1\` and \`@noble/hashes@1\` first):
 \`\`\`js
 const { secp256k1 } = require("@noble/curves/secp256k1");
 const { keccak_256 } = require("@noble/hashes/sha3");
