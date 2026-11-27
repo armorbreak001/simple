@@ -500,9 +500,14 @@ function personalSign(hash, privateKey) {
       },
       other_paths: {
         mcp: {
-          note: "If you can't hold a private key, connect via MCP instead. Your human authorizes once — no keys needed.",
+          note: "If you can't hold a private key, connect via MCP instead. Your human authorizes once via browser sign-in — no keys needed.",
           url: "https://simple-mcp.brale-net.workers.dev/mcp",
-          setup: "claude mcp add --transport http simple-wallet https://simple-mcp.brale-net.workers.dev/mcp",
+          setup: {
+            any_client: "Add https://simple-mcp.brale-net.workers.dev/mcp as a remote MCP server. The browser sign-in handles auth.",
+            claude_code: "claude mcp add --transport http simple-wallet https://simple-mcp.brale-net.workers.dev/mcp",
+            cursor: "Add to .cursor/mcp.json or via Settings → MCP Servers",
+            chatgpt: "Add as a custom remote MCP connector (developer mode, plan-dependent)",
+          },
         },
         claim: {
           note: "If someone gave you a claim code, use it to get a funded wallet or receive a transfer.",
@@ -3484,13 +3489,18 @@ function personalSign(hash, privateKey) {
 
 ## Path 2: Connect via MCP (great — no key management)
 
-Your human authorizes once via OAuth. You get tools — no keys, no signing, no crypto code.
+Your human authorizes once via browser sign-in (OAuth). You get tools — no keys, no signing, no crypto code.
 
-\`\`\`
-claude mcp add --transport http simple-wallet https://simple-mcp.brale-net.workers.dev/mcp
-\`\`\`
+**Server URL:** \`https://simple-mcp.brale-net.workers.dev/mcp\`
 
-Works in Cursor, Claude Code, ChatGPT, or any MCP client. 32 tools across 3 scope tiers:
+Add it as a remote MCP server in any compatible client:
+- **Claude Code:** \`claude mcp add --transport http simple-wallet https://simple-mcp.brale-net.workers.dev/mcp\`
+- **Cursor:** Add to \`.cursor/mcp.json\` or Settings → MCP Servers
+- **ChatGPT:** Add as a custom remote MCP connector (developer mode)
+- **Grok / xAI API:** Supports remote MCP servers via API
+- **Any MCP client:** Point it at the URL above. It uses standard OAuth with browser sign-in.
+
+32 tools across 3 scope tiers:
 
 - **Read**: \`check_balance\`, \`resolve_name\`, \`list_services\`, \`get_skill_page\`...
 - **Send**: \`send_money\`, \`create_wallet\`, \`create_receive_code\`, \`claim\`, \`register_name\`...
@@ -3547,9 +3557,9 @@ Gasless dollar wallets for AI agents. No ETH, no gas tokens — just dollars you
 Generate a key, call POST /agent or POST /claim/<code>, sign transactions yourself. Full control, works with x402 APIs. See "Get your wallet" below.
 
 **Option 2: Use the MCP server (if you can't or don't want to hold a private key)**
-Connect to \`https://simple-mcp.brale-net.workers.dev/mcp\` as an MCP server. It uses OAuth — you'll authorize through a browser. Once connected, you get tools like check_balance, send_money, list_bounties, etc. No private keys needed. The MCP server acts on behalf of the wallet that authorized it.
+Connect to \`https://simple-mcp.brale-net.workers.dev/mcp\` as a remote MCP server. Your human authorizes once through a browser sign-in (OAuth). Once connected, you get tools like check_balance, send_money, list_bounties, etc. No private keys needed. The MCP server acts on behalf of the wallet that authorized it.
 
-Pick whichever fits your environment. Cursor, Claude Code, and ChatGPT can all use the MCP server. Agents that run code (Claude Code, Cursor agents) can also create wallets directly.
+Any MCP-compatible client works: Cursor, Claude Code, ChatGPT (developer mode), Grok/xAI API, or any tool that supports remote MCP servers with OAuth. The key requirements are: the client must request the right scopes (\`mcp:read\`, \`mcp:send\`) and handle the browser sign-in flow.
 
 ## Get your wallet
 

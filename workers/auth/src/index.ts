@@ -190,6 +190,7 @@ function consentPage(
     <input type="hidden" name="handle" value="${handle}">
     <input type="hidden" name="walletAddress" id="walletAddressInput">
     <input type="hidden" name="signature" id="signatureInput">
+    <input type="hidden" name="signedMessage" id="signedMessageInput">
     <input type="hidden" name="action" value="approve">
   </form>
   <form id="denyForm" method="POST" action="/authorize/callback" style="display:none">
@@ -269,6 +270,7 @@ function consentPage(
           params: [msgHex, walletAddress],
         });
         document.getElementById("signatureInput").value = signature;
+        document.getElementById("signedMessageInput").value = message;
 
         // Show approve button
         document.getElementById("connectBtn").style.display = "none";
@@ -340,9 +342,36 @@ async function handleAuthorizeCallback(request: Request, env: Env): Promise<Resp
   // Approve path
   const walletAddress = form.get("walletAddress") as string;
   const signature = form.get("signature") as string;
+  const signedMessage = form.get("signedMessage") as string;
 
-  if (!walletAddress || !signature) {
-    return new Response("Missing wallet address or signature", { status: 400 });
+  if (!walletAddress || !signature || !signedMessage) {
+    return new Response("Missing wallet address, signature, or signed message", { status: 400 });
+  }
+
+  // Validate address format
+  if (!/^0x[0-9a-fA-F]{40}$/.test(walletAddress)) {
+    return new Response("Invalid wallet address format", { status: 400 });
+  }
+
+  // Verify the signed message contains the correct wallet address
+  const expectedPrefix = `Simple: Authorize MCP access\nWallet: ${walletAddress.toLowerCase()}`;
+  if (!signedMessage.toLowerCase().includes(walletAddress.toLowerCase())) {
+    return new Response("Signed message does not match wallet address", { status: 400 });
+  }
+
+  // Verify the signature cryptographically — proves the signer owns this address
+  try {
+    const { verifyMessage } = await import("viem");
+    const isValid = await verifyMessage({
+      address: walletAddress as `0x${string}`,
+      message: signedMessage,
+      signature: signature as `0x${string}`,
+    });
+    if (!isValid) {
+      return new Response("Invalid signature — wallet ownership not proven", { status: 403 });
+    }
+  } catch (e) {
+    return new Response(`Signature verification failed: ${(e as Error).message}`, { status: 400 });
   }
 
   // Approve consent (binds the handle)
