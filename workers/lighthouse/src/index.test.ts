@@ -27,6 +27,7 @@ vi.mock("viem", () => ({
   http: () => ({}),
   encodeFunctionData: () => "0xmockdata",
   verifyMessage: () => Promise.resolve(true),
+  recoverMessageAddress: () => Promise.resolve("0x1234567890123456789012345678901234567890"),
   erc20Abi: [],
   parseAbi: () => [],
 }));
