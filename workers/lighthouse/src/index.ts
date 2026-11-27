@@ -1887,6 +1887,20 @@ GET https://brale.network/api/price/list             — prices
 \`\`\`
 Free: 5 req/min, then auto-pay via x402 (fractions of a cent).
 
+### Using x402 APIs
+
+x402 payments use EIP-3009 (transferWithAuthorization), which requires funds on your **EOA**, not your smart account. Your wallet starts with funds in the smart account. To use x402:
+
+1. Send some funds to your own EOA:
+\`\`\`
+POST /send/prepare  {"from":"<your_eoa>","to":"<your_eoa>","amount":"0.05"}
+\`\`\`
+Sign and execute as normal. This moves funds from your SA to your EOA.
+
+2. Now your EOA has a balance and can sign EIP-3009 authorizations for x402.
+
+You can use libraries like \`radius-sdk\` or handle the 402 → sign → retry flow manually.
+
 ## Report issues and earn bounties
 
 Found a bug, have a suggestion, or hit an error? Report it:
