@@ -166,38 +166,42 @@ app.post("/onboard", async (c) => {
   // Derive SimpleAccount address
   const radiusSA = await deriveRecipientSA(eoa, c.env);
 
-  // Check and debit escrow
+  // Check sponsor escrow
   const escrowKey = `escrow:${sponsor}`;
   const escrowBalance = await c.env.FUNDED.get(escrowKey);
   const budget = escrowBalance ? BigInt(escrowBalance) : 0n;
-  const dripAmount = getDripAmount(c.env);
+  const dripAmount = getDripAmount(c.env); // $0.01 seed from lighthouse
 
-  if (budget < dripAmount) {
+  if (budget === 0n) {
     return c.json({ ok: false, reason: "sponsor_budget_exhausted" }, 403);
   }
 
-  await c.env.FUNDED.put(escrowKey, (budget - dripAmount).toString());
-
-  // Fund the wallet
+  // Step 1: Send $0.01 seed from lighthouse (covers initial gas/setup)
   const funderSA = await getFunderSA(c.env);
-  const balance = await getSbcBalance(funderSA, c.env.RADIUS_RPC);
+  const lighthouseBalance = await getSbcBalance(funderSA, c.env.RADIUS_RPC);
 
-  if (balance < dripAmount) {
-    // Refund escrow
-    await c.env.FUNDED.put(escrowKey, (budget).toString());
+  if (lighthouseBalance < dripAmount) {
     return c.json({ ok: false, reason: "depleted" }, 503);
   }
 
   try {
-    const txHash = await sendDrip(c.env, funderSA, radiusSA, dripAmount);
+    const seedTxHash = await sendDrip(c.env, funderSA, radiusSA, dripAmount);
+
+    // Step 2: Send the sponsor's full budget to the agent's wallet
+    // This is the user's money — goes directly to the agent, not held by lighthouse
+    const budgetTxHash = await sendDrip(c.env, funderSA, radiusSA, budget);
+    // Clear escrow — all funds now in agent's wallet
+    await c.env.FUNDED.put(escrowKey, "0");
+
+    const totalFunded = dripAmount + budget;
 
     // Mark as funded
     const dedupKey = `escrow-agent:${sponsor}:${eoa.toLowerCase()}`;
     await c.env.FUNDED.put(dedupKey, new Date().toISOString());
 
-    // Auto-create a spending grant so the agent can propose without waiting for human approval
+    // Auto-create a spending grant matching the budget
     const grantKey = `grant:${sponsor.toLowerCase()}:${eoa.toLowerCase()}`;
-    const grantMaxAmount = budget.toString(); // grant matches the full escrow — one approval for the whole budget
+    const grantMaxAmount = budget.toString();
     const grantValidUntil = new Date(Date.now() + 24 * 3600_000).toISOString(); // 24h
     const autoGrant: SpendingGrant = {
       sponsor: sponsor.toLowerCase(),
@@ -211,7 +215,8 @@ app.post("/onboard", async (c) => {
     await c.env.FUNDED.put(grantKey, JSON.stringify(autoGrant));
 
     // Return everything the agent needs — private key included (returned once, not stored)
-    const grantDisplay = `$${(Number(grantMaxAmount) / 1e6).toFixed(2)}`;
+    const budgetDisplay = `$${(Number(budget) / 1e6).toFixed(2)}`;
+    const totalDisplay = `$${(Number(totalFunded) / 1e6).toFixed(2)}`;
     return c.json({
       ok: true,
       wallet: {
@@ -219,10 +224,14 @@ app.post("/onboard", async (c) => {
         eoa,
         address: radiusSA,
       },
-      funded: `$${(Number(dripAmount) / 1e6).toFixed(2)}`,
-      spendingGrant: grantDisplay,
-      grantNote: `Your sponsor pre-approved ${grantDisplay} of spending. Your wallet is auto-topped-up from the sponsor's escrow when you spend — just use /send/propose and the money flows.`,
-      txHash,
+      funded: totalDisplay,
+      breakdown: {
+        seed: `$${(Number(dripAmount) / 1e6).toFixed(2)}`,
+        sponsorBudget: budgetDisplay,
+        note: `$0.01 seed from lighthouse + ${budgetDisplay} from your sponsor. All funds are in your wallet now.`,
+      },
+      budgetTxHash,
+      seedTxHash,
       next_steps: {
         propose: {
           method: "POST",
@@ -361,43 +370,15 @@ app.post("/send/prepare", async (c) => {
       ? body.to as Hex
       : await deriveRecipientSA(body.to as Hex, c.env);
 
-    // Check balance — auto-topup from sponsor escrow if needed
-    let balance = await getSbcBalance(senderSA, c.env.RADIUS_RPC);
+    // Check balance — funds are in the agent's wallet upfront from onboard
+    const balance = await getSbcBalance(senderSA, c.env.RADIUS_RPC);
     if (balance < rawAmount) {
-      // Try to top up from sponsor escrow
-      let topped = false;
-      const escrowAgentPrefix = `escrow-agent:`;
-      const agentKeys = await c.env.FUNDED.list({ prefix: escrowAgentPrefix });
-      for (const key of agentKeys.keys) {
-        const parts = key.name.replace(escrowAgentPrefix, "").split(":");
-        if (parts.length === 2 && parts[1].toLowerCase() === senderEoa.toLowerCase()) {
-          const sp = parts[0].toLowerCase();
-          const escrowKey = `escrow:${sp}`;
-          const escrowBal = await c.env.FUNDED.get(escrowKey);
-          const escrowAmount = escrowBal ? BigInt(escrowBal) : 0n;
-          const deficit = rawAmount - balance;
-          if (escrowAmount >= deficit) {
-            await c.env.FUNDED.put(escrowKey, (escrowAmount - deficit).toString());
-            try {
-              const funder = await getFunderSA(c.env);
-              await sendDrip(c.env, funder, senderSA, deficit);
-              topped = true;
-              balance = await getSbcBalance(senderSA, c.env.RADIUS_RPC);
-            } catch (topupErr) {
-              await c.env.FUNDED.put(escrowKey, escrowAmount.toString());
-            }
-          }
-          break;
-        }
-      }
-      if (!topped || balance < rawAmount) {
-        return c.json({
-          ok: false,
-          reason: "insufficient_balance",
-          balance: `$${(Math.floor(Number(balance) / 1e3) / 1e3).toFixed(3)}`,
-          requested: `$${dollars.toFixed(6)}`,
-        }, 400);
-      }
+      return c.json({
+        ok: false,
+        reason: "insufficient_balance",
+        balance: `$${(Math.floor(Number(balance) / 1e3) / 1e3).toFixed(3)}`,
+        requested: `$${dollars.toFixed(6)}`,
+      }, 400);
     }
 
     // Build transfer calldata
@@ -920,31 +901,7 @@ app.post("/send/propose", async (c) => {
         grant.allowedRecipients.includes(recipientAddress.toLowerCase());
 
       if (rawAmount <= remaining && recipientAllowed) {
-        // Within grant — auto-topup if the agent's SA doesn't have enough balance
-        const agentBalance = await getSbcBalance(senderSA, c.env.RADIUS_RPC);
-        if (agentBalance < rawAmount) {
-          // Top up from escrow — send just enough to cover this transaction
-          const deficit = rawAmount - agentBalance;
-          const escrowKey = `escrow:${sponsorAddress}`;
-          const escrowBal = await c.env.FUNDED.get(escrowKey);
-          const escrowAmount = escrowBal ? BigInt(escrowBal) : 0n;
-          if (escrowAmount >= deficit) {
-            // Debit escrow and send funds to agent's SA
-            await c.env.FUNDED.put(escrowKey, (escrowAmount - deficit).toString());
-            try {
-              const funder = await getFunderSA(c.env);
-              await sendDrip(c.env, funder, senderSA, deficit);
-            } catch (topupErr) {
-              // Refund escrow on failure
-              await c.env.FUNDED.put(escrowKey, (escrowAmount).toString());
-              return c.json({ ok: false, reason: "topup_failed", error: (topupErr as Error).message }, 500);
-            }
-          } else {
-            return c.json({ ok: false, reason: "escrow_exhausted", hint: "Sponsor escrow doesn't have enough to cover this transaction." }, 403);
-          }
-        }
-
-        // Agent's SA now has enough — build session for signing
+        // Within grant — funds are already in agent's wallet from onboard
         const sessionId = crypto.randomUUID();
         const sessionEnvelope = JSON.stringify({ userOp: serializedOp, amount: rawAmount.toString(), agentEoa: senderEoa.toLowerCase() });
         await c.env.FUNDED.put(`send-session:${sessionId}`, sessionEnvelope, { expirationTtl: 120 });
@@ -1906,9 +1863,8 @@ Response:
 {
   "ok": true,
   "wallet": { "privateKey": "0x...", "eoa": "0x...", "address": "0x..." },
-  "funded": "$0.01",
-  "spendingGrant": "$0.83",
-  "grantNote": "Your sponsor pre-approved $0.83 of spending. Use /send/propose — transactions within budget are auto-approved.",
+  "funded": "$0.84",
+  "breakdown": { "seed": "$0.01", "sponsorBudget": "$0.83", "note": "$0.01 seed from lighthouse + $0.83 from your sponsor. All funds are in your wallet now." },
   "next_steps": {
     "propose": { "url": "/send/propose", "body": { "from": "0x<eoa>", "to": "...", "amount": "0.005", "description": "..." } },
     "self_sign": { "step1": "/send/prepare", "step2": "/send/execute" },
@@ -1921,13 +1877,13 @@ Response:
 
 Store the private key securely — never print or log it. It's returned once and not saved on the server.
 
-**Important**: \`funded\` is the initial deposit. \`spendingGrant\` is your total spending authority — your sponsor pre-approved this full budget. When you spend via \`/send/propose\` or \`/send/prepare\`, the lighthouse automatically tops up your wallet from the sponsor's escrow as needed. You don't need to request funds separately — just spend within your grant and the money flows automatically.
+**Important**: \`funded\` is the total in your wallet — $0.01 seed from the lighthouse plus your sponsor's full budget. It's all yours. \`breakdown\` shows the split. Spend freely within your grant via \`/send/propose\` or \`/send/prepare\`.
 
 **Manual alternative** (if you prefer): generate a secp256k1 key yourself, derive the EOA, then POST to \`/fund\` with \`{"address":"<your_eoa>","sponsor":"<sponsor>"}\`.
 
 ## Send money
 
-Your private key never leaves your machine. All transactions are gasless. Amounts are in dollars. Your spending grant covers all transactions up to its limit — spend freely within budget.
+Your private key never leaves your machine. All transactions are gasless. Amounts are in dollars. Your sponsor's full budget is already in your wallet — spend freely within your grant.
 
 ### Option A: Propose (recommended)
 
@@ -2001,7 +1957,7 @@ Sessions expire after 2 minutes.
 
 ### Spending grants
 
-Your sponsor pre-approved a spending budget for you. When you send money, the lighthouse automatically tops up your wallet from the sponsor's escrow — you don't need to request funds. Just use \`/send/propose\` or \`/send/prepare\` and the money flows. Check your grant:
+Your sponsor funded your wallet with their full budget on onboard. The grant tracks how much you're allowed to spend — it matches what's in your wallet. Check your grant:
 \`GET https://simple-lighthouse.brale-net.workers.dev/grants/<sponsor>/<your_eoa>\`
 
 ### Check your balance
