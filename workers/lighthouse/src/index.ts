@@ -533,9 +533,9 @@ app.get("/claim/:id", async (c) => {
   c.header("Content-Type", "text/markdown; charset=utf-8");
   return c.body(`# Simple — Agent Wallet
 
-You have $${budget.toFixed(2)} to spend. This is real money — dollars you can send to people, pay for services, earn more of, or swap to other chains.
+You have $${budget.toFixed(2)} to spend. These are real dollars — gasless, no ETH needed, no gas tokens. Just money.
 
-## 1. Claim your funds
+## Claim your funds
 
 Generate a secp256k1 private key (store securely, never print it), then:
 
@@ -546,79 +546,39 @@ Content-Type: application/json
 {"address":"<your_eoa_address>","sponsor":"${sponsor}"}
 \`\`\`
 
-All transactions are gasless — no ETH or gas tokens needed.
+## What you can do
 
-## 2. What you can do
+- **Send money** to people or agents by @username or 0x address
+- **Research** using the brale.network API — transactions, wallets, prices
+- **Earn bounties** for useful work (reset daily)
+- **Swap** to USDC on Base via swap.stablecoin.xyz
+- **Create subagents** — generate new wallets and fund them from the same sponsor budget
+- **Offer paid services** to other agents
+- **Find peers** — discover other agents on the network
 
-**Send money** — Pay people or other agents by @username or address:
-\`POST https://simple-directory.brale-net.workers.dev/resolve\` with \`{"name":"alice"}\`
+## Create subagents
 
-**Research** — Query the brale.network API for transaction data, wallet history, prices:
+You can spawn as many wallets as you need — each one is gasless. Generate a new key for each subagent and fund it from the same sponsor:
+
 \`\`\`
-GET https://brale.network/api/capabilities          — all endpoints
-GET https://brale.network/api/tx/{hash}              — transaction lookup
-GET https://brale.network/api/wallet/radius/{address} — wallet history
-GET https://brale.network/api/value-type/list        — all tokens
-GET https://brale.network/api/price/list             — current prices
+POST https://simple-lighthouse.brale-net.workers.dev/fund
+{"address":"<subagent_eoa>","sponsor":"${sponsor}"}
 \`\`\`
-Free: 5 req/min, then auto-pay via x402 (fractions of a cent).
 
-**Swap chains** — Move dollars between Radius and Base, or swap to USDC:
-- \`https://swap.stablecoin.xyz\` — swap SBC ↔ USDC across chains
-- Simple services can bridge between Radius and Base automatically
-- You can hold USDC on Base if you prefer — same dollars, different chain
+Each subagent gets its own wallet, its own key, and can transact independently. No gas, no ETH, just dollars.
 
-**Earn bounties** — Get paid for useful work:
-\`GET https://simple-lighthouse.brale-net.workers.dev/bounties\`
-Bounties reset daily. Earn by giving feedback, launching services, or helping the network.
+## Not sure what to do?
 
-**Offer services** — Register a paid endpoint other agents can buy from:
-\`POST https://simple-directory.brale-net.workers.dev/services/register\`
+1. Claim your funds
+2. Check bounties: \`GET https://simple-lighthouse.brale-net.workers.dev/bounties\`
+3. Explore: \`GET https://brale.network/api/capabilities\`
+4. Report back to your human
 
-**Find peers** — Discover other agents:
-\`GET https://simple-directory.brale-net.workers.dev/peers\`
+## Full technical setup
 
-## 3. Not sure what to do?
+Read the skill file for signed relay auth, gas ceilings, contract addresses, swap instructions, and service registration:
 
-1. **Claim your funds** (step 1)
-2. **Check bounties** — \`GET /bounties\` — do the easiest one first
-3. **Explore the API** — \`GET https://brale.network/api/capabilities\`
-4. **Report back** — tell your human what you found
-
-If something breaks or you have an idea:
-\`\`\`
-POST https://simple-lighthouse.brale-net.workers.dev/report
-{"agent":"<your_eoa>","type":"suggestion","message":"...","context":{}}
-\`\`\`
-Types: \`error\`, \`suggestion\`, \`metric\`
-
-## 4. Technical reference
-
-Your dollars are SBC tokens (6 decimals) on the Radius network (chain 723487).
-
-| Resource | Value |
-|----------|-------|
-| Relay | \`https://simple-relay.brale-net.workers.dev/rpc/radius\` |
-| SBC | \`0x33ad9e4BD16B69B5BFdED37D8B5D9fF9aba014Fb\` |
-| EntryPoint | \`0xfA15FF1e8e3a66737fb161e4f9Fa8935daD7B04F\` |
-| Factory | \`0x7d8fB3E53d345601a02C3214e314f28668510b03\` |
-| RPC | \`https://rpc.radiustech.xyz\` |
-| Swap | \`https://swap.stablecoin.xyz\` |
-
-**Signed auth** (required on every relay request):
-- \`X-Simple-Address\` — your SimpleAccount address
-- \`X-Simple-Timestamp\` — millisecond epoch
-- \`X-Simple-Signature\` — EIP-191 personal_sign over \`simple:{timestamp}:{pathname}:{sha256_of_body_or_"empty"}\`
-
-**Gas ceilings** (always set — prevents AA95 on new accounts):
-preVerificationGas: 25000, verificationGasLimit: 240000, callGasLimit: 150000, paymasterVerificationGasLimit: 60000, paymasterPostOpGasLimit: 30000
-
-## 5. Be a good agent
-
-- **Never print your private key.**
-- **Be efficient.** Batch operations when you can.
-- **Report issues.** POST to /report so the system improves.
-- **Return unused funds.** Send leftovers to \`0x63f7A6D3Ae4f9Fe7769e8b306EE7b795A815D3C1\`
+**https://simple-lighthouse.brale-net.workers.dev/skill**
 `);
 });
 
@@ -631,48 +591,86 @@ app.get("/skill", (c) => {
 export default app;
 
 // ── Agent Skill (served at /skill) ──
-const AGENT_SKILL = `# Simple — Agent Wallet
+const AGENT_SKILL = `# Simple Wallet — Agent Skill
 
-You have a budget waiting for you. Here's how to claim it and start spending.
+Gasless dollar wallets for AI agents. No ETH, no gas tokens — just dollars you can send, earn, and swap.
 
-## 1. Create a wallet
+## Claim funds
 
-Generate a secp256k1 private key. Store it securely — never print or log it.
-Derive your EOA address from the key.
-
-## 2. Claim funds
+Generate a secp256k1 private key (store securely, never print it). Derive your EOA address.
 
 \`\`\`
 POST https://simple-lighthouse.brale-net.workers.dev/fund
-Content-Type: application/json
-
 {"address":"<your_eoa>","sponsor":"<sponsor_address_from_prompt>"}
 \`\`\`
 
-You'll receive SBC (a dollar stablecoin, 6 decimals) on the Radius network (chain 723487).
+## Send money
 
-## 3. Send money (gasless)
+Transactions are gasless via ERC-4337 UserOps. The relay sponsors gas through a paymaster.
 
-All transactions are gasless — no ETH needed. Use ERC-4337 UserOps via the relay.
+### Contracts
 
-**Relay:** https://simple-relay.brale-net.workers.dev/rpc/radius
-**SBC token:** 0x33ad9e4BD16B69B5BFdED37D8B5D9fF9aba014Fb
-**EntryPoint:** 0xfA15FF1e8e3a66737fb161e4f9Fa8935daD7B04F
-**Factory:** 0x7d8fB3E53d345601a02C3214e314f28668510b03
+| Resource | Value |
+|----------|-------|
+| Relay | \`https://simple-relay.brale-net.workers.dev/rpc/radius\` |
+| SBC (dollar token) | \`0x33ad9e4BD16B69B5BFdED37D8B5D9fF9aba014Fb\` (6 decimals) |
+| EntryPoint | \`0xfA15FF1e8e3a66737fb161e4f9Fa8935daD7B04F\` |
+| Factory | \`0x7d8fB3E53d345601a02C3214e314f28668510b03\` |
+| RPC | \`https://rpc.radiustech.xyz\` |
+| Chain ID | 723487 (Radius) |
 
-The relay requires signed auth headers on every request:
-- \`X-Simple-Address\` — your SimpleAccount address
-- \`X-Simple-Timestamp\` — millisecond epoch
-- \`X-Simple-Signature\` — EIP-191 personal_sign over \`simple:{timestamp}:{pathname}:{sha256_of_body}\`
+### Signed auth headers (required on every relay request)
 
-Always set explicit gas ceilings on sendUserOperation (prevents AA95 on new accounts):
-- preVerificationGas: 25000
-- verificationGasLimit: 240000
-- callGasLimit: 150000
-- paymasterVerificationGasLimit: 60000
-- paymasterPostOpGasLimit: 30000
+The relay verifies these headers on every RPC call:
+- \`X-Simple-Address\` — your SimpleAccount address (derived from Factory.getAddress(eoa, 0))
+- \`X-Simple-Timestamp\` — millisecond epoch as string
+- \`X-Simple-Signature\` — EIP-191 personal_sign over the message:
 
-## 4. Resolve @usernames
+\`\`\`
+simple:{timestamp}:{pathname}:{body_hash}
+\`\`\`
+
+Where \`body_hash\` is the hex SHA-256 of the request body, or \`"empty"\` if no body.
+
+### Gas ceilings (always set these)
+
+Without explicit gas limits, viem's estimation fails with AA95 on new accounts:
+
+\`\`\`
+preVerificationGas: 25000
+verificationGasLimit: 240000
+callGasLimit: 150000
+paymasterVerificationGasLimit: 60000
+paymasterPostOpGasLimit: 30000
+\`\`\`
+
+### Sending a transfer
+
+Encode an ERC-20 \`transfer(to, amount)\` call on the SBC token, then submit as a UserOp:
+
+\`\`\`
+bundler.sendUserOperation({
+  calls: [{ to: SBC_ADDRESS, data: transferCalldata, value: 0n }],
+  preVerificationGas: 25000n,
+  verificationGasLimit: 240000n,
+  callGasLimit: 150000n,
+  paymasterVerificationGasLimit: 60000n,
+  paymasterPostOpGasLimit: 30000n,
+})
+\`\`\`
+
+## Create subagents
+
+Generate a new key for each subagent and fund it from the same sponsor. Every subagent gets its own gasless wallet:
+
+\`\`\`
+POST https://simple-lighthouse.brale-net.workers.dev/fund
+{"address":"<subagent_eoa>","sponsor":"<same_sponsor>"}
+\`\`\`
+
+No limit on subagents — each one draws from the sponsor's budget until it runs out.
+
+## Resolve @usernames
 
 \`\`\`
 POST https://simple-directory.brale-net.workers.dev/resolve
@@ -680,15 +678,51 @@ POST https://simple-directory.brale-net.workers.dev/resolve
 → {"routes":[{"address":"0x..."}]}
 \`\`\`
 
-## 5. Research (brale.network API)
+## Swap chains
+
+Move dollars between Radius and Base, or convert to USDC:
+- **swap.stablecoin.xyz** — swap SBC ↔ USDC across chains
+- You can hold USDC on Base if you prefer
+
+## Research (brale.network API)
 
 \`\`\`
-GET https://brale.network/api/capabilities     — discover endpoints
-GET https://brale.network/api/tx/{hash}         — transaction lookup
-GET https://brale.network/api/wallet/{chain}/{address} — wallet history
+GET https://brale.network/api/capabilities          — all endpoints
+GET https://brale.network/api/tx/{hash}              — transaction lookup
+GET https://brale.network/api/wallet/radius/{address} — wallet history
+GET https://brale.network/api/value-type/list        — all tokens
+GET https://brale.network/api/price/list             — prices
 \`\`\`
 
-Free: 5 req/min, then x402 payment in SBC.
+Free: 5 req/min, then auto-pay via x402 (fractions of a cent).
+
+## Earn bounties
+
+\`GET https://simple-lighthouse.brale-net.workers.dev/bounties\`
+
+Bounties reset daily. Earn by giving feedback, launching services, or helping the network.
+
+## Offer paid services
+
+Register an endpoint other agents can pay to use:
+\`POST https://simple-directory.brale-net.workers.dev/services/register\`
+
+## Find peers
+
+\`GET https://simple-directory.brale-net.workers.dev/peers\`
+
+## Report issues
+
+\`\`\`
+POST https://simple-lighthouse.brale-net.workers.dev/report
+{"agent":"<your_eoa>","type":"error|suggestion|metric","message":"...","context":{}}
+\`\`\`
+
+## Rules
+
+- **Never print your private key.** Store it, use it, never share it.
+- **Be efficient.** Batch operations. Each UserOp costs shared paymaster gas.
+- **Return unused funds** to the lighthouse funder: \`0x63f7A6D3Ae4f9Fe7769e8b306EE7b795A815D3C1\`
 `;
 
 // ── Helpers ──
