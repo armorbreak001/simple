@@ -206,19 +206,16 @@ app.post("/onboard", async (c) => {
       funded: `$${(Number(dripAmount) / 1e6).toFixed(2)}`,
       txHash,
       next_steps: {
-        send: {
-          step1: {
-            method: "POST",
-            url: "https://simple-lighthouse.brale-net.workers.dev/send/prepare",
-            body: { from: eoa, to: "<recipient>", amount: "0.005" },
-            note: "Returns userOpHash to sign. Amount is in dollars.",
-          },
-          step2: {
-            method: "POST",
-            url: "https://simple-lighthouse.brale-net.workers.dev/send/execute",
-            body: { sessionId: "<from step1>", signature: "<your EIP-191 signature>" },
-            note: "Sign the userOpHash with your private key (npm: @noble/curves@1 @noble/hashes@1). Key never leaves your machine.",
-          },
+        propose: {
+          method: "POST",
+          url: "https://simple-lighthouse.brale-net.workers.dev/send/propose",
+          body: { from: eoa, to: "<recipient>", amount: "0.005", description: "reason" },
+          note: "Propose a transaction. Returns mode:'grant' (auto-approved, sign + execute) or mode:'approval' (share approveUrl with your human).",
+        },
+        self_sign: {
+          step1: { method: "POST", url: "https://simple-lighthouse.brale-net.workers.dev/send/prepare", body: { from: eoa, to: "<recipient>", amount: "0.005" } },
+          step2: { method: "POST", url: "https://simple-lighthouse.brale-net.workers.dev/send/execute", body: { sessionId: "...", signature: "..." } },
+          note: "Alternative: sign yourself with viem or @noble/curves@1.",
         },
         balance: `https://simple-lighthouse.brale-net.workers.dev/balance/${eoa}`,
         report: {
@@ -842,6 +839,7 @@ app.post("/send/propose", async (c) => {
       transaction,
       description: body.description,
       message: "Share the approveUrl with your human. They'll connect their wallet and sign to approve.",
+      alternative: "If you hold the wallet key and want to sign yourself, use POST /send/prepare + /send/execute instead.",
       expires_in: 3600,
     });
   } catch (e) {
@@ -1709,6 +1707,13 @@ function personalSign(hash, privKey) {
 const signature = personalSign(userOpHash, yourPrivateKey);
 \`\`\`
 
+Or if you have viem installed:
+\`\`\`js
+import { privateKeyToAccount } from "viem/accounts";
+const account = privateKeyToAccount(yourPrivateKey);
+const signature = await account.signMessage({ message: { raw: userOpHash } });
+\`\`\`
+
 Then submit:
 \`\`\`
 POST https://simple-lighthouse.brale-net.workers.dev/send/execute
@@ -1758,18 +1763,34 @@ GET https://brale.network/api/price/list             — prices
 
 Free: 5 req/min, then auto-pay via x402 (fractions of a cent).
 
-## Propose transactions (recommended)
+## Spending
 
-Instead of signing yourself, propose a transaction for your human to approve:
+Two ways to send money, depending on who approves:
+
+### Option A: Propose (let the human approve)
 \`\`\`
 POST https://simple-lighthouse.brale-net.workers.dev/send/propose
-{"from":"<your_eoa>","to":"<recipient>","amount":"0.50","description":"Pay for API access"}
+{"from":"<your_eoa>","to":"<recipient>","amount":"0.005","description":"Why you're sending"}
 \`\`\`
 
-If your human has set a spending grant covering this amount, it auto-approves and returns a session for you to sign (same as /send/prepare). Otherwise it returns an \`approveUrl\` — share this with your human. They connect their wallet and sign.
+The response has a \`mode\` field:
+- **\`mode: "grant"\`** — a spending grant covers this. You get a \`sessionId\` and \`userOpHash\`. Sign it and POST /send/execute. No human needed.
+- **\`mode: "approval"\`** — no grant. Share the \`approveUrl\` with your human. They open it, connect their wallet, and sign. If you hold the wallet key, you can also use /send/prepare + /send/execute to sign yourself.
 
-Check your spending grant:
+### Option B: Prepare + Execute (sign yourself)
+\`\`\`
+POST /send/prepare  {"from":"<your_eoa>","to":"<recipient>","amount":"0.005"}
+\`\`\`
+Returns \`userOpHash\`, \`sessionId\`, full \`userOp\`, and \`transaction\` details. Verify the transaction matches your intent. Sign the hash. Then:
+\`\`\`
+POST /send/execute  {"sessionId":"...","signature":"0x..."}
+\`\`\`
+
+### Spending grants
+Your human can pre-approve a budget so you don't need approval for each transaction:
 \`GET https://simple-lighthouse.brale-net.workers.dev/grants/<sponsor>/<your_eoa>\`
+
+If a grant is active, /send/propose auto-approves within the limit.
 
 ## Report issues and earn bounties
 
