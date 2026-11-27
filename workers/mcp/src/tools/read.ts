@@ -82,19 +82,19 @@ export function registerReadTools(
   server.registerTool(
     "list_reports",
     {
-      description: "List submitted agent reports (bugs, suggestions, metrics).",
+      description: "List your submitted reports (bugs, suggestions, metrics). Shows only reports filed by your signed-in wallet.",
       inputSchema: {
-        type: z
-          .enum(["error", "suggestion", "metric"])
+        limit: z
+          .number()
           .optional()
-          .describe("Filter by report type."),
+          .describe("Max reports to return (default 50, max 200)."),
       },
     },
-    async ({ type }) => {
-      const url = type
-        ? `https://lighthouse/reports?type=${type}`
-        : "https://lighthouse/reports";
-      const res = await env.LIGHTHOUSE_SERVICE.fetch(new Request(url));
+    async ({ limit }) => {
+      const url = `https://lighthouse/reports/mine/${props.eoa}${limit ? `?limit=${limit}` : ""}`;
+      const res = await env.LIGHTHOUSE_SERVICE.fetch(
+        new Request(url, { headers: { "X-Internal-MCP": "1" } }),
+      );
       const data = await res.json();
       return { content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }] };
     },
@@ -201,14 +201,17 @@ export function registerReadTools(
     "get_suggestions",
     {
       description:
-        "List product improvement suggestions submitted by agents.",
+        "List your submitted suggestions. Shows only suggestions filed by your signed-in wallet.",
     },
     async () => {
+      const url = `https://lighthouse/reports/mine/${props.eoa}`;
       const res = await env.LIGHTHOUSE_SERVICE.fetch(
-        new Request("https://lighthouse/reports/suggestions"),
+        new Request(url, { headers: { "X-Internal-MCP": "1" } }),
       );
-      const data = await res.json();
-      return { content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }] };
+      const data = (await res.json()) as { ok: boolean; reports?: Array<{ type: string; [k: string]: unknown }> };
+      // Filter to suggestions only
+      const suggestions = (data.reports || []).filter((r) => r.type === "suggestion");
+      return { content: [{ type: "text" as const, text: JSON.stringify({ ok: true, suggestions }, null, 2) }] };
     },
   );
 

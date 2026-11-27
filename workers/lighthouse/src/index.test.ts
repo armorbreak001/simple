@@ -482,24 +482,34 @@ describe("Lighthouse /report", () => {
     expect(res.status).toBe(400);
   });
 
-  it("stores a suggestion and retrieves it via /reports/suggestions", async () => {
+  it("/reports/suggestions requires admin auth", async () => {
     const env = makeEnv();
+    const getReq = new Request("http://localhost/reports/suggestions");
+    const getRes = await app.fetch(getReq, env as never);
+    expect(getRes.status).toBe(403);
+  });
+
+  it("stores a suggestion and retrieves it via /reports/mine (MCP internal)", async () => {
+    const env = makeEnv();
+    const agent = "0x1234567890abcdef1234567890abcdef12345678";
     // Submit a suggestion
     const postReq = new Request("http://localhost/report", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ agent: "0xABC", type: "suggestion", message: "add batch sends" }),
+      body: JSON.stringify({ agent, type: "suggestion", message: "add batch sends" }),
     });
     const postRes = await app.fetch(postReq, env as never);
     expect(postRes.status).toBe(200);
 
-    // Retrieve suggestions
-    const getReq = new Request("http://localhost/reports/suggestions");
+    // Retrieve via /reports/mine/:agent (MCP internal)
+    const getReq = new Request(`http://localhost/reports/mine/${agent}`, {
+      headers: { "X-Internal-MCP": "1" },
+    });
     const getRes = await app.fetch(getReq, env as never);
     expect(getRes.status).toBe(200);
-    const body = await getRes.json() as { ok: boolean; suggestions: { message: string }[] };
+    const body = await getRes.json() as { ok: boolean; total: number; reports: { message: string }[] };
     expect(body.ok).toBe(true);
-    expect(body.suggestions.length).toBe(1);
-    expect(body.suggestions[0].message).toBe("add batch sends");
+    expect(body.total).toBe(1);
+    expect(body.reports[0].message).toBe("add batch sends");
   });
 });

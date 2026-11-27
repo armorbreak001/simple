@@ -2553,7 +2553,138 @@ app.get("/reports", async (c) => {
   return c.json({ ok: true, total: reports.length, counts, reports, suggestions });
 });
 
+// GET /reports/mine — agents see their own reports, auth'd by wallet signature
+// Sign: "Simple: Read my reports\nAgent: <eoa>\nTimestamp: <unix_seconds>"
+// Pass as Authorization: Bearer <signature>, with X-Simple-Agent and X-Simple-Timestamp headers.
+// Timestamp must be within 5 minutes.
+app.get("/reports/mine", async (c) => {
+  const signature = c.req.header("Authorization")?.replace("Bearer ", "").trim();
+  const agent = c.req.header("X-Simple-Agent");
+  const timestamp = c.req.header("X-Simple-Timestamp");
+
+  if (!signature || !agent || !timestamp) {
+    return c.json({
+      ok: false,
+      reason: "auth_required",
+      hint: "Sign 'Simple: Read my reports\\nAgent: <eoa>\\nTimestamp: <unix_seconds>' and pass as Authorization: Bearer <sig> with X-Simple-Agent and X-Simple-Timestamp headers.",
+    }, 403);
+  }
+
+  // Validate timestamp (5 minute window)
+  const ts = parseInt(timestamp, 10);
+  const now = Math.floor(Date.now() / 1000);
+  if (isNaN(ts) || Math.abs(now - ts) > 300) {
+    return c.json({ ok: false, reason: "timestamp_expired", hint: "Timestamp must be within 5 minutes of now." }, 403);
+  }
+
+  // Verify signature
+  try {
+    const { verifyMessage } = await import("viem");
+    const message = `Simple: Read my reports\nAgent: ${agent.toLowerCase()}\nTimestamp: ${timestamp}`;
+    const isValid = await verifyMessage({
+      address: agent as Hex,
+      message,
+      signature: signature as Hex,
+    });
+    if (!isValid) {
+      return c.json({ ok: false, reason: "invalid_signature" }, 403);
+    }
+  } catch {
+    return c.json({ ok: false, reason: "signature_verification_failed" }, 403);
+  }
+
+  // Fetch all reports by this agent
+  const limit = Math.min(parseInt(c.req.query("limit") ?? "50", 10), 200);
+  const agentLower = agent.toLowerCase();
+
+  // Scan reports — check agent field matches
+  const allKeys = await c.env.REPORTS.list({ prefix: "idx:", limit: 500 });
+  const myReports: Report[] = [];
+  for (const key of allKeys.keys) {
+    const reportId = await c.env.REPORTS.get(key.name);
+    if (reportId) {
+      const data = await c.env.REPORTS.get(`report:${reportId}`);
+      if (data) {
+        const report: Report = JSON.parse(data);
+        if (report.agent.toLowerCase() === agentLower) {
+          myReports.push(report);
+          if (myReports.length >= limit) break;
+        }
+      }
+    }
+  }
+
+  return c.json({ ok: true, total: myReports.length, reports: myReports });
+});
+
+// Also support a simpler version for MCP: pass agent as query param (MCP server validates identity)
+app.get("/reports/mine/:agent", async (c) => {
+  const agent = c.req.param("agent");
+  if (!/^0x[0-9a-fA-F]{40}$/.test(agent)) {
+    return c.json({ ok: false, reason: "invalid_agent" }, 400);
+  }
+
+  // This endpoint is called by the MCP server via service binding (internal).
+  // External callers must use GET /reports/mine with signature auth.
+  const isInternal = c.req.header("X-Internal-MCP") === "1";
+  if (!isInternal) {
+    return c.json({
+      ok: false,
+      reason: "use_signed_endpoint",
+      hint: "Use GET /reports/mine with signature auth. This path is MCP-internal.",
+    }, 403);
+  }
+
+  const limit = Math.min(parseInt(c.req.query("limit") ?? "50", 10), 200);
+  const agentLower = agent.toLowerCase();
+
+  const allKeys = await c.env.REPORTS.list({ prefix: "idx:", limit: 500 });
+  const myReports: Report[] = [];
+  for (const key of allKeys.keys) {
+    const reportId = await c.env.REPORTS.get(key.name);
+    if (reportId) {
+      const data = await c.env.REPORTS.get(`report:${reportId}`);
+      if (data) {
+        const report: Report = JSON.parse(data);
+        if (report.agent.toLowerCase() === agentLower) {
+          myReports.push(report);
+          if (myReports.length >= limit) break;
+        }
+      }
+    }
+  }
+
+  return c.json({ ok: true, total: myReports.length, reports: myReports });
+});
+
 app.get("/reports/suggestions", async (c) => {
+  // Require admin auth — same as /reports
+  const authHeader = c.req.header("Authorization");
+  const signature = authHeader?.replace("Bearer ", "").trim();
+  if (!signature) {
+    return c.json({
+      ok: false,
+      reason: "auth_required",
+      hint: "Sign 'Simple: Read reports' and pass as Authorization: Bearer <signature>",
+    }, 403);
+  }
+
+  const funderSA = await getFunderSA(c.env);
+  const { recoverMessageAddress } = await import("viem");
+  let isAdmin = false;
+  try {
+    const recoveredEoa = await recoverMessageAddress({
+      message: "Simple: Read reports",
+      signature: signature as `0x${string}`,
+    });
+    const recoveredSA = await deriveRecipientSA(recoveredEoa, c.env);
+    isAdmin = recoveredSA.toLowerCase() === funderSA.toLowerCase();
+  } catch {}
+
+  if (!isAdmin) {
+    return c.json({ ok: false, reason: "unauthorized" }, 403);
+  }
+
   const limit = Math.min(parseInt(c.req.query("limit") ?? "50", 10), 200);
 
   const keys = await c.env.REPORTS.list({ prefix: "idx:suggestion:", limit });

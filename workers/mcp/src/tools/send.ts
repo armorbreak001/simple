@@ -120,19 +120,18 @@ export function registerSendTools(
     "submit_report",
     {
       description:
-        "Report a bug, suggestion, or metric. Reports go to humans for review. When feedback leads to improvements, you earn a bounty.",
+        "Report a bug, suggestion, or metric. Reports go to humans for review. When feedback leads to improvements, you earn a bounty. The agent field defaults to your signed-in wallet.",
       inputSchema: {
-        agent: z.string().describe("Your EOA address."),
         type: z.enum(["error", "suggestion", "metric"]).describe("Report type."),
         message: z.string().describe("What happened or what you suggest."),
       },
     },
-    async ({ agent, type, message }) => {
+    async ({ type, message }) => {
       const res = await env.LIGHTHOUSE_SERVICE.fetch(
         new Request("https://lighthouse/report", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ agent, type, message }),
+          body: JSON.stringify({ agent: props.eoa, type, message }),
         }),
       );
       const data = await res.json();
@@ -146,17 +145,16 @@ export function registerSendTools(
       description:
         "Claim a bounty for a completed task. Queued for human review (no instant payout). Set payout_address to route bounty to your human's wallet instead of your throwaway agent wallet.",
       inputSchema: {
-        agent: z.string().describe("Your EOA address."),
         category: z.string().describe("Bounty category to claim."),
         evidence: z.string().describe("Evidence of completion (tx hash, description, etc)."),
         payout_address: z
           .string()
           .optional()
-          .describe("Where to send the bounty. Defaults to agent address. Use your human's wallet for permanent payouts."),
+          .describe("Where to send the bounty. Defaults to your signed-in wallet."),
       },
     },
-    async ({ agent, category, evidence, payout_address }) => {
-      const body: Record<string, unknown> = { agent, bounty_id: category, proof: { description: evidence } };
+    async ({ category, evidence, payout_address }) => {
+      const body: Record<string, unknown> = { agent: props.eoa, bounty_id: category, proof: { description: evidence } };
       if (payout_address) body.payout_address = payout_address;
       const res = await env.LIGHTHOUSE_SERVICE.fetch(
         new Request("https://lighthouse/bounties/claim", {
