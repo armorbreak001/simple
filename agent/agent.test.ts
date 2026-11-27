@@ -225,6 +225,93 @@ describe("No private key exposure", () => {
   });
 });
 
+describe("Agent signed relay fetch", () => {
+  // The signed fetch wrapper is tested against the mocked viem/accounts.
+  // The mock's signMessage returns "0xsig" — we verify the wrapper wires it into headers.
+
+  const RELAY = "https://simple-relay.brale-net.workers.dev/rpc/radius";
+  const FAKE_KEY = "0xdeadbeef0123456789abcdef0123456789abcdef0123456789abcdef01234567";
+  const FAKE_SA = "0x1234567890123456789012345678901234567890" as `0x${string}`;
+
+  it("adds auth headers to relay requests", async () => {
+    let capturedHeaders: Record<string, string> = {};
+    const capturingFetch = vi.fn().mockImplementation(async (_input: unknown, init?: RequestInit) => {
+      const h = new Headers(init?.headers);
+      capturedHeaders = {
+        address: h.get("X-Simple-Address") ?? "",
+        timestamp: h.get("X-Simple-Timestamp") ?? "",
+        signature: h.get("X-Simple-Signature") ?? "",
+      };
+      return new Response(JSON.stringify({ jsonrpc: "2.0", result: "0x1" }));
+    });
+
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = capturingFetch;
+
+    try {
+      const { createSignedRelayFetch } = await import("./lib/signed-fetch");
+      const signedFetch = createSignedRelayFetch(RELAY, FAKE_KEY as `0x${string}`, FAKE_SA);
+      await signedFetch(RELAY, { method: "POST", body: '{"jsonrpc":"2.0"}' });
+
+      expect(capturedHeaders.address).toBe(FAKE_SA);
+      expect(capturedHeaders.timestamp).toMatch(/^\d+$/);
+      expect(capturedHeaders.signature.length).toBeGreaterThan(0);
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
+
+  it("passes through non-relay URLs without headers", async () => {
+    let capturedHeaders: Record<string, string | null> = {};
+    const capturingFetch = vi.fn().mockImplementation(async (_input: unknown, init?: RequestInit) => {
+      const h = new Headers(init?.headers);
+      capturedHeaders = {
+        address: h.get("X-Simple-Address"),
+        timestamp: h.get("X-Simple-Timestamp"),
+        signature: h.get("X-Simple-Signature"),
+      };
+      return new Response("ok");
+    });
+
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = capturingFetch;
+
+    try {
+      const { createSignedRelayFetch } = await import("./lib/signed-fetch");
+      const signedFetch = createSignedRelayFetch(RELAY, FAKE_KEY as `0x${string}`, FAKE_SA);
+      await signedFetch("https://rpc.radiustech.xyz", { method: "POST", body: '{}' });
+
+      expect(capturedHeaders.address).toBeNull();
+      expect(capturedHeaders.timestamp).toBeNull();
+      expect(capturedHeaders.signature).toBeNull();
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
+
+  it("sets the correct SA address in X-Simple-Address header", async () => {
+    let addr = "";
+    const capturingFetch = vi.fn().mockImplementation(async (_input: unknown, init?: RequestInit) => {
+      addr = new Headers(init?.headers).get("X-Simple-Address") ?? "";
+      return new Response("ok");
+    });
+
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = capturingFetch;
+
+    try {
+      const { createSignedRelayFetch } = await import("./lib/signed-fetch");
+      const customSA = "0xAAAABBBBCCCCDDDD1111222233334444AAAABBBB" as `0x${string}`;
+      const signedFetch = createSignedRelayFetch(RELAY, FAKE_KEY as `0x${string}`, customSA);
+      await signedFetch(RELAY, { method: "POST", body: '{}' });
+
+      expect(addr).toBe(customSA);
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
+});
+
 describe("Directory resolution for agents", () => {
   beforeEach(() => {
     vi.clearAllMocks();

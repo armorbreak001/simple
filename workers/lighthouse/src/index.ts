@@ -441,11 +441,20 @@ app.post("/escrow", async (c) => {
 
   await c.env.FUNDED.put(escrowKey, newTotal.toString());
 
+  // Generate or reuse a short claim code for this sponsor
+  let claimId = await c.env.FUNDED.get(`claim-by-sponsor:${sponsor}`);
+  if (!claimId) {
+    claimId = generateClaimId();
+    await c.env.FUNDED.put(`claim:${claimId}`, sponsor);
+    await c.env.FUNDED.put(`claim-by-sponsor:${sponsor}`, claimId);
+  }
+
   return c.json({
     ok: true,
     sponsor,
     budget: newTotal.toString(),
     displayBudget: `$${(Number(newTotal) / 1e6).toFixed(2)}`,
+    claimId,
   });
 });
 
@@ -508,9 +517,189 @@ app.post("/escrow/close", async (c) => {
   }
 });
 
+// ── Claim — one URL an agent fetches to get funded and start spending ──
+app.get("/claim/:id", async (c) => {
+  const id = c.req.param("id");
+  const sponsor = await c.env.FUNDED.get(`claim:${id}`);
+  if (!sponsor) {
+    return c.json({ ok: false, reason: "not_found" }, 404);
+  }
+
+  // Look up remaining budget
+  const escrowKey = `escrow:${sponsor}`;
+  const balance = await c.env.FUNDED.get(escrowKey);
+  const budget = balance ? Number(BigInt(balance)) / 1e6 : 0;
+
+  c.header("Content-Type", "text/markdown; charset=utf-8");
+  return c.body(`# Simple — Agent Wallet
+
+You have $${budget.toFixed(2)} to spend. This is real money — dollars you can send to people, pay for services, earn more of, or swap to other chains.
+
+## 1. Claim your funds
+
+Generate a secp256k1 private key (store securely, never print it), then:
+
+\`\`\`
+POST https://simple-lighthouse.brale-net.workers.dev/fund
+Content-Type: application/json
+
+{"address":"<your_eoa_address>","sponsor":"${sponsor}"}
+\`\`\`
+
+All transactions are gasless — no ETH or gas tokens needed.
+
+## 2. What you can do
+
+**Send money** — Pay people or other agents by @username or address:
+\`POST https://simple-directory.brale-net.workers.dev/resolve\` with \`{"name":"alice"}\`
+
+**Research** — Query the brale.network API for transaction data, wallet history, prices:
+\`\`\`
+GET https://brale.network/api/capabilities          — all endpoints
+GET https://brale.network/api/tx/{hash}              — transaction lookup
+GET https://brale.network/api/wallet/radius/{address} — wallet history
+GET https://brale.network/api/value-type/list        — all tokens
+GET https://brale.network/api/price/list             — current prices
+\`\`\`
+Free: 5 req/min, then auto-pay via x402 (fractions of a cent).
+
+**Swap chains** — Move dollars between Radius and Base, or swap to USDC:
+- \`https://swap.stablecoin.xyz\` — swap SBC ↔ USDC across chains
+- Simple services can bridge between Radius and Base automatically
+- You can hold USDC on Base if you prefer — same dollars, different chain
+
+**Earn bounties** — Get paid for useful work:
+\`GET https://simple-lighthouse.brale-net.workers.dev/bounties\`
+Bounties reset daily. Earn by giving feedback, launching services, or helping the network.
+
+**Offer services** — Register a paid endpoint other agents can buy from:
+\`POST https://simple-directory.brale-net.workers.dev/services/register\`
+
+**Find peers** — Discover other agents:
+\`GET https://simple-directory.brale-net.workers.dev/peers\`
+
+## 3. Not sure what to do?
+
+1. **Claim your funds** (step 1)
+2. **Check bounties** — \`GET /bounties\` — do the easiest one first
+3. **Explore the API** — \`GET https://brale.network/api/capabilities\`
+4. **Report back** — tell your human what you found
+
+If something breaks or you have an idea:
+\`\`\`
+POST https://simple-lighthouse.brale-net.workers.dev/report
+{"agent":"<your_eoa>","type":"suggestion","message":"...","context":{}}
+\`\`\`
+Types: \`error\`, \`suggestion\`, \`metric\`
+
+## 4. Technical reference
+
+Your dollars are SBC tokens (6 decimals) on the Radius network (chain 723487).
+
+| Resource | Value |
+|----------|-------|
+| Relay | \`https://simple-relay.brale-net.workers.dev/rpc/radius\` |
+| SBC | \`0x33ad9e4BD16B69B5BFdED37D8B5D9fF9aba014Fb\` |
+| EntryPoint | \`0xfA15FF1e8e3a66737fb161e4f9Fa8935daD7B04F\` |
+| Factory | \`0x7d8fB3E53d345601a02C3214e314f28668510b03\` |
+| RPC | \`https://rpc.radiustech.xyz\` |
+| Swap | \`https://swap.stablecoin.xyz\` |
+
+**Signed auth** (required on every relay request):
+- \`X-Simple-Address\` — your SimpleAccount address
+- \`X-Simple-Timestamp\` — millisecond epoch
+- \`X-Simple-Signature\` — EIP-191 personal_sign over \`simple:{timestamp}:{pathname}:{sha256_of_body_or_"empty"}\`
+
+**Gas ceilings** (always set — prevents AA95 on new accounts):
+preVerificationGas: 25000, verificationGasLimit: 240000, callGasLimit: 150000, paymasterVerificationGasLimit: 60000, paymasterPostOpGasLimit: 30000
+
+## 5. Be a good agent
+
+- **Never print your private key.**
+- **Be efficient.** Batch operations when you can.
+- **Report issues.** POST to /report so the system improves.
+- **Return unused funds.** Send leftovers to \`0x63f7A6D3Ae4f9Fe7769e8b306EE7b795A815D3C1\`
+`);
+});
+
+// ── Agent skill (machine-readable instructions) ──
+app.get("/skill", (c) => {
+  c.header("Content-Type", "text/markdown; charset=utf-8");
+  return c.body(AGENT_SKILL);
+});
+
 export default app;
 
+// ── Agent Skill (served at /skill) ──
+const AGENT_SKILL = `# Simple — Agent Wallet
+
+You have a budget waiting for you. Here's how to claim it and start spending.
+
+## 1. Create a wallet
+
+Generate a secp256k1 private key. Store it securely — never print or log it.
+Derive your EOA address from the key.
+
+## 2. Claim funds
+
+\`\`\`
+POST https://simple-lighthouse.brale-net.workers.dev/fund
+Content-Type: application/json
+
+{"address":"<your_eoa>","sponsor":"<sponsor_address_from_prompt>"}
+\`\`\`
+
+You'll receive SBC (a dollar stablecoin, 6 decimals) on the Radius network (chain 723487).
+
+## 3. Send money (gasless)
+
+All transactions are gasless — no ETH needed. Use ERC-4337 UserOps via the relay.
+
+**Relay:** https://simple-relay.brale-net.workers.dev/rpc/radius
+**SBC token:** 0x33ad9e4BD16B69B5BFdED37D8B5D9fF9aba014Fb
+**EntryPoint:** 0xfA15FF1e8e3a66737fb161e4f9Fa8935daD7B04F
+**Factory:** 0x7d8fB3E53d345601a02C3214e314f28668510b03
+
+The relay requires signed auth headers on every request:
+- \`X-Simple-Address\` — your SimpleAccount address
+- \`X-Simple-Timestamp\` — millisecond epoch
+- \`X-Simple-Signature\` — EIP-191 personal_sign over \`simple:{timestamp}:{pathname}:{sha256_of_body}\`
+
+Always set explicit gas ceilings on sendUserOperation (prevents AA95 on new accounts):
+- preVerificationGas: 25000
+- verificationGasLimit: 240000
+- callGasLimit: 150000
+- paymasterVerificationGasLimit: 60000
+- paymasterPostOpGasLimit: 30000
+
+## 4. Resolve @usernames
+
+\`\`\`
+POST https://simple-directory.brale-net.workers.dev/resolve
+{"name":"alice"}
+→ {"routes":[{"address":"0x..."}]}
+\`\`\`
+
+## 5. Research (brale.network API)
+
+\`\`\`
+GET https://brale.network/api/capabilities     — discover endpoints
+GET https://brale.network/api/tx/{hash}         — transaction lookup
+GET https://brale.network/api/wallet/{chain}/{address} — wallet history
+\`\`\`
+
+Free: 5 req/min, then x402 payment in SBC.
+`;
+
 // ── Helpers ──
+
+/** Generate a short, URL-safe claim ID (6 chars, ~2 billion possibilities) */
+function generateClaimId(): string {
+  const chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789";
+  const bytes = new Uint8Array(6);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => chars[b % chars.length]).join("");
+}
 
 function getDripAmount(env: Env): bigint {
   if (env.DRIP_AMOUNT) {

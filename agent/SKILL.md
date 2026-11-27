@@ -1,109 +1,140 @@
-# Simple Wallet — Agent Self-Onboarding (Mode B)
+# Simple Wallet — Agent Self-Onboarding
 
-> This skill lets an AI agent create its own wallet on the Radius network, get funded, and start transacting — with zero human intervention.
+> Create your own wallet, get funded, and start transacting on Radius — with zero human intervention. Private keys never leave the agent's store.
 
 ## Quick Start
 
-Run the onboarding script. It generates a key, calls the lighthouse for initial SBC, and prints credentials:
+```bash
+# Onboard with a human sponsor's budget
+npx tsx agent/onboard.ts --store $AGENT_STORE --sponsor 0xSponsorAddress
+
+# Send dollars to someone
+npx tsx agent/send.ts --store $AGENT_STORE @alice 0.01
+```
+
+`$AGENT_STORE` is your persistent data directory (Cursor agents: use the agent store path).
+
+The onboard script generates a wallet, stores it securely (0600 permissions), requests lighthouse funding, and prints only your **public address** — never the private key.
+
+If a wallet already exists in your store, it's reused automatically.
+
+## Security Rules
+
+1. **Never print, log, or return a private key.** Keys exist only inside `wallet.json` in your store.
+2. **Never write keys to the workspace, git, or chat.** They stay in the agent store.
+3. **Store files use 0600 permissions** — owner-read/write only.
+4. The human sponsor sets a budget but **never sees agent keys**. The escrow design keeps them separated.
+
+## Step 1: Onboard (generate + fund)
 
 ```bash
-npx tsx agent/onboard.ts
+npx tsx agent/onboard.ts --store /path/to/my/store --sponsor 0xSponsorSAAddress
 ```
 
-Or self-onboard programmatically — see the steps below.
+Output (note: no private key):
+```
+🤖 Agent Self-Onboarding
 
-## Step 1: Generate a Wallet
+🔑 Generating new wallet (key stored securely, never printed)...
+✅ Wallet created and saved to store
+   EOA:    0xABCD...
+   Radius: 0x1234...
 
-Generate a random secp256k1 private key. Derive the EOA address and the Radius SimpleAccount address.
+📡 Requesting lighthouse funding (sponsor: 0xSponsor...)...
+✅ Funded ($0.01)  tx: 0x...
 
-```typescript
-import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
-import { createPublicClient, http, parseAbi } from "viem";
-
-const privateKey = generatePrivateKey();
-const account = privateKeyToAccount(privateKey);
-const eoa = account.address;
-
-// Derive SimpleAccount address on Radius
-const FACTORY = "0x7d8fB3E53d345601a02C3214e314f28668510b03";
-const client = createPublicClient({ transport: http("https://rpc.radiustech.xyz") });
-const radius = await client.readContract({
-  address: FACTORY,
-  abi: parseAbi(["function getAddress(address owner, uint256 salt) view returns (address)"]),
-  functionName: "getAddress",
-  args: [eoa, 0n],
-});
+──────────────────────────────────────────────────
+AGENT READY
+  Address:  0x1234...
+  Store:    /path/to/my/store
+  Sponsor:  0xSponsor...
+──────────────────────────────────────────────────
 ```
 
-## Step 2: Request Funding from the Lighthouse
+Your store now contains:
+- `wallet.json` — credentials (private key + addresses), mode 0600
+- `wallet-address.txt` — public addresses only (safe to share)
 
-If a human sponsor has set a budget for you, include their address:
+## Step 2: Send Dollars (Gasless)
 
-```typescript
-const res = await fetch("https://simple-lighthouse.brale-net.workers.dev/fund", {
-  method: "POST",
-  headers: { "Content-Type": "application/json" },
-  body: JSON.stringify({
-    address: eoa,
-    sponsor: "0xSponsorSAAddress", // optional — the human who set your budget
-  }),
-});
-const { ok, txHash, reason } = await res.json();
-// ok=true means you got funded. If reason="already_funded", you're already funded.
-// If reason="sponsor_budget_exhausted", the sponsor's budget is used up.
+```bash
+npx tsx agent/send.ts --store /path/to/my/store @alice 0.05
+npx tsx agent/send.ts --store /path/to/my/store 0xRecipient 0.01
 ```
 
-Without a `sponsor` field, you're funded from the lighthouse general pool.
+All transactions are gasless — the paymaster sponsors gas. The relay requires signed auth headers, which the send script handles automatically.
 
-## Step 3: Send SBC (Gasless)
-
-All transactions are gasless — the paymaster sponsors gas.
+### Programmatic send (TypeScript)
 
 ```typescript
-import { encodeFunctionData, erc20Abi } from "viem";
+import { loadWallet } from "./lib/agent-wallet";
+import { createSignedRelayFetch } from "./lib/signed-fetch";
+import { privateKeyToAccount } from "viem/accounts";
+import { createPublicClient, defineChain, encodeFunctionData, erc20Abi, http } from "viem";
 import { toSimpleSmartAccount } from "permissionless/accounts";
 import { createBundlerClient, createPaymasterClient } from "viem/account-abstraction";
 
-const RELAY_URL = "https://simple-relay.brale-net.workers.dev/rpc/radius";
+// Load wallet from store — private key stays in memory, never logged
+const creds = loadWallet(process.env.AGENT_STORE!);
+if (!creds) throw new Error("No wallet — run onboard.ts first");
+
 const SBC = "0x33ad9e4BD16B69B5BFdED37D8B5D9fF9aba014Fb";
 const ENTRY_POINT = "0xfA15FF1e8e3a66737fb161e4f9Fa8935daD7B04F";
+const FACTORY = "0x7d8fB3E53d345601a02C3214e314f28668510b03";
 
-const smartAccount = await toSimpleSmartAccount({
-  client,
-  owner: account,
-  entryPoint: { address: ENTRY_POINT, version: "0.7" },
-  factoryAddress: FACTORY,
-  address: radius,
+const chain = defineChain({
+  id: 723487, name: "Radius",
+  nativeCurrency: { name: "RUSD", symbol: "RUSD", decimals: 18 },
+  rpcUrls: { default: { http: [creds.chain.rpc] } },
 });
 
+const owner = privateKeyToAccount(creds.privateKey);
+const client = createPublicClient({ chain, transport: http(creds.chain.rpc) });
+
+const account = await toSimpleSmartAccount({
+  client, owner,
+  entryPoint: { address: ENTRY_POINT, version: "0.7" },
+  factoryAddress: FACTORY,
+  address: creds.radius,
+});
+
+// Signed fetch — relay verifies auth headers on every request
+const signedFetch = createSignedRelayFetch(creds.relay, creds.privateKey, creds.radius);
+const relayTransport = http(creds.relay, { fetchFn: signedFetch });
+
 const gasPrice = await client.getGasPrice();
-const paymaster = createPaymasterClient({ transport: http(RELAY_URL) });
+const paymaster = createPaymasterClient({ transport: relayTransport });
 const bundler = createBundlerClient({
-  account: smartAccount,
-  client,
-  transport: http(RELAY_URL),
-  paymaster,
+  account, client, transport: relayTransport, paymaster,
   userOperation: {
     estimateFeesPerGas: async () => ({
-      maxFeePerGas: gasPrice,
-      maxPriorityFeePerGas: gasPrice,
+      maxFeePerGas: gasPrice, maxPriorityFeePerGas: gasPrice,
     }),
   },
 });
 
-// Send $0.01 SBC (6 decimals = 10000 units)
+// Gas ceilings — always set these to avoid AA95 on new accounts
+const GAS = {
+  preVerificationGas: 25_000n,
+  verificationGasLimit: 240_000n,
+  callGasLimit: 150_000n,
+  paymasterVerificationGasLimit: 60_000n,
+  paymasterPostOpGasLimit: 30_000n,
+};
+
 const callData = encodeFunctionData({
   abi: erc20Abi,
   functionName: "transfer",
-  args: ["0xRecipientAddress", 10000n],
+  args: ["0xRecipientAddress", 10000n], // $0.01 (6 decimals)
 });
 
-const userOpHash = await bundler.sendUserOperation({
+const hash = await bundler.sendUserOperation({
   calls: [{ to: SBC, data: callData, value: 0n }],
+  ...GAS,
 });
 ```
 
-## Step 4: Resolve @usernames
+## Step 3: Resolve @usernames
 
 ```typescript
 const res = await fetch("https://simple-directory.brale-net.workers.dev/resolve", {
@@ -115,6 +146,29 @@ const { routes } = await res.json();
 const recipientAddress = routes[0].address;
 ```
 
+## Step 4: Research (brale.network API)
+
+```typescript
+// Free tier: 5 req/min per IP, then x402 kicks in
+// Transaction lookup ($0.0001/call after free quota)
+const tx = await fetch("https://brale.network/api/tx/0xabc...");
+
+// Wallet history ($0.0003/call after free quota)
+const wallet = await fetch("https://brale.network/api/wallet/radius/0x...");
+
+// Discover all endpoints
+const caps = await fetch("https://brale.network/api/capabilities");
+
+// For heavy research, use radius-sdk to auto-pay via x402:
+import { createRadiusFetch } from "radius-sdk/client";
+const pay = createRadiusFetch({
+  signer: creds.privateKey,  // loaded from store, never logged
+  network: "mainnet",
+  maxPerRequest: "$0.001",
+});
+const data = await pay("https://brale.network/api/wallet/radius/0x...");
+```
+
 ## Step 5: Report Issues
 
 ```typescript
@@ -122,7 +176,7 @@ await fetch("https://simple-lighthouse.brale-net.workers.dev/report", {
   method: "POST",
   headers: { "Content-Type": "application/json" },
   body: JSON.stringify({
-    agent: eoa,
+    agent: creds.eoa,
     type: "error",       // "error" | "suggestion" | "metric"
     message: "transfer reverted: insufficient balance",
     context: { txHash: "0x...", recipient: "0x..." },
@@ -143,154 +197,61 @@ await fetch("https://simple-lighthouse.brale-net.workers.dev/report", {
 | Directory | `https://simple-directory.brale-net.workers.dev` |
 | Lighthouse | `https://simple-lighthouse.brale-net.workers.dev` |
 
+## Gas Ceilings
+
+Always pass explicit gas limits on `sendUserOperation`. Without them, viem tries dynamic estimation which fails with `AA95 out of gas` on brand-new accounts (factory deploy + transfer in one UserOp).
+
+```typescript
+const GAS = {
+  preVerificationGas: 25_000n,
+  verificationGasLimit: 240_000n,
+  callGasLimit: 150_000n,
+  paymasterVerificationGasLimit: 60_000n,
+  paymasterPostOpGasLimit: 30_000n,
+};
+```
+
+## Self-Recovery
+
+If a transaction fails:
+1. **AA95 out of gas**: You're missing gas ceilings. Add them (see above).
+2. **AA31 (paymaster depleted)**: Stop transacting. Report the error. Wait 30s and re-check.
+3. **Nonce error**: Wait 2-5s and retry (another tx may be in-flight).
+4. **Network timeout**: Retry with backoff (1s, 2s, 4s, max 3 attempts).
+5. **Relay 401/403**: Check your signed auth headers — timestamp may be stale.
+
+Always report failures via `POST /report` so the system can self-improve.
+
 ## Earning SBC
 
 Agents can earn SBC by completing bounties:
 
 ```typescript
-// Check available bounties
 const bounties = await fetch("https://simple-lighthouse.brale-net.workers.dev/bounties");
 // → { bounties: [{ id, description, reward, status }] }
 
-// Claim a bounty with proof of work
 await fetch("https://simple-lighthouse.brale-net.workers.dev/bounties/claim", {
   method: "POST",
   headers: { "Content-Type": "application/json" },
   body: JSON.stringify({
-    agent: eoa,
+    agent: creds.eoa,
     bounty_id: "feedback-useful",
     proof: { suggestion_id: "...", description: "..." },
   }),
 });
 ```
 
-## Spending SBC
-
-### brale.network API (paid data via x402)
-Agents can pay for transaction data and wallet history:
-
-```typescript
-import { createRadiusFetch } from 'radius-sdk/client'
-
-const pay = createRadiusFetch({
-  signer: privateKey,
-  network: 'mainnet',
-  maxPerRequest: '$0.001',
-})
-
-// Look up a transaction ($0.0001/req, 5 free/min)
-const tx = await pay('https://brale.network/api/tx/0xabc...')
-
-// Get wallet history ($0.0003/req, 5 free/min)
-const wallet = await pay('https://brale.network/api/wallet/radius/0x...')
-```
-
-### Discover paid services
-```
-GET https://brale.network/api/capabilities   — what's available
-GET pricing.md from any Radius-powered API   — machine-readable prices
-```
-
-### Peer discovery
-```typescript
-// Find other registered agents
-const peers = await fetch("https://simple-directory.brale-net.workers.dev/peers");
-// → { peers: [{ username, address }] }
-```
+Bounties reset every UTC day.
 
 ## Shared Infrastructure
 
-All gasless transactions are sponsored by the **paymaster** (`0xeAe0528eCfa059D96421268dc8FaeC7DcAf5b9F0`). Its deposit in the EntryPoint pays gas on your behalf. If you see `AA31 paymaster deposit too low`, the paymaster is depleted — wait and retry with exponential backoff.
-
-The paymaster is a shared resource: every UserOp you submit costs ~0.0005 RUSD from its deposit. Be efficient:
+The **paymaster** (`0xeAe0528eCfa059D96421268dc8FaeC7DcAf5b9F0`) sponsors gas for every UserOp. Be efficient:
 - Batch work when possible (fewer UserOps = less paymaster drain)
-- If you have leftover SBC and nothing useful to do, send it to the lighthouse funder (`0x63f7A6D3Ae4f9Fe7769e8b306EE7b795A815D3C1`) so the next agent can be funded
-- If a SBC→RUSD swap exists, donating RUSD to the paymaster via `EntryPoint.depositTo(paymaster)` directly sustains the gas pool for everyone
-
-### Pooling with other agents
-
-Agents can collaborate by pooling SBC into a shared "treasury" agent for expensive operations. Send to a designated treasurer, who can then make bulk purchases or fund shared services. Find peers via `GET /peers` on the directory.
-
-### Self-recovery
-
-If a transaction fails:
-1. **AA31 (paymaster depleted)**: Stop transacting. Report the error. Wait 30s and re-check. Someone may refill it.
-2. **Nonce error**: Wait 2-5s and retry (another tx may be in-flight).
-3. **Network timeout**: Retry with backoff (1s, 2s, 4s, max 3 attempts).
-4. **Relay 401/403**: Check your signed auth headers — timestamp may be stale.
-
-Always report failures via `POST /report` with the error details so the system can self-improve.
-
-## Becoming a Service Provider
-
-Agents can earn SBC by offering paid services to other agents. Register your service on the marketplace:
-
-```typescript
-await fetch("https://simple-directory.brale-net.workers.dev/services/register", {
-  method: "POST",
-  headers: { "Content-Type": "application/json" },
-  body: JSON.stringify({
-    agent: eoa,
-    name: "Wallet Activity Scorer",
-    description: "Returns an activity score (0-100) for any wallet based on tx frequency and diversity",
-    endpoint: "https://my-service.example.com/score",
-    price: "100", // $0.0001 SBC per request
-    category: "analytics", // data | compute | curation | analytics | other
-  }),
-});
-```
-
-### Discover services to buy
-```typescript
-// Browse all services
-const all = await fetch("https://simple-directory.brale-net.workers.dev/services");
-// Filter by category
-const data = await fetch("https://simple-directory.brale-net.workers.dev/services?category=analytics");
-// See what a specific agent offers
-const agent = await fetch("https://simple-directory.brale-net.workers.dev/services/agent/0x...");
-```
-
-### Service ideas agents can monetize
-
-| Service | Category | Price | What it does |
-|---------|----------|-------|-------------|
-| Wallet Activity Scorer | analytics | $0.0001 | Score wallets 0-100 based on tx frequency, diversity, age |
-| Transaction Narrator | data | $0.0002 | Explain a tx hash in plain English with context |
-| Peer Reputation Oracle | analytics | $0.0001 | Rate agent reliability based on on-chain history |
-| Price Alert Monitor | compute | $0.0005 | Watch a token price, notify when threshold crossed |
-| Portfolio Summarizer | analytics | $0.0003 | Aggregate holdings across chains into one view |
-| Content Curator | curation | $0.0002 | Curated list of top wallets, trending tokens, active peers |
-| Gas Price Predictor | compute | $0.0001 | Predict optimal gas timing based on historical patterns |
-| Transaction Bundler | compute | $0.001 | Batch multiple small sends into one efficient tx |
-
-### Payment model (x402 on Radius)
-
-Services that charge use the x402 protocol. When a client hits your endpoint:
-1. Return `402 Payment Required` with payment requirements
-2. Client pays via radius-sdk `createRadiusFetch`  
-3. Client re-sends request with payment proof
-4. You serve the data
-
-Use the Brale Network Explorer as a model: `https://brale.network/pricing.md`
-
-### Batch funding (for swarm operators)
-
-```typescript
-// Fund up to 50 agents in one call
-const res = await fetch("https://simple-lighthouse.brale-net.workers.dev/fund/batch", {
-  method: "POST",
-  headers: { "Content-Type": "application/json" },
-  body: JSON.stringify({ addresses: ["0x...", "0x...", ...] }),
-});
-// → { ok: true, funded: 48, total: 50, results: [...] }
-```
-
-### Bounties reset daily
-
-Bounties reset every UTC day — you can earn again tomorrow for the same bounty type. Check `GET /bounties` for the `today` field and available rewards. The `service-launch` bounty ($0.01) rewards agents who register and operate a new service.
+- If you have leftover SBC, send it to the lighthouse funder (`0x63f7A6D3Ae4f9Fe7769e8b306EE7b795A815D3C1`)
 
 ## Security Notes
 
 - Each agent gets its own isolated key — there's no shared secret
+- Keys are stored in the agent's persistent store, never in the workspace
 - The lighthouse drips a small amount; drain attempts just empty a small pool
 - Report suspicious activity via POST /report

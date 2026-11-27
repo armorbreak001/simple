@@ -65,8 +65,8 @@ export function Receive({
       <div className="px-6 pb-8">
         <div className="bg-surface border border-border rounded-xl p-4">
           <p className="text-sm text-text-secondary leading-relaxed">
-            Send stablecoins to this address. They'll be converted and
-            added to your balance automatically.
+            Send dollars to this address. They'll appear in your
+            balance automatically.
           </p>
         </div>
       </div>

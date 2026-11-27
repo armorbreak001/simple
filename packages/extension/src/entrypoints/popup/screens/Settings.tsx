@@ -1,5 +1,5 @@
 import { useState, useCallback, useEffect } from "react";
-import { ArrowLeft, LogOut, Loader2, Check, AlertCircle, Bot, ArrowDownToLine, Plus } from "lucide-react";
+import { ArrowLeft, LogOut, Loader2, Check, AlertCircle, Bot, ArrowDownToLine, Plus, Copy } from "lucide-react";
 
 const USERNAME_REGEX = /^[a-z0-9_]+$/;
 const USERNAME_MIN = 3;
@@ -157,6 +157,7 @@ interface BudgetState {
   budgetRaw?: string;     // raw amount string from lighthouse
   agentsFunded?: number;
   sponsor?: string;       // parent SA address used as sponsor
+  claimId?: string;       // short claim code for agent prompt
 }
 
 type BudgetAction = "idle" | "funding" | "reclaiming";
@@ -245,6 +246,13 @@ function AgentBudgetSection() {
             )}
           </div>
 
+          {/* Agent instructions — give this to your AI agent */}
+          <AgentPrompt
+            claimId={budgetState.claimId}
+            sponsor={budgetState.sponsor}
+            budget={budgetState.budget}
+          />
+
           {/* Add more budget */}
           {!showFundInput ? (
             <button
@@ -296,6 +304,44 @@ function AgentBudgetSection() {
           <AlertCircle size={12} /> {error}
         </p>
       )}
+    </div>
+  );
+}
+
+/** Copyable agent prompt — one line the user pastes into any AI agent. */
+function AgentPrompt({ claimId, sponsor, budget }: { claimId?: string; sponsor?: string; budget?: string }) {
+  const [copied, setCopied] = useState(false);
+
+  const prompt = claimId
+    ? `You have $${budget ?? "?"} waiting for you on Simple: https://simple-lighthouse.brale-net.workers.dev/claim/${claimId}`
+    : `You have $${budget ?? "?"} waiting for you on Simple. Claim: POST https://simple-lighthouse.brale-net.workers.dev/fund {"address":"<your_eoa>","sponsor":"${sponsor}"}`;
+
+  const handleCopy = useCallback(() => {
+    navigator.clipboard.writeText(prompt).then(() => {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    });
+  }, [prompt]);
+
+  return (
+    <div className="bg-surface border border-border rounded-xl p-3">
+      <p className="text-xs text-text-secondary mb-2">
+        Paste this into any AI agent:
+      </p>
+      <button
+        onClick={handleCopy}
+        className="w-full text-left bg-white border border-border rounded-lg px-3 py-2 text-xs text-text-primary hover:bg-gray-50 transition-colors active:scale-[0.99] flex items-center gap-2"
+        title="Copy to clipboard"
+      >
+        <span className="flex-1 leading-relaxed">
+          ${ budget ?? "?" } on Simple · tap to copy
+        </span>
+        {copied ? (
+          <Check size={12} className="text-green-600 shrink-0" />
+        ) : (
+          <Copy size={12} className="text-text-secondary shrink-0" />
+        )}
+      </button>
     </div>
   );
 }

@@ -60,6 +60,10 @@ function createMockKV() {
       store.set(key, value);
       return Promise.resolve();
     }),
+    delete: vi.fn((key: string) => {
+      store.delete(key);
+      return Promise.resolve();
+    }),
     list: vi.fn(({ prefix, limit }: { prefix?: string; limit?: number } = {}) => {
       const matching = [...store.keys()]
         .filter((k) => !prefix || k.startsWith(prefix))
@@ -185,6 +189,236 @@ describe("Lighthouse /health", () => {
     const body = await res.json() as { ok: boolean; balance: string };
     expect(body.ok).toBe(true);
     expect(body.balance).toBe("5000000");
+  });
+});
+
+describe("Lighthouse /escrow", () => {
+  let app: typeof import("./index").default;
+  let mockKV: ReturnType<typeof createMockKV>;
+
+  const SPONSOR = "0xAbCdEf0123456789AbCdEf0123456789AbCdEf01";
+  const AGENT_EOA = "0x1111111111111111111111111111111111111111";
+  const FUNDER_SA = "0x9999999999999999999999999999999999999999";
+
+  beforeEach(async () => {
+    vi.clearAllMocks();
+    mockKV = createMockKV();
+    mockGetAddress.mockResolvedValue(FUNDER_SA);
+    mockGetBalance.mockResolvedValue(10_000_000n); // $10 balance
+    const mod = await import("./index");
+    app = mod.default;
+  });
+
+  function makeEnv() {
+    return {
+      FUNDED: mockKV as unknown as KVNamespace,
+      REPORTS: createMockKV() as unknown as KVNamespace,
+      LIGHTHOUSE_KEY: "0x0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      RADIUS_RPC: "https://rpc.radiustech.xyz",
+      RELAY_URL: "https://simple-relay.brale-net.workers.dev/rpc/radius",
+    };
+  }
+
+  it("creates an escrow deposit", async () => {
+    const req = new Request("http://localhost/escrow", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sponsor: SPONSOR, amount: "5000000" }),
+    });
+    const res = await app.fetch(req, makeEnv() as never);
+    expect(res.status).toBe(200);
+    const body = await res.json() as { ok: boolean; budget: string; displayBudget: string };
+    expect(body.ok).toBe(true);
+    expect(body.budget).toBe("5000000");
+    expect(body.displayBudget).toBe("$5.00");
+  });
+
+  it("accumulates multiple deposits for the same sponsor", async () => {
+    const env = makeEnv();
+
+    // First deposit
+    let req = new Request("http://localhost/escrow", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sponsor: SPONSOR, amount: "1000000" }),
+    });
+    await app.fetch(req, env as never);
+
+    // Second deposit
+    req = new Request("http://localhost/escrow", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sponsor: SPONSOR, amount: "2000000" }),
+    });
+    const res = await app.fetch(req, env as never);
+    const body = await res.json() as { budget: string };
+    expect(body.budget).toBe("3000000"); // cumulative
+  });
+
+  it("checks escrow status", async () => {
+    const env = makeEnv();
+
+    // Create escrow
+    let req = new Request("http://localhost/escrow", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sponsor: SPONSOR, amount: "5000000" }),
+    });
+    await app.fetch(req, env as never);
+
+    // Check status
+    req = new Request(`http://localhost/escrow/${SPONSOR}`);
+    const res = await app.fetch(req, env as never);
+    expect(res.status).toBe(200);
+    const body = await res.json() as { ok: boolean; budget: string; agentsFunded: number };
+    expect(body.ok).toBe(true);
+    expect(body.budget).toBe("5000000");
+    expect(body.agentsFunded).toBe(0);
+  });
+
+  it("funds an agent from sponsor escrow and debits the budget", async () => {
+    const env = makeEnv();
+
+    // Create escrow with $1
+    let req = new Request("http://localhost/escrow", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sponsor: SPONSOR, amount: "1000000" }),
+    });
+    await app.fetch(req, env as never);
+
+    // Agent requests funding with sponsor
+    req = new Request("http://localhost/fund", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ address: AGENT_EOA, sponsor: SPONSOR }),
+    });
+    const res = await app.fetch(req, env as never);
+    expect(res.status).toBe(200);
+    const body = await res.json() as { ok: boolean; sponsor: string };
+    expect(body.ok).toBe(true);
+    expect(body.sponsor).toBe(SPONSOR.toLowerCase());
+
+    // Escrow should be debited
+    const statusReq = new Request(`http://localhost/escrow/${SPONSOR}`);
+    const statusRes = await app.fetch(statusReq, env as never);
+    const status = await statusRes.json() as { budget: string };
+    // Default drip is 110000 ($0.11), so $1.00 - $0.11 = $0.89
+    expect(Number(status.budget)).toBeLessThan(1000000);
+  });
+
+  it("rejects funding when sponsor budget is exhausted", async () => {
+    const env = makeEnv();
+
+    // Create escrow with just $0.01 (10000 units) — below the drip amount
+    let req = new Request("http://localhost/escrow", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sponsor: SPONSOR, amount: "10000" }),
+    });
+    await app.fetch(req, env as never);
+
+    // Agent requests funding — should fail (budget too small for drip)
+    req = new Request("http://localhost/fund", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ address: AGENT_EOA, sponsor: SPONSOR }),
+    });
+    const res = await app.fetch(req, env as never);
+    expect(res.status).toBe(403);
+    const body = await res.json() as { reason: string };
+    expect(body.reason).toBe("sponsor_budget_exhausted");
+  });
+
+  it("closes escrow and returns remaining budget", async () => {
+    const env = makeEnv();
+
+    // Create escrow with $5
+    let req = new Request("http://localhost/escrow", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sponsor: SPONSOR, amount: "5000000" }),
+    });
+    await app.fetch(req, env as never);
+
+    // Close escrow
+    req = new Request("http://localhost/escrow/close", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sponsor: SPONSOR }),
+    });
+    const res = await app.fetch(req, env as never);
+    expect(res.status).toBe(200);
+    const body = await res.json() as { ok: boolean; returned: string; displayReturned: string };
+    expect(body.ok).toBe(true);
+    expect(body.returned).toBe("5000000");
+    expect(body.displayReturned).toBe("$5.00");
+  });
+
+  it("closing an empty escrow returns zero gracefully", async () => {
+    const req = new Request("http://localhost/escrow/close", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sponsor: SPONSOR }),
+    });
+    const res = await app.fetch(req, makeEnv() as never);
+    expect(res.status).toBe(200);
+    const body = await res.json() as { ok: boolean; returned: string };
+    expect(body.ok).toBe(true);
+    expect(body.returned).toBe("0");
+  });
+
+  it("rejects escrow with invalid sponsor address", async () => {
+    const req = new Request("http://localhost/escrow", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sponsor: "not-an-address", amount: "1000000" }),
+    });
+    const res = await app.fetch(req, makeEnv() as never);
+    expect(res.status).toBe(400);
+  });
+
+  it("rejects escrow with zero amount", async () => {
+    const req = new Request("http://localhost/escrow", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sponsor: SPONSOR, amount: "0" }),
+    });
+    const res = await app.fetch(req, makeEnv() as never);
+    expect(res.status).toBe(400);
+  });
+
+  it("allows different sponsors to fund the same agent", async () => {
+    const env = makeEnv();
+    const SPONSOR_B = "0x2222222222222222222222222222222222222222";
+
+    // Both sponsors create escrows
+    for (const s of [SPONSOR, SPONSOR_B]) {
+      const req = new Request("http://localhost/escrow", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ sponsor: s, amount: "1000000" }),
+      });
+      await app.fetch(req, env as never);
+    }
+
+    // Agent funded by sponsor A
+    let req = new Request("http://localhost/fund", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ address: AGENT_EOA, sponsor: SPONSOR }),
+    });
+    let res = await app.fetch(req, env as never);
+    expect(res.status).toBe(200);
+
+    // Same agent funded by sponsor B — should work (different sponsor scope)
+    req = new Request("http://localhost/fund", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ address: AGENT_EOA, sponsor: SPONSOR_B }),
+    });
+    res = await app.fetch(req, env as never);
+    expect(res.status).toBe(200);
   });
 });
 

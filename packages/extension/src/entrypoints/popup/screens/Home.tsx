@@ -54,7 +54,7 @@ export function Home({
   return (
     <div className="flex flex-col h-screen">
       {/* Header — $ logo (or $username) and settings gear */}
-      <div className="px-6 pt-5 pb-2 flex items-center justify-between">
+      <div className="px-6 pt-5 pb-2 flex items-center justify-between relative z-10">
         <span className="text-lg font-bold text-accent">
           ${username || ""}
         </span>

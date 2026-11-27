@@ -24,6 +24,7 @@ import {
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { toSimpleSmartAccount } from "permissionless/accounts";
 import { createBundlerClient, createPaymasterClient } from "viem/account-abstraction";
+import { createSignedRelayFetch } from "./lib/signed-fetch";
 
 const LIGHTHOUSE = "https://simple-lighthouse.brale-net.workers.dev";
 
@@ -251,32 +252,3 @@ main().catch((e) => {
   process.exit(1);
 });
 
-/** Signed fetch for relay auth — HMAC headers required by simple-relay */
-function createSignedRelayFetch(relayUrl: string, privateKey: Hex, saAddress: Hex): typeof fetch {
-  return async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
-    const account = privateKeyToAccount(privateKey);
-    const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : (input as Request).url;
-
-    if (!url.startsWith(relayUrl)) {
-      return fetch(input, init);
-    }
-
-    const timestamp = Date.now().toString();
-    const pathname = new URL(url).pathname;
-    const bodyStr = typeof init?.body === "string" ? init.body : null;
-    let bodyHash = "empty";
-    if (bodyStr) {
-      const { createHash } = await import("crypto");
-      bodyHash = createHash("sha256").update(bodyStr).digest("hex");
-    }
-    const message = `simple:${timestamp}:${pathname}:${bodyHash}`;
-    const signature = await account.signMessage({ message });
-
-    const headers = new Headers(init?.headers);
-    headers.set("X-Simple-Address", saAddress);
-    headers.set("X-Simple-Timestamp", timestamp);
-    headers.set("X-Simple-Signature", signature);
-
-    return fetch(input, { ...init, headers });
-  };
-}

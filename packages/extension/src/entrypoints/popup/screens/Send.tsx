@@ -103,7 +103,7 @@ export function Send({
           switch (e.code) {
             case "NOT_FOUND": setResolveError("Username not found"); break;
             case "DISCOVERY_ERROR": setResolveError("No Directory service found for this domain"); break;
-            case "NO_ROUTES": setResolveError("Recipient doesn't accept SBC on Radius"); break;
+            case "NO_ROUTES": setResolveError("Recipient can't receive dollars here"); break;
             case "NETWORK_ERROR": setResolveError("Could not reach directory — check connection"); break;
             default: setResolveError(e.message);
           }
@@ -301,7 +301,7 @@ export function Send({
           )}
           {isDirectory && resolveState === "resolved" && resolvedResult && (
             <p className="text-xs text-green-600 mt-1.5 px-1 flex items-center gap-1">
-              <Check size={12} /> {resolvedResult.directoryAddress} → {resolvedResult.destination.slice(0, 6)}…{resolvedResult.destination.slice(-4)} ({resolvedResult.currency} on {resolvedResult.chain === "radius" ? "Radius" : resolvedResult.chain})
+              <Check size={12} /> {resolvedResult.directoryAddress} → {resolvedResult.destination.slice(0, 6)}…{resolvedResult.destination.slice(-4)}
             </p>
           )}
           {isDirectory && resolveState === "error" && (

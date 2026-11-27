@@ -36,6 +36,12 @@ import {
   type DerivedKeys,
   type LockoutState,
 } from "@simple/core";
+import {
+  handleFundAgentBudget as _fundBudget,
+  handleGetAgentBudget as _getBudget,
+  handleCloseAgentBudget as _closeBudget,
+  type BudgetDeps,
+} from "../lib/budget-handlers";
 
 // The relay Worker URL — proxies to the AA paymaster/bundler, keeps API keys server-side.
 const RELAY_URL = "https://simple-relay.brale-net.workers.dev";
@@ -779,105 +785,51 @@ async function handleRegisterUsername(username: string) {
 // Agents generate their own wallets. The user sets a budget via escrow.
 // No private keys are shared between user and agent.
 
-const LIGHTHOUSE_URL = "https://simple-lighthouse.brale-net.workers.dev";
+function budgetDeps(): BudgetDeps {
+  return {
+    getAesKey: async () => {
+      const { aesKey } = await chrome.storage.session.get("aesKey");
+      return aesKey ?? null;
+    },
+    getVault: async () => {
+      const { vault } = (await chrome.storage.local.get("vault")) as { vault: VaultCiphertext };
+      return vault ?? null;
+    },
+    getAddresses: async () => {
+      const { addresses } = await chrome.storage.local.get("addresses");
+      return addresses ?? null;
+    },
+    getAgentSponsor: async () => {
+      const { agentSponsor } = await chrome.storage.local.get("agentSponsor");
+      return agentSponsor ?? null;
+    },
+    setAgentSponsor: (sponsor: string) => chrome.storage.local.set({ agentSponsor: sponsor }),
+    removeAgentSponsor: () => chrome.storage.local.remove("agentSponsor"),
+    setClaimId: (id: string) => chrome.storage.local.set({ agentClaimId: id }),
+    getClaimId: async () => {
+      const { agentClaimId } = await chrome.storage.local.get("agentClaimId");
+      return agentClaimId ?? null;
+    },
+    decryptVault: decryptVaultWithKey,
+    deriveKeys,
+    zeroKeys,
+    sendSbc,
+    fetch: _originalFetch,
+    lighthouseUrl: LIGHTHOUSE_URL,
+    relayUrl: RELAY_URL_RADIUS,
+  };
+}
 
-/** Fund agent budget — sends SBC from parent wallet to lighthouse escrow. */
 async function handleFundAgentBudget(amountUsd: string) {
-  const { aesKey } = await chrome.storage.session.get("aesKey");
-  if (!aesKey) return { ok: false, error: "Wallet is locked" };
-
-  const amount = parseFloat(amountUsd);
-  if (!amount || amount <= 0) return { ok: false, error: "Invalid amount" };
-
-  const { vault } = (await chrome.storage.local.get("vault")) as { vault: VaultCiphertext };
-  const { addresses } = await chrome.storage.local.get("addresses");
-  if (!vault || !addresses?.radius) return { ok: false, error: "No wallet found" };
-
-  // The sponsor address is the user's SA on Radius
-  const sponsor = addresses.radius as `0x${string}`;
-
-  // Convert to SBC units (6 decimals)
-  const { parseUnits } = await import("viem");
-  const amountRaw = parseUnits(amountUsd, 6);
-
-  // Step 1: Send SBC from parent SA to the lighthouse funder SA
-  const lighthouseFunder = "0x63f7A6D3Ae4f9Fe7769e8b306EE7b795A815D3C1" as `0x${string}`;
-  const mnemonic = await decryptVaultWithKey(vault, aesKey);
-  const keys = deriveKeys(mnemonic);
-
-  try {
-    await sendSbc(keys.evmPrivateKey, lighthouseFunder, amountUsd, RELAY_URL_RADIUS);
-  } finally {
-    zeroKeys(keys);
-  }
-
-  // Step 2: Register the escrow with the lighthouse
-  const res = await _originalFetch(`${LIGHTHOUSE_URL}/escrow`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ sponsor, amount: amountRaw.toString() }),
-  });
-
-  if (!res.ok) {
-    return { ok: false, error: "SBC sent but escrow registration failed — contact support" };
-  }
-
-  // Store the sponsor address locally for budget checks
-  await chrome.storage.local.set({ agentSponsor: sponsor });
-
-  return { ok: true };
+  return _fundBudget(amountUsd, budgetDeps());
 }
 
-/** Get the current agent budget state from the lighthouse. */
 async function handleGetAgentBudget() {
-  const { addresses, agentSponsor } = await chrome.storage.local.get(["addresses", "agentSponsor"]);
-  const sponsor = agentSponsor || addresses?.radius;
-  if (!sponsor) return { hasBudget: false };
-
-  try {
-    const res = await _originalFetch(`${LIGHTHOUSE_URL}/escrow/${sponsor}`);
-    if (!res.ok) return { hasBudget: false };
-
-    const data = await res.json() as {
-      ok: boolean;
-      budget: string;
-      displayBudget: string;
-      agentsFunded: number;
-    };
-
-    if (!data.ok || data.budget === "0") return { hasBudget: false };
-
-    return {
-      hasBudget: true,
-      budget: data.displayBudget.replace("$", ""),
-      budgetRaw: data.budget,
-      agentsFunded: data.agentsFunded,
-      sponsor,
-    };
-  } catch {
-    return { hasBudget: false };
-  }
+  return _getBudget(budgetDeps());
 }
 
-/** Close & Reclaim — return remaining escrow budget to parent SA. */
 async function handleCloseAgentBudget() {
-  const { addresses, agentSponsor } = await chrome.storage.local.get(["addresses", "agentSponsor"]);
-  const sponsor = agentSponsor || addresses?.radius;
-  if (!sponsor) return { ok: false, error: "No budget found" };
-
-  const res = await _originalFetch(`${LIGHTHOUSE_URL}/escrow/close`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ sponsor }),
-  });
-
-  if (!res.ok) {
-    return { ok: false, error: "Could not close escrow" };
-  }
-
-  const data = await res.json() as { ok: boolean; returned: string; displayReturned?: string };
-  await chrome.storage.local.remove("agentSponsor");
-  return { ok: true, returned: data.displayReturned ?? `$${(Number(data.returned) / 1e6).toFixed(2)}` };
+  return _closeBudget(budgetDeps());
 }
 
 // ── dApp provider (EIP-6963 / EIP-1193) ──

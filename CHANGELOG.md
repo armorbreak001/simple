@@ -1,5 +1,50 @@
 # Changelog
 
+## 0.6.1 — 2026-11-27
+
+### Secure agent wallet lifecycle
+- **agent/lib/agent-wallet.ts** — generate, save (0600 permissions), load, check existence
+- **agent/onboard.ts** — rewritten: `--store` + `--sponsor` args, never prints private keys
+- **agent/send.ts** — loads wallet from store (no creds file), explicit gas ceilings
+- **agent/SKILL.md** — rewritten with security-first patterns and store-based key management
+
+### Agent prompt (UI)
+- Budget screen now shows a self-contained, copyable prompt for any AI agent
+- Includes lighthouse URL, contract addresses, and security instructions
+- Agent can act on the prompt without prior knowledge of Simple
+
+### Bug fixes
+- **Settings button unclickable** — balance area's `-mt-12` stole clicks from gear icon (z-index fix)
+- **Budget fund crash** — `evmPrivateKey` (Uint8Array) passed instead of `evmPrivateKeyHex` (Hex string)
+- **Agent send: missing chain** — `createPublicClient` needed `defineChain()` for nonce queries
+- **Agent send: AA95 out of gas** — added gas ceilings for new account deployment
+
+## 0.6.0 — 2026-11-27
+
+### Settings redesign
+- **Sign Out replaces Lock.** Sign Out wipes all data (`chrome.storage.local` + `chrome.storage.session`) and returns to onboarding. Auto-lock (5-minute inactivity timer) clears the session key only — requires password to re-enter, but data persists.
+- **Agent Budget section.** Users set a spending budget for AI agents via escrow. Preset buttons ($1, $5, $10), custom amount input, budget status card, "Add Budget" to accumulate, "Close & Reclaim" to return unspent funds.
+- **Username registration.** @username field with inline validation (3–20 chars, lowercase + underscores). Saves to Directory Worker with signed message verification.
+
+### Agent budget (escrow-based)
+- **No private keys shared between user and agent.** Agents generate their own wallets. Users set a dollar budget — agents fund from the escrow, not from a shared key.
+- **Lighthouse escrow endpoints:** `POST /escrow` (deposit), `GET /escrow/:sponsor` (check), `POST /escrow/close` (reclaim). Modified `POST /fund` accepts optional `sponsor` field to debit from escrow instead of the general pool.
+- **Budget handler extraction.** `handleFundAgentBudget`, `handleGetAgentBudget`, `handleCloseAgentBudget` extracted to `budget-handlers.ts` with dependency injection for testability.
+
+### Agent signed relay fetch
+- **Agents can now authenticate with the relay.** New `agent/lib/signed-fetch.ts` creates a fetch wrapper that signs relay requests with HMAC auth headers (`X-Simple-Address`, `X-Simple-Timestamp`, `X-Simple-Signature`). Uses `crypto.subtle` for portability across Node 18+, Cloudflare Workers, and Deno.
+- **Updated `agent/send.ts`** to use signed fetch on the relay transport — agents following SKILL.md can now actually send SBC.
+- **Updated `agent/SKILL.md` Step 3** with signed fetch setup and inline code example.
+
+### Documentation
+- **ARCHITECTURE.md** — new system architecture reference: component map, key flows, on-chain addresses, deployed services, test coverage, design rules.
+
+### Test coverage (163 tests)
+- 20 budget handler tests (fund/get/close with mocked deps)
+- 10 lighthouse escrow tests (create, accumulate, fund-from-escrow, exhausted, close, multi-sponsor)
+- 3 agent signed fetch tests (header generation, passthrough, address correctness)
+- Full suite: 163 tests across 16 test files, all passing
+
 ## 0.5.1 — 2026-11-25
 
 ### dApp connection bugfixes (tested on Uniswap)

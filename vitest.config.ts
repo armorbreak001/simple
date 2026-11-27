@@ -8,6 +8,7 @@ export default defineConfig({
       "workers/directory/src/**/*.test.ts",
       "workers/lighthouse/src/**/*.test.ts",
       "agent/**/*.test.ts",
+      "packages/extension/src/**/*.test.ts",
     ],
   },
 });
