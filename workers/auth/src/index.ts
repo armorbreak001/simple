@@ -276,7 +276,13 @@ function consentPage(
         document.getElementById("approveBtn").disabled = false;
         document.getElementById("status").textContent = "Wallet connected and verified. Click Approve to continue.";
       } catch (err) {
-        document.getElementById("status").textContent = err.message || "Connection failed";
+        const msg = err.message || "Connection failed";
+        // Clean up common wallet provider error messages
+        const display = err.code === 4001 ? "Connection rejected" :
+          msg.includes("must ha") ? "No wallet accounts found. Open your Simple wallet first." :
+          msg.includes("locked") ? "Wallet is locked. Open your Simple wallet and unlock it." :
+          msg;
+        document.getElementById("status").textContent = display;
         document.getElementById("status").classList.add("error");
       }
     });

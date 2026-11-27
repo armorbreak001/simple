@@ -1722,36 +1722,36 @@ app.get("/approve/:id", async (c) => {
 <title>Approve · Simple</title>
 <style>
   * { margin: 0; padding: 0; box-sizing: border-box; }
-  body { font-family: system-ui, -apple-system, sans-serif; background: #fff; color: #171717; min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 24px; }
-  .card { max-width: 400px; width: 100%; }
-  .logo { text-align: center; margin-bottom: 8px; }
-  .logo span { font-size: 24px; font-weight: 700; color: #22c55e; }
-  .sub { text-align: center; color: #737373; font-size: 14px; margin-bottom: 32px; }
+  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #fff; color: #171717; min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 24px; }
+  .card { max-width: 420px; width: 100%; border: 1px solid #e5e5e5; border-radius: 16px; padding: 32px; }
+  .logo { width: 48px; height: 48px; background: #22c55e; border-radius: 12px; display: flex; align-items: center; justify-content: center; color: #fff; font-size: 28px; font-weight: 500; margin: 0 auto 24px; }
+  .sub { text-align: center; color: #666; font-size: 14px; margin-bottom: 24px; }
   .amount { font-size: 32px; font-weight: 600; text-align: center; margin: 24px 0 16px; font-variant-numeric: tabular-nums; letter-spacing: -0.02em; }
-  .detail { background: #fafaf8; border: 1px solid #e5e5e5; border-radius: 12px; padding: 16px; margin-bottom: 24px; }
+  .detail { background: #fafafa; border: 1px solid #e5e5e5; border-radius: 12px; padding: 16px; margin-bottom: 24px; }
   .detail-row { margin-bottom: 12px; }
   .detail-row:last-child { margin-bottom: 0; }
-  .label { color: #737373; font-size: 12px; margin-bottom: 2px; }
+  .label { color: #666; font-size: 13px; margin-bottom: 2px; }
   .value { font-size: 14px; word-break: break-all; }
-  .desc { font-size: 14px; color: #171717; background: #f5f5f4; border-radius: 8px; padding: 12px; margin-bottom: 24px; }
-  .btn { width: 100%; padding: 14px; border: none; border-radius: 12px; font-size: 16px; font-weight: 500; cursor: pointer; transition: opacity 0.15s, transform 0.1s; }
+  .desc { font-size: 14px; color: #171717; background: #fafafa; border: 1px solid #f0f0f0; border-radius: 8px; padding: 12px; margin-bottom: 24px; }
+  .btn { width: 100%; padding: 14px; border: none; border-radius: 10px; font-size: 16px; font-weight: 600; cursor: pointer; transition: opacity 0.15s, transform 0.1s; }
   .btn:active { transform: scale(0.98); }
-  .btn-primary { background: #171717; color: #fff; margin-bottom: 8px; }
-  .btn-primary:hover { opacity: 0.9; }
+  .btn-primary { background: #111; color: #fff; margin-bottom: 8px; }
+  .btn-primary:hover { opacity: 0.85; }
   .btn-primary:disabled { opacity: 0.4; cursor: not-allowed; }
-  .btn-secondary { background: transparent; color: #737373; border: 1px solid #e5e5e5; }
-  .btn-secondary:hover { background: #fafaf8; }
+  .btn-secondary { background: #f5f5f5; color: #666; }
+  .btn-secondary:hover { opacity: 0.85; }
   .btn-secondary:disabled { opacity: 0.4; cursor: not-allowed; }
-  .status { text-align: center; margin-top: 16px; font-size: 14px; }
+  .status { text-align: center; margin-top: 12px; font-size: 13px; color: #666; min-height: 20px; }
   .status.ok { color: #22c55e; }
-  .status.err { color: #ef4444; }
-  .wallet-info { text-align: center; font-size: 12px; color: #737373; margin-bottom: 16px; }
+  .status.err { color: #dc2626; }
+  .wallet-info { text-align: center; font-size: 13px; color: #666; margin-bottom: 16px; }
   .spinner { display: inline-block; width: 16px; height: 16px; border: 2px solid rgba(255,255,255,0.3); border-top-color: #fff; border-radius: 50%; animation: spin 0.6s linear infinite; vertical-align: middle; margin-right: 8px; }
   @keyframes spin { to { transform: rotate(360deg); } }
 </style>
 </head><body>
 <div class="card">
-  <div class="logo"><span>$ Simple</span></div>
+  <div class="logo">$</div>
+  <h1 style="text-align:center;font-size:20px;font-weight:600;margin-bottom:4px;">Approve transaction</h1>
   <div class="sub">Your agent wants to send</div>
   <div class="amount">${tx.amount}</div>
 
@@ -1777,6 +1777,7 @@ app.get("/approve/:id", async (c) => {
 
 <script>
 const PROPOSAL_ID = "${id}";
+const SPONSOR = "${proposal.sponsor.toLowerCase()}";
 const APPROVAL_MESSAGE = ${JSON.stringify(approvalMessage)};
 let provider = null;
 let connectedAccount = null;
@@ -1855,11 +1856,15 @@ document.getElementById("rejectBtn").addEventListener("click", async () => {
   const status = document.getElementById("status");
   btn.disabled = true;
   try {
-    const provider = connectedProvider;
     if (!provider) { status.textContent = "Connect wallet first"; btn.disabled = false; return; }
-    const accounts = await provider.request({ method: "eth_accounts" });
-    const rejectMsg = "Simple: Reject transaction\\nApproval: " + PROPOSAL_ID + "\\nSponsor: " + SPONSOR.toLowerCase();
-    const signature = await provider.request({ method: "personal_sign", params: [rejectMsg, accounts[0]] });
+    let account = connectedAccount;
+    if (!account) {
+      const accounts = await provider.request({ method: "eth_requestAccounts" });
+      account = accounts[0];
+    }
+    const rejectMsg = "Simple: Reject transaction\\nApproval: " + PROPOSAL_ID + "\\nSponsor: " + SPONSOR;
+    const rejectHex = "0x" + Array.from(new TextEncoder().encode(rejectMsg)).map(b => b.toString(16).padStart(2, "0")).join("");
+    const signature = await provider.request({ method: "personal_sign", params: [rejectHex, account] });
     const res = await fetch("/approve/" + PROPOSAL_ID + "/reject", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
