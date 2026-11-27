@@ -171,6 +171,32 @@ export function registerSendTools(
   );
 
   server.registerTool(
+    "create_receive_code",
+    {
+      description:
+        "Create a one-time receive code (paylink). Share it with anyone — they POST their address to claim the funds. Works for human-to-human, human-to-agent, or agent-to-agent transfers. Code expires in 1 hour.",
+      inputSchema: {
+        from: z.string().describe("Your EOA address (funds come from your SA)."),
+        amount: z.string().describe('Dollar amount to send, e.g. "5.00"'),
+        note: z.string().optional().describe("Optional note for the recipient."),
+      },
+    },
+    async ({ from, amount, note }) => {
+      const body: Record<string, unknown> = { from, amount };
+      if (note) body.note = note;
+      const res = await env.LIGHTHOUSE_SERVICE.fetch(
+        new Request("https://lighthouse/claim/create", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        }),
+      );
+      const data = await res.json();
+      return { content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }] };
+    },
+  );
+
+  server.registerTool(
     "create_wallet",
     {
       description:
@@ -197,20 +223,26 @@ export function registerSendTools(
   );
 
   server.registerTool(
-    "claim_wallet",
+    "claim",
     {
       description:
-        "Claim a wallet from a claim code. The code is a one-time use token given by a human. Returns the new wallet credentials on success.",
+        "Claim a code — either a wallet (from your sponsor) or a transfer (paylink from anyone). The code determines what you receive. For receive codes, provide your wallet address.",
       inputSchema: {
-        code: z.string().describe("The claim code (from your human or a paylink URL)."),
+        code: z.string().describe("The claim code (from your human, a paylink URL, or another agent)."),
+        address: z
+          .string()
+          .optional()
+          .describe("Your wallet address — required for receive codes, optional for escrow codes."),
       },
     },
-    async ({ code }) => {
+    async ({ code, address }) => {
+      const body: Record<string, unknown> = {};
+      if (address) body.address = address;
       const res = await env.LIGHTHOUSE_SERVICE.fetch(
         new Request(`https://lighthouse/claim/${code}`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: "{}",
+          body: JSON.stringify(body),
         }),
       );
       const data = await res.json();

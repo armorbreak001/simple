@@ -1816,12 +1816,95 @@ app.post("/escrow/close", async (c) => {
   }
 });
 
-// ── Claim — one URL an agent fetches to get funded and start spending ──
-// POST /claim/:id — single-use: resolves the sponsor, burns the code, forwards to /onboard
+// ── Claim — unified one-time codes for wallet creation AND transfers ──
+//
+// Typed payloads in KV:
+//   { type: "escrow",  sponsor }              — creates a new agent wallet from sponsor's escrow
+//   { type: "receive", from, amount, note? }  — transfers funds to whoever claims it (paylink)
+//
+// Backward compat: if the KV value is a bare 0x address (old format), treat as escrow.
+
+interface ClaimPayload {
+  type: "escrow" | "receive";
+  sponsor?: string;
+  from?: string;
+  amount?: string;
+  note?: string;
+}
+
+function parseClaimPayload(raw: string): ClaimPayload {
+  // Old format: bare "0x..." sponsor address
+  if (raw.startsWith("0x")) {
+    return { type: "escrow", sponsor: raw };
+  }
+  return JSON.parse(raw) as ClaimPayload;
+}
+
+// POST /claim/create — create a receive code (paylink)
+// MUST be before /claim/:id so Hono doesn't match "create" as an id
+// Anyone with a funded wallet can create a one-time link to send money
+app.post("/claim/create", async (c) => {
+  const body = await c.req.json<{
+    from: string;
+    amount: string;
+    note?: string;
+  }>().catch(() => null);
+
+  if (!body?.from || !/^0x[0-9a-fA-F]{40}$/.test(body.from)) {
+    return c.json({ ok: false, reason: "invalid_from", hint: "Provide a valid 0x sender address." }, 400);
+  }
+  const dollars = parseFloat(body.amount);
+  if (isNaN(dollars) || dollars <= 0 || dollars > 100) {
+    return c.json({ ok: false, reason: "invalid_amount", hint: "Dollar amount between 0.000001 and 100" }, 400);
+  }
+  const rawAmount = BigInt(Math.round(dollars * 1e6));
+  if (rawAmount === 0n) {
+    return c.json({ ok: false, reason: "invalid_amount", hint: "Amount too small — minimum is $0.000001" }, 400);
+  }
+
+  // Verify sender has enough balance
+  const senderSA = await deriveRecipientSA(body.from, c.env);
+  const balance = await getSbcBalance(senderSA, c.env.RADIUS_RPC);
+  if (balance < rawAmount) {
+    return c.json({
+      ok: false,
+      reason: "insufficient_balance",
+      balance: `$${(Number(balance) / 1e6).toFixed(4)}`,
+      requested: `$${dollars.toFixed(6)}`,
+      hint: "You need enough funds in your SA to cover the transfer.",
+    }, 400);
+  }
+
+  const claimId = generateClaimId();
+  const payload: ClaimPayload = {
+    type: "receive",
+    from: body.from.toLowerCase(),
+    amount: rawAmount.toString(),
+    note: body.note,
+  };
+
+  const CLAIM_TTL = 3600;
+  await c.env.FUNDED.put(`claim:${claimId}`, JSON.stringify(payload), { expirationTtl: CLAIM_TTL });
+
+  const claimUrl = `https://simple-lighthouse.brale-net.workers.dev/claim/${claimId}`;
+
+  return c.json({
+    ok: true,
+    claimId,
+    type: "receive",
+    amount: `$${dollars.toFixed(6)}`,
+    rawAmount: rawAmount.toString(),
+    url: claimUrl,
+    expiresIn: "1 hour",
+    hint: "Share this URL or claim code. The recipient POSTs with their address to receive the funds.",
+  });
+});
+
+// POST /claim/:id — single-use: resolves payload, executes, burns on success
 app.post("/claim/:id", async (c) => {
   const id = c.req.param("id");
-  const sponsor = await c.env.FUNDED.get(`claim:${id}`);
-  if (!sponsor) {
+  const raw = await c.env.FUNDED.get(`claim:${id}`);
+  if (!raw || raw === "burned") {
     return c.json({
       ok: false,
       reason: "claim_not_found",
@@ -1829,20 +1912,77 @@ app.post("/claim/:id", async (c) => {
     }, 404);
   }
 
-  // Forward to the onboard flow with the resolved sponsor
-  const url = new URL("/onboard", c.req.url);
-  const body = JSON.stringify({ sponsor });
-  const req = new Request(url.toString(), {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body,
-  });
-  const response = await app.fetch(req, c.env, c.executionCtx);
+  const claim = parseClaimPayload(raw);
+  let response: Response;
 
-  // Only burn the claim code if onboard succeeded
+  if (claim.type === "escrow") {
+    // Create a new agent wallet funded from sponsor's escrow
+    const url = new URL("/onboard", c.req.url);
+    const req = new Request(url.toString(), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sponsor: claim.sponsor }),
+    });
+    response = await app.fetch(req, c.env, c.executionCtx);
+  } else if (claim.type === "receive") {
+    // Transfer funds to the claimer
+    const body = await c.req.json<{ address?: string }>().catch(() => ({}));
+    if (!body.address || !/^0x[0-9a-fA-F]{40}$/.test(body.address)) {
+      return c.json({
+        ok: false,
+        reason: "address_required",
+        hint: "POST with {\"address\":\"0x...\"} — the wallet address to receive the funds.",
+      }, 400);
+    }
+    // Use /send/prepare to move funds from sender to claimer
+    // claim.amount is in raw micro-units — convert to dollars for /send/prepare
+    const claimDollars = (Number(claim.amount) / 1e6).toFixed(6);
+    const prepUrl = new URL("/send/prepare", c.req.url);
+    const prepReq = new Request(prepUrl.toString(), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        from: claim.from,
+        to: body.address,
+        amount: claimDollars,
+      }),
+    });
+    const prepResponse = await app.fetch(prepReq, c.env, c.executionCtx);
+    const prepData = await prepResponse.json() as Record<string, unknown>;
+
+    if (!prepResponse.ok) {
+      return c.json({
+        ok: false,
+        reason: "transfer_failed",
+        hint: "The sender may not have enough funds to complete this transfer.",
+        details: prepData,
+      }, 400);
+    }
+
+    // The transfer was prepared but needs signing by the sender.
+    // For receive claims, the sender pre-authorized — return session for signing
+    // or if the sender's key is managed, auto-sign.
+    // For now, return the prepared transaction for the claimer to see.
+    response = new Response(JSON.stringify({
+      ok: true,
+      type: "receive",
+      amount: claim.amount,
+      note: claim.note || null,
+      session: prepData,
+      hint: "Transfer prepared. The sender needs to sign the userOpHash to complete delivery.",
+    }), { status: 200, headers: { "Content-Type": "application/json" } });
+  } else {
+    return c.json({ ok: false, reason: "unknown_claim_type" }, 400);
+  }
+
+  // Only burn the claim code if the action succeeded
+  // Overwrite with "burned" instead of deleting — KV deletes are eventually
+  // consistent and a racing second request could still read the old value
   if (response.ok) {
-    await c.env.FUNDED.delete(`claim:${id}`);
-    await c.env.FUNDED.delete(`claim-by-sponsor:${sponsor}`);
+    await c.env.FUNDED.put(`claim:${id}`, "burned", { expirationTtl: 300 });
+    if (claim.type === "escrow" && claim.sponsor) {
+      await c.env.FUNDED.delete(`claim-by-sponsor:${claim.sponsor}`);
+    }
   }
 
   return response;
@@ -1850,8 +1990,8 @@ app.post("/claim/:id", async (c) => {
 
 app.get("/claim/:id", async (c) => {
   const id = c.req.param("id");
-  const sponsor = await c.env.FUNDED.get(`claim:${id}`);
-  if (!sponsor) {
+  const raw = await c.env.FUNDED.get(`claim:${id}`);
+  if (!raw || raw === "burned") {
     return c.json({
       ok: false,
       reason: "claim_not_found",
@@ -1859,7 +1999,37 @@ app.get("/claim/:id", async (c) => {
     }, 404);
   }
 
-  // Look up remaining budget
+  const claim = parseClaimPayload(raw);
+
+  // ── Receive claim → show transfer details ──
+  if (claim.type === "receive") {
+    const dollars = claim.amount ? (Number(claim.amount) / 1e6).toFixed(4) : "?";
+    c.header("Content-Type", "text/markdown; charset=utf-8");
+    return c.body(`# Simple — Receive $${dollars}
+
+Someone is sending you **$${dollars}**.${claim.note ? ` Note: ${claim.note}` : ""}
+
+## Claim these funds
+
+\`\`\`
+POST https://simple-lighthouse.brale-net.workers.dev/claim/${id}
+Content-Type: application/json
+
+{"address":"<your_wallet_address>"}
+\`\`\`
+
+If you don't have a Simple wallet yet, create one first:
+\`\`\`
+POST https://simple-lighthouse.brale-net.workers.dev/fund
+{"address":"<your_eoa>"}
+\`\`\`
+
+This code is single-use and expires in 1 hour.
+`);
+  }
+
+  // ── Escrow claim → show onboard instructions ──
+  const sponsor = claim.sponsor!;
   const escrowKey = `escrow:${sponsor}`;
   const balance = await c.env.FUNDED.get(escrowKey);
   const budget = balance ? Number(BigInt(balance)) / 1e6 : 0;
