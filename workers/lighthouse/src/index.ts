@@ -680,7 +680,9 @@ app.post("/reports/:id/approve", async (c) => {
 
   try {
     // Pay the agent who submitted the report
-    const txHash = await sendSbc(c.env, report.agent as `0x${string}`, reward);
+    const funderSA = await getFunderSA(c.env);
+    const agentSA = await deriveRecipientSA(report.agent as Hex, c.env);
+    const txHash = await sendDrip(c.env, funderSA, agentSA, reward);
 
     // Mark approved
     await c.env.REPORTS.put(approveKey, JSON.stringify({
