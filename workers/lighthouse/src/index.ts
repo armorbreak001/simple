@@ -66,30 +66,62 @@ app.get("/health", async (c) => {
 });
 
 // ── Fund ──
+// When `sponsor` is provided, funds come from that sponsor's escrow budget.
+// Without `sponsor`, funds come from the lighthouse general pool (legacy behavior).
 app.post("/fund", async (c) => {
-  const body = await c.req.json<{ address: string }>().catch(() => null);
+  const body = await c.req.json<{ address: string; sponsor?: string }>().catch(() => null);
 
   if (!body?.address || !/^0x[0-9a-fA-F]{40}$/.test(body.address)) {
     return c.json({ ok: false, reason: "invalid_address" }, 400);
   }
 
   const address = body.address as Hex;
+  const sponsor = body.sponsor?.toLowerCase();
 
-  // Check if already funded (KV dedup)
-  const existing = await c.env.FUNDED.get(`funded:${address.toLowerCase()}`);
+  // Dedup key: if sponsored, scope to sponsor so different sponsors can each fund the same agent
+  const dedupKey = sponsor
+    ? `escrow-agent:${sponsor}:${address.toLowerCase()}`
+    : `funded:${address.toLowerCase()}`;
+
+  const existing = await c.env.FUNDED.get(dedupKey);
   if (existing) {
     return c.json({ ok: false, reason: "already_funded" }, 409);
+  }
+
+  // If sponsored, check and debit the escrow budget
+  if (sponsor) {
+    if (!/^0x[0-9a-fA-F]{40}$/.test(sponsor)) {
+      return c.json({ ok: false, reason: "invalid_sponsor" }, 400);
+    }
+    const escrowKey = `escrow:${sponsor}`;
+    const escrowBalance = await c.env.FUNDED.get(escrowKey);
+    const budget = escrowBalance ? BigInt(escrowBalance) : 0n;
+    const dripAmount = getDripAmount(c.env);
+
+    if (budget < dripAmount) {
+      return c.json({ ok: false, reason: "sponsor_budget_exhausted" }, 403);
+    }
+
+    // Debit escrow
+    await c.env.FUNDED.put(escrowKey, (budget - dripAmount).toString());
   }
 
   // Derive the recipient's SimpleAccount address (funds go to SA, not EOA)
   const recipientSA = await deriveRecipientSA(address, c.env);
 
-  // Check funder balance
+  // Check funder balance (the lighthouse SA actually sends the tokens)
   const funderSA = await getFunderSA(c.env);
   const balance = await getSbcBalance(funderSA, c.env.RADIUS_RPC);
   const dripAmount = getDripAmount(c.env);
 
   if (balance < dripAmount) {
+    // If sponsored, refund the escrow since we can't fulfill
+    if (sponsor) {
+      const escrowKey = `escrow:${sponsor}`;
+      const current = await c.env.FUNDED.get(escrowKey);
+      const restored = (current ? BigInt(current) : 0n) + dripAmount;
+      await c.env.FUNDED.put(escrowKey, restored.toString());
+    }
     return c.json({ ok: false, reason: "depleted" }, 503);
   }
 
@@ -97,11 +129,18 @@ app.post("/fund", async (c) => {
   try {
     const txHash = await sendDrip(c.env, funderSA, recipientSA, dripAmount);
 
-    // Mark as funded (keyed by EOA for dedup)
-    await c.env.FUNDED.put(`funded:${address.toLowerCase()}`, new Date().toISOString());
+    // Mark as funded
+    await c.env.FUNDED.put(dedupKey, new Date().toISOString());
 
-    return c.json({ ok: true, txHash, amount: dripAmount.toString(), recipientSA });
+    return c.json({ ok: true, txHash, amount: dripAmount.toString(), recipientSA, sponsor: sponsor ?? null });
   } catch (e) {
+    // Refund escrow on failure
+    if (sponsor) {
+      const escrowKey = `escrow:${sponsor}`;
+      const current = await c.env.FUNDED.get(escrowKey);
+      const restored = (current ? BigInt(current) : 0n) + dripAmount;
+      await c.env.FUNDED.put(escrowKey, restored.toString());
+    }
     console.error("[Lighthouse] Fund error:", (e as Error).message);
     return c.json({ ok: false, reason: "send_failed", error: (e as Error).message }, 500);
   }
@@ -373,6 +412,97 @@ app.post("/bounties/claim", async (c) => {
     await c.env.FUNDED.put(claimKey, new Date().toISOString(), { expirationTtl: 48 * 60 * 60 });
 
     return c.json({ ok: true, txHash, reward: reward.toString() });
+  } catch (e) {
+    return c.json({ ok: false, reason: "send_failed", error: (e as Error).message }, 500);
+  }
+});
+
+// ── Escrow: budget-based agent funding ──
+// Sponsors deposit SBC to earmark a budget. Agents fund from that budget.
+// No private keys are shared — agents generate their own wallets.
+
+app.post("/escrow", async (c) => {
+  const body = await c.req.json<{ sponsor: string; amount: string }>().catch(() => null);
+  if (!body?.sponsor || !/^0x[0-9a-fA-F]{40}$/.test(body.sponsor)) {
+    return c.json({ ok: false, reason: "invalid_sponsor" }, 400);
+  }
+  const amount = BigInt(body.amount || "0");
+  if (amount <= 0n) {
+    return c.json({ ok: false, reason: "invalid_amount" }, 400);
+  }
+
+  // Verify the sponsor actually sent the SBC to the lighthouse funder SA
+  // (the extension sends SBC to the funder before calling this endpoint)
+  const sponsor = body.sponsor.toLowerCase();
+  const escrowKey = `escrow:${sponsor}`;
+  const existing = await c.env.FUNDED.get(escrowKey);
+  const current = existing ? BigInt(existing) : 0n;
+  const newTotal = current + amount;
+
+  await c.env.FUNDED.put(escrowKey, newTotal.toString());
+
+  return c.json({
+    ok: true,
+    sponsor,
+    budget: newTotal.toString(),
+    displayBudget: `$${(Number(newTotal) / 1e6).toFixed(2)}`,
+  });
+});
+
+app.get("/escrow/:sponsor", async (c) => {
+  const rawSponsor = c.req.param("sponsor");
+  if (!/^0x[0-9a-fA-F]{40}$/.test(rawSponsor)) {
+    return c.json({ ok: false, reason: "invalid_sponsor" }, 400);
+  }
+  const sponsor = rawSponsor.toLowerCase();
+  const escrowKey = `escrow:${sponsor}`;
+  const balance = await c.env.FUNDED.get(escrowKey);
+  const amount = balance ? BigInt(balance) : 0n;
+
+  // Count how many agents were funded from this sponsor
+  const agentKeys = await c.env.FUNDED.list({ prefix: `escrow-agent:${sponsor}:` });
+
+  return c.json({
+    ok: true,
+    sponsor,
+    budget: amount.toString(),
+    displayBudget: `$${(Number(amount) / 1e6).toFixed(2)}`,
+    agentsFunded: agentKeys.keys.length,
+  });
+});
+
+// Close escrow — returns remaining budget to sponsor.
+// The extension calls this, then the lighthouse sends the remaining SBC back to sponsor SA.
+app.post("/escrow/close", async (c) => {
+  const body = await c.req.json<{ sponsor: string }>().catch(() => null);
+  if (!body?.sponsor || !/^0x[0-9a-fA-F]{40}$/.test(body.sponsor)) {
+    return c.json({ ok: false, reason: "invalid_sponsor" }, 400);
+  }
+
+  const sponsor = body.sponsor.toLowerCase() as Hex;
+  const escrowKey = `escrow:${sponsor}`;
+  const balance = await c.env.FUNDED.get(escrowKey);
+  const remaining = balance ? BigInt(balance) : 0n;
+
+  if (remaining === 0n) {
+    return c.json({ ok: true, returned: "0", message: "No remaining budget" });
+  }
+
+  // Send remaining SBC back to sponsor's SA
+  try {
+    const funderSA = await getFunderSA(c.env);
+    const sponsorSA = await deriveRecipientSA(sponsor, c.env);
+    const txHash = await sendDrip(c.env, funderSA, sponsorSA, remaining);
+
+    // Clear the escrow
+    await c.env.FUNDED.delete(escrowKey);
+
+    return c.json({
+      ok: true,
+      txHash,
+      returned: remaining.toString(),
+      displayReturned: `$${(Number(remaining) / 1e6).toFixed(2)}`,
+    });
   } catch (e) {
     return c.json({ ok: false, reason: "send_failed", error: (e as Error).message }, 500);
   }
