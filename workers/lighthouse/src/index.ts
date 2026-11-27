@@ -1729,13 +1729,12 @@ app.post("/escrow", async (c) => {
     timestamp: new Date().toISOString(),
   }));
 
-  // Generate or reuse a short claim code for this sponsor
-  let claimId = await c.env.FUNDED.get(`claim-by-sponsor:${sponsor}`);
-  if (!claimId) {
-    claimId = generateClaimId();
-    await c.env.FUNDED.put(`claim:${claimId}`, sponsor);
-    await c.env.FUNDED.put(`claim-by-sponsor:${sponsor}`, claimId);
-  }
+  // Generate a fresh, single-use claim code every time (old codes are burned on use)
+  // Claim codes expire after 1 hour if unused
+  const claimId = generateClaimId();
+  const CLAIM_TTL = 3600; // 1 hour in seconds
+  await c.env.FUNDED.put(`claim:${claimId}`, sponsor, { expirationTtl: CLAIM_TTL });
+  await c.env.FUNDED.put(`claim-by-sponsor:${sponsor}`, claimId, { expirationTtl: CLAIM_TTL });
 
   return c.json({
     ok: true,
@@ -1806,7 +1805,7 @@ app.post("/escrow/close", async (c) => {
 });
 
 // ── Claim — one URL an agent fetches to get funded and start spending ──
-// POST /claim/:id — shortcut that resolves the sponsor and forwards to /onboard
+// POST /claim/:id — single-use: resolves the sponsor, burns the code, forwards to /onboard
 app.post("/claim/:id", async (c) => {
   const id = c.req.param("id");
   const sponsor = await c.env.FUNDED.get(`claim:${id}`);
@@ -1814,9 +1813,13 @@ app.post("/claim/:id", async (c) => {
     return c.json({
       ok: false,
       reason: "claim_not_found",
-      hint: "This claim code doesn't exist or has already been fully used. Ask your human for a new one.",
+      hint: "This claim code doesn't exist, has expired, or was already used. Ask your human for a new one.",
     }, 404);
   }
+
+  // Burn the claim code — single use only
+  await c.env.FUNDED.delete(`claim:${id}`);
+  await c.env.FUNDED.delete(`claim-by-sponsor:${sponsor}`);
 
   // Forward to the onboard flow with the resolved sponsor
   const url = new URL("/onboard", c.req.url);
@@ -1836,7 +1839,7 @@ app.get("/claim/:id", async (c) => {
     return c.json({
       ok: false,
       reason: "claim_not_found",
-      hint: "This claim code doesn't exist or has already been fully used. Ask your human for a new one.",
+      hint: "This claim code doesn't exist, has expired, or was already used. Ask your human for a new one.",
     }, 404);
   }
 
@@ -2149,12 +2152,11 @@ POST https://simple-lighthouse.brale-net.workers.dev/report
 
 // ── Helpers ──
 
-/** Generate a short, URL-safe claim ID (6 chars, ~2 billion possibilities) */
+/** Generate a cryptographically strong claim ID (32 chars, 128-bit entropy — unguessable) */
 function generateClaimId(): string {
-  const chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789";
-  const bytes = new Uint8Array(6);
+  const bytes = new Uint8Array(16);
   crypto.getRandomValues(bytes);
-  return Array.from(bytes, (b) => chars[b % chars.length]).join("");
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
 function getDripAmount(env: Env): bigint {
