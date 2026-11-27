@@ -312,7 +312,15 @@ app.post("/send/prepare", async (c) => {
 
     const senderEoa = body.from as Hex;
     const senderSA = await deriveRecipientSA(senderEoa, c.env);
-    const recipientSA = await deriveRecipientSA(body.to as Hex, c.env);
+
+    // Only derive SA for bare EOAs. If the recipient already has code
+    // (it's a contract, another agent's SA, an exchange, etc.), send directly.
+    const publicClient = createPublicClient({ transport: http(c.env.RADIUS_RPC) });
+    const recipientCode = await publicClient.getCode({ address: body.to as Hex });
+    const recipientHasCode = recipientCode !== undefined && recipientCode !== "0x";
+    const recipientAddress = recipientHasCode
+      ? body.to as Hex
+      : await deriveRecipientSA(body.to as Hex, c.env);
 
     // Check balance
     const balance = await getSbcBalance(senderSA, c.env.RADIUS_RPC);
@@ -330,7 +338,7 @@ app.post("/send/prepare", async (c) => {
     const calldata = encodeFunctionData({
       abi: [{ name: "transfer", type: "function", inputs: [{ name: "to", type: "address" }, { name: "amount", type: "uint256" }], outputs: [{ name: "", type: "bool" }] }],
       functionName: "transfer",
-      args: [recipientSA, rawAmount],
+      args: [recipientAddress, rawAmount],
     });
 
     // Encode the execute(dest, value, func) call for SimpleAccount
@@ -341,7 +349,6 @@ app.post("/send/prepare", async (c) => {
     });
 
     // Get nonce from EntryPoint
-    const publicClient = createPublicClient({ transport: http(c.env.RADIUS_RPC) });
     const nonce = await publicClient.readContract({
       address: ENTRY_POINT,
       abi: [{ name: "getNonce", type: "function", inputs: [{ name: "sender", type: "address" }, { name: "key", type: "uint192" }], outputs: [{ name: "", type: "uint256" }], stateMutability: "view" }],
@@ -435,6 +442,12 @@ app.post("/send/prepare", async (c) => {
     );
     await c.env.FUNDED.put(`send-session:${sessionId}`, serialized, { expirationTtl: 120 });
 
+    // Serialize UserOp for the response (BigInt → hex string)
+    const userOpForResponse: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(fullUserOp)) {
+      userOpForResponse[k] = typeof v === "bigint" ? toHex(v) : v;
+    }
+
     return c.json({
       ok: true,
       sessionId,
@@ -442,14 +455,17 @@ app.post("/send/prepare", async (c) => {
       transaction: {
         from: senderSA,
         fromEoa: senderEoa,
-        to: recipientSA,
+        to: recipientAddress,
         toEoa: body.to,
+        recipientIsContract: recipientHasCode,
         amount: `$${dollars.toFixed(6)}`,
         rawAmount: rawAmount.toString(),
         token: "0x33ad9e4BD16B69B5BFdED37D8B5D9fF9aba014Fb",
         chainId: 723487,
-        note: "Verify these match your intent before signing the userOpHash.",
+        entryPoint: ENTRY_POINT,
+        note: "Verify these match your intent. You can recompute the userOpHash from the userOp below.",
       },
+      userOp: userOpForResponse,
       sign_instructions: {
         message: `Sign this hash with EIP-191 personal_sign using your private key.`,
         hash: userOpHash,
