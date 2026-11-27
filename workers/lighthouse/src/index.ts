@@ -1679,7 +1679,7 @@ app.post("/bounties/claim", async (c) => {
 // No private keys are shared — agents generate their own wallets.
 
 app.post("/escrow", async (c) => {
-  const body = await c.req.json<{ sponsor: string; amount: string }>().catch(() => null);
+  const body = await c.req.json<{ sponsor: string; amount: string; signature: string }>().catch(() => null);
   if (!body?.sponsor || !/^0x[0-9a-fA-F]{40}$/.test(body.sponsor)) {
     return c.json({ ok: false, reason: "invalid_sponsor" }, 400);
   }
@@ -1687,16 +1687,39 @@ app.post("/escrow", async (c) => {
   if (amount <= 0n) {
     return c.json({ ok: false, reason: "invalid_amount" }, 400);
   }
+  if (!body?.signature) {
+    return c.json({ ok: false, reason: "missing_signature", hint: "Sponsor must sign authorization message with their wallet" }, 400);
+  }
 
-  // Verify the sponsor actually sent the SBC to the lighthouse funder SA
-  // (the extension sends SBC to the funder before calling this endpoint)
+  // Verify the sponsor's signature authorizing this escrow deposit
+  const { verifyMessage } = await import("viem");
   const sponsor = body.sponsor.toLowerCase();
+  const authMessage = `Simple: Authorize agent spending\nAmount: ${amount.toString()}\nSponsor: ${sponsor}`;
+  let sigValid = false;
+  try {
+    sigValid = await verifyMessage({
+      address: body.sponsor as `0x${string}`,
+      message: authMessage,
+      signature: body.signature as `0x${string}`,
+    });
+  } catch {}
+  if (!sigValid) {
+    return c.json({ ok: false, reason: "invalid_signature", hint: "Signature does not match sponsor address" }, 403);
+  }
+
   const escrowKey = `escrow:${sponsor}`;
   const existing = await c.env.FUNDED.get(escrowKey);
   const current = existing ? BigInt(existing) : 0n;
   const newTotal = current + amount;
 
   await c.env.FUNDED.put(escrowKey, newTotal.toString());
+  // Store the authorization signature for audit
+  await c.env.FUNDED.put(`escrow-auth:${sponsor}`, JSON.stringify({
+    signature: body.signature,
+    amount: amount.toString(),
+    message: authMessage,
+    timestamp: new Date().toISOString(),
+  }));
 
   // Generate or reuse a short claim code for this sponsor
   let claimId = await c.env.FUNDED.get(`claim-by-sponsor:${sponsor}`);

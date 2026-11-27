@@ -32,6 +32,7 @@ function mockDeps(overrides: Partial<BudgetDeps> = {}): BudgetDeps {
     }),
     zeroKeys: vi.fn(),
     sendSbc: vi.fn().mockResolvedValue("0xtxhash"),
+    signMessage: vi.fn().mockResolvedValue("0xmocksignature"),
     fetch: vi.fn().mockResolvedValue(new Response(JSON.stringify({ ok: true }), { status: 200 })),
     lighthouseUrl: "https://test-lighthouse.example.com",
     relayUrl: "https://test-relay.example.com/rpc/radius",
@@ -60,13 +61,12 @@ describe("handleFundAgentBudget", () => {
       "5",
       "https://test-relay.example.com/rpc/radius",
     );
-    expect(deps.fetch).toHaveBeenCalledWith(
-      "https://test-lighthouse.example.com/escrow",
-      expect.objectContaining({
-        method: "POST",
-        body: JSON.stringify({ sponsor: SPONSOR, amount: "5000000" }),
-      }),
-    );
+    expect(deps.signMessage).toHaveBeenCalled();
+    const fetchCall = (deps.fetch as ReturnType<typeof vi.fn>).mock.calls[0];
+    const sentBody = JSON.parse(fetchCall[1].body as string);
+    expect(sentBody.sponsor).toBe(SPONSOR);
+    expect(sentBody.amount).toBe("5000000");
+    expect(sentBody.signature).toBe("0xmocksignature");
     expect(deps.setAgentSponsor).toHaveBeenCalledWith(SPONSOR);
   });
 
@@ -142,6 +142,7 @@ describe("handleFundAgentBudget", () => {
     const body = JSON.parse(fetchCall[1].body as string);
     expect(body.amount).toBe("1500000");
     expect(body.sponsor).toBe(SPONSOR);
+    expect(body.signature).toBe("0xmocksignature");
   });
 });
 

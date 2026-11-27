@@ -42,6 +42,8 @@ export interface BudgetDeps {
     amountUsd: string,
     relayUrl: string,
   ) => Promise<string>;
+  /** Sign a message with the wallet's private key */
+  signMessage: (privateKey: Hex, message: string) => Promise<string>;
   /** Raw fetch (not signed) for lighthouse HTTP calls */
   fetch: typeof globalThis.fetch;
   /** Lighthouse base URL */
@@ -91,8 +93,14 @@ export async function handleFundAgentBudget(
   const mnemonic = await deps.decryptVault(vault, aesKey);
   const keys = deps.deriveKeys(mnemonic);
 
+  let signature: string;
   try {
+    // Send SBC on-chain to lighthouse funder
     await deps.sendSbc(keys.evmPrivateKeyHex, LIGHTHOUSE_FUNDER, amountUsd, deps.relayUrl);
+
+    // Sign authorization message — proves sponsor wallet owner approved this spending
+    const authMessage = `Simple: Authorize agent spending\nAmount: ${amountRaw.toString()}\nSponsor: ${sponsor.toLowerCase()}`;
+    signature = await deps.signMessage(keys.evmPrivateKeyHex, authMessage);
   } finally {
     deps.zeroKeys(keys);
   }
@@ -100,7 +108,7 @@ export async function handleFundAgentBudget(
   const res = await deps.fetch(`${deps.lighthouseUrl}/escrow`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ sponsor, amount: amountRaw.toString() }),
+    body: JSON.stringify({ sponsor, amount: amountRaw.toString(), signature }),
   });
 
   if (!res.ok) {

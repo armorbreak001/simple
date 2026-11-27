@@ -814,6 +814,11 @@ function budgetDeps(): BudgetDeps {
     deriveKeys,
     zeroKeys,
     sendSbc,
+    signMessage: async (privateKey: `0x${string}`, message: string) => {
+      const { privateKeyToAccount } = await import("viem/accounts");
+      const account = privateKeyToAccount(privateKey);
+      return account.signMessage({ message });
+    },
     fetch: _originalFetch,
     lighthouseUrl: LIGHTHOUSE_URL,
     relayUrl: RELAY_URL_RADIUS,

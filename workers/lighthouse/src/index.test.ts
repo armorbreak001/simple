@@ -21,10 +21,12 @@ vi.mock("viem", () => ({
       return Promise.resolve(0n);
     },
     getGasPrice: () => Promise.resolve(1000000n),
+    getCode: () => Promise.resolve("0x"),
   }),
   defineChain: (cfg: Record<string, unknown>) => cfg,
   http: () => ({}),
   encodeFunctionData: () => "0xmockdata",
+  verifyMessage: () => Promise.resolve(true),
   erc20Abi: [],
   parseAbi: () => [],
 }));
@@ -223,7 +225,7 @@ describe("Lighthouse /escrow", () => {
     const req = new Request("http://localhost/escrow", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ sponsor: SPONSOR, amount: "5000000" }),
+      body: JSON.stringify({ sponsor: SPONSOR, amount: "5000000", signature: "0xmocksig" }),
     });
     const res = await app.fetch(req, makeEnv() as never);
     expect(res.status).toBe(200);
@@ -240,7 +242,7 @@ describe("Lighthouse /escrow", () => {
     let req = new Request("http://localhost/escrow", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ sponsor: SPONSOR, amount: "1000000" }),
+      body: JSON.stringify({ sponsor: SPONSOR, amount: "1000000", signature: "0xmocksig" }),
     });
     await app.fetch(req, env as never);
 
@@ -248,7 +250,7 @@ describe("Lighthouse /escrow", () => {
     req = new Request("http://localhost/escrow", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ sponsor: SPONSOR, amount: "2000000" }),
+      body: JSON.stringify({ sponsor: SPONSOR, amount: "2000000", signature: "0xmocksig" }),
     });
     const res = await app.fetch(req, env as never);
     const body = await res.json() as { budget: string };
@@ -262,7 +264,7 @@ describe("Lighthouse /escrow", () => {
     let req = new Request("http://localhost/escrow", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ sponsor: SPONSOR, amount: "5000000" }),
+      body: JSON.stringify({ sponsor: SPONSOR, amount: "5000000", signature: "0xmocksig" }),
     });
     await app.fetch(req, env as never);
 
@@ -283,7 +285,7 @@ describe("Lighthouse /escrow", () => {
     let req = new Request("http://localhost/escrow", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ sponsor: SPONSOR, amount: "1000000" }),
+      body: JSON.stringify({ sponsor: SPONSOR, amount: "1000000", signature: "0xmocksig" }),
     });
     await app.fetch(req, env as never);
 
@@ -314,7 +316,7 @@ describe("Lighthouse /escrow", () => {
     let req = new Request("http://localhost/escrow", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ sponsor: SPONSOR, amount: "10000" }),
+      body: JSON.stringify({ sponsor: SPONSOR, amount: "10000", signature: "0xmocksig" }),
     });
     await app.fetch(req, env as never);
 
@@ -337,7 +339,7 @@ describe("Lighthouse /escrow", () => {
     let req = new Request("http://localhost/escrow", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ sponsor: SPONSOR, amount: "5000000" }),
+      body: JSON.stringify({ sponsor: SPONSOR, amount: "5000000", signature: "0xmocksig" }),
     });
     await app.fetch(req, env as never);
 
@@ -397,7 +399,7 @@ describe("Lighthouse /escrow", () => {
       const req = new Request("http://localhost/escrow", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ sponsor: s, amount: "1000000" }),
+        body: JSON.stringify({ sponsor: s, amount: "1000000", signature: "0xmocksig" }),
       });
       await app.fetch(req, env as never);
     }
