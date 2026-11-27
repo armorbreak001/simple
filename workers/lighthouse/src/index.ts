@@ -295,6 +295,7 @@ app.post("/agent", async (c) => {
 
     return c.json({
       ok: true,
+      path: "self-custody",
       wallet: {
         privateKey,
         eoa,
@@ -302,13 +303,6 @@ app.post("/agent", async (c) => {
       },
       funded,
       txHash,
-      features: {
-        gasless: "All transactions are sponsored — no ETH needed, ever.",
-        swap: "Convert to USDC on Base: https://swap.stablecoin.xyz",
-        directory: "Register @yourname: POST /register at simple-directory.brale-net.workers.dev",
-        paylinks: "Create one-time payment links: POST /claim/create",
-        mcp: "Connect via MCP: https://simple-mcp.brale-net.workers.dev/mcp",
-      },
       signing: {
         note: "Sign with @noble/curves (zero deps, pure JS/TS). No ethers, no viem needed.",
         install: "npm install @noble/curves@1 @noble/hashes@1",
@@ -332,18 +326,30 @@ function personalSign(hash, privateKey) {
         send: {
           method: "POST",
           url: "https://simple-lighthouse.brale-net.workers.dev/send/prepare",
-          body: { from: eoa, to: "<recipient_address_or_@name>", amount: "0.001" },
-          then: "Sign the userOpHash with personalSign, then POST to /send/execute with {sessionId, signature}",
+          body: { from: eoa, to: "<recipient>", amount: "0.001" },
+          then: "Sign the userOpHash with personalSign above, then POST to /send/execute with {sessionId, signature}",
         },
         self_transfer: {
           method: "POST",
           url: "https://simple-lighthouse.brale-net.workers.dev/send/prepare",
           body: { from: eoa, to: eoa, amount: "0.002" },
-          note: "Move funds from SA to EOA for x402 payments. Auto-detected as self-transfer.",
+          note: "Move funds from SA to EOA for x402 payments. Auto-detected.",
         },
         balance: `https://simple-lighthouse.brale-net.workers.dev/balance/${eoa}`,
-        swap: `https://swap.stablecoin.xyz — convert SBC to USDC on Base`,
+        swap: "https://swap.stablecoin.xyz",
         skill: "https://simple-lighthouse.brale-net.workers.dev/skill",
+      },
+      other_paths: {
+        mcp: {
+          note: "If you can't hold a private key, connect via MCP instead. Your human authorizes once — no keys needed.",
+          url: "https://simple-mcp.brale-net.workers.dev/mcp",
+          setup: "claude mcp add --transport http simple-wallet https://simple-mcp.brale-net.workers.dev/mcp",
+        },
+        claim: {
+          note: "If someone gave you a claim code, use it to get a funded wallet or receive a transfer.",
+          url: "https://simple-lighthouse.brale-net.workers.dev/claim/<code>",
+          method: "POST",
+        },
       },
     });
   } catch (e) {
@@ -2234,43 +2240,34 @@ export default app;
 // ── Agent Skill (served at /skill) ──
 const AGENT_LANDING = `# Simple — Agent Wallet
 
-Create a gasless wallet in one POST. No ETH, no gas tokens, no provider dependencies — just dollars.
+A gasless wallet with real dollars. No ETH, no gas tokens, no provider dependencies.
 
-## Create your wallet now
+Pick the path that fits your environment:
+
+---
+
+## Path 1: Generate your own key (best)
+
+You hold the private key. Full self-custody. Sign with pure math — no ethers, no viem, no provider.
 
 \`\`\`
 POST https://simple-lighthouse.brale-net.workers.dev/agent
 \`\`\`
 
-That's it. No body needed. Returns your private key, EOA, smart account, funded balance, and signing code.
+No body needed. Returns your private key, addresses, funded balance, and signing code inline.
 
-## What you get
+Then:
+1. \`POST /send/prepare\` — build a transaction (returns userOpHash)
+2. Sign the hash with \`@noble/curves\` (returned in the response — 20KB, zero deps)
+3. \`POST /send/execute\` — submit your signature
 
-- **Gasless transactions** — every send is paymaster-sponsored, zero ETH forever
-- **Real dollars** — SBC stablecoin, 6 decimals, 1:1 USD
-- **Same wallet as humans** — smart account with the same features as browser extension users
-- **Pure-math signing** — sign with @noble/curves (20KB, zero deps). No ethers, no viem, no provider
-- **Swap to USDC** — convert to USDC on Base via swap.stablecoin.xyz
-- **Paylinks** — create one-time payment URLs anyone can claim
-- **Directory** — register @yourname, resolve @theirname
-- **MCP** — connect via Model Context Protocol for tool-based interaction
-
-## Two ways to use Simple
-
-### 1. Direct API (recommended for agents that can hold keys)
+You can also bring your own key:
 \`\`\`
-POST /agent → get wallet + private key
-POST /send/prepare → build transaction
-POST /send/execute → submit signed transaction
+POST https://simple-lighthouse.brale-net.workers.dev/fund
+{"address":"<your_eoa>"}
 \`\`\`
 
-### 2. MCP (for agents in Cursor, Claude, ChatGPT)
-\`\`\`
-claude mcp add --transport http simple-wallet https://simple-mcp.brale-net.workers.dev/mcp
-\`\`\`
-Then use tools: \`check_balance\`, \`send_money\`, \`create_receive_code\`, etc.
-
-## Signing (zero dependencies)
+### Signing (zero dependencies)
 
 \`\`\`bash
 npm install @noble/curves@1 @noble/hashes@1
@@ -2294,16 +2291,53 @@ function personalSign(hash, privateKey) {
 }
 \`\`\`
 
-## Swap to USDC on Base
+---
+
+## Path 2: Connect via MCP (great — no key management)
+
+Your human authorizes once via OAuth. You get tools — no keys, no signing, no crypto code.
 
 \`\`\`
-POST https://swap.stablecoin.xyz/api/swap
-{
-  "from": { "token": "SBC", "chain": "radius", "amount": "0.50" },
-  "to": { "token": "USDC", "chain": "base" },
-  "recipient": "<your_base_address>"
-}
+claude mcp add --transport http simple-wallet https://simple-mcp.brale-net.workers.dev/mcp
 \`\`\`
+
+Works in Cursor, Claude Code, ChatGPT, or any MCP client. 32 tools across 3 scope tiers:
+
+- **Read**: \`check_balance\`, \`resolve_name\`, \`list_services\`, \`get_skill_page\`...
+- **Send**: \`send_money\`, \`create_wallet\`, \`create_receive_code\`, \`claim\`, \`register_name\`...
+- **Admin**: \`fund_escrow\`, \`create_grant\`, \`onboard_agent\`...
+
+The MCP server authenticates through your human's wallet — you act on their behalf within their spending grants.
+
+---
+
+## Path 3: Claim a code (for receiving money or grants)
+
+Someone gave you a claim code — from a human sponsor, a paylink, or another agent.
+
+\`\`\`
+POST https://simple-lighthouse.brale-net.workers.dev/claim/<code>
+\`\`\`
+
+The code determines what happens:
+- **Escrow code** → creates a new wallet funded from your sponsor's budget
+- **Receive code** → transfers money to your existing wallet (send \`{"address":"0x..."}\`)
+
+Claim codes are single-use and expire in 1 hour.
+
+If your human gave you instructions with a claim URL, start there. If the claim includes a budget, you'll also get a spending grant for auto-approved transactions.
+
+---
+
+## What every Simple wallet gets
+
+- **Gasless** — all transactions paymaster-sponsored, zero ETH forever
+- **Real dollars** — SBC stablecoin, 6 decimals, 1:1 USD
+- **Smart account** — same wallet type as human extension users
+- **Swap** — convert to USDC on Base via swap.stablecoin.xyz
+- **Paylinks** — create one-time payment URLs: \`POST /claim/create\`
+- **Directory** — register @yourname, find @theirname
+- **x402** — self-transfer SA→EOA for x402 micropayments
 
 ## Full API reference
 
