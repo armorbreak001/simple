@@ -570,6 +570,598 @@ app.post("/send/execute", async (c) => {
   }
 });
 
+// ── Propose / Approve — agent proposes, human signs ──
+
+interface Proposal {
+  id: string;
+  agentEoa: string;
+  userOp: string; // JSON-serialized UserOp (BigInts as 0xn... hex)
+  userOpHash: string;
+  transaction: {
+    from: string;
+    fromEoa: string;
+    to: string;
+    toEoa: string;
+    recipientIsContract: boolean;
+    amount: string;
+    rawAmount: string;
+    token: string;
+    chainId: number;
+    entryPoint: string;
+  };
+  description?: string;
+  status: "pending" | "approved" | "rejected" | "expired";
+  createdAt: string;
+  expiresAt: string;
+}
+
+// Agent proposes a transaction — stored for human approval
+app.post("/send/propose", async (c) => {
+  const body = await c.req.json<{
+    from: string;
+    to: string;
+    amount: string;
+    description?: string;
+  }>().catch(() => null);
+
+  if (!body?.from || !body?.to || !body?.amount) {
+    return c.json({
+      ok: false,
+      reason: "missing_fields",
+      hint: 'POST {"from":"0x<agent_eoa>","to":"0x<recipient>","amount":"0.50","description":"optional reason"}',
+    }, 400);
+  }
+
+  if (!/^0x[0-9a-fA-F]{40}$/.test(body.from)) return c.json({ ok: false, reason: "invalid_from" }, 400);
+  if (!/^0x[0-9a-fA-F]{40}$/.test(body.to)) return c.json({ ok: false, reason: "invalid_to" }, 400);
+
+  const dollars = parseFloat(body.amount);
+  if (isNaN(dollars) || dollars <= 0 || dollars > 100) {
+    return c.json({ ok: false, reason: "invalid_amount" }, 400);
+  }
+
+  const rawAmount = BigInt(Math.round(dollars * 1e6));
+
+  try {
+    const { encodeFunctionData, createPublicClient, http, toHex, concat } = await import("viem");
+    const { getUserOperationHash } = await import("viem/account-abstraction");
+
+    const senderEoa = body.from as Hex;
+    const senderSA = await deriveRecipientSA(senderEoa, c.env);
+
+    const publicClient = createPublicClient({ transport: http(c.env.RADIUS_RPC) });
+
+    // Recipient routing: contract → direct, EOA → derive SA
+    const recipientCode = await publicClient.getCode({ address: body.to as Hex });
+    const recipientHasCode = recipientCode !== undefined && recipientCode !== "0x";
+    const recipientAddress = recipientHasCode ? body.to as Hex : await deriveRecipientSA(body.to as Hex, c.env);
+
+    // Check balance
+    const balance = await getSbcBalance(senderSA, c.env.RADIUS_RPC);
+    if (balance < rawAmount) {
+      return c.json({
+        ok: false,
+        reason: "insufficient_balance",
+        balance: `$${(Math.floor(Number(balance) / 1e3) / 1e3).toFixed(3)}`,
+      }, 400);
+    }
+
+    // Build transfer calldata
+    const SBC = "0x33ad9e4BD16B69B5BFdED37D8B5D9fF9aba014Fb" as Hex;
+    const calldata = encodeFunctionData({
+      abi: [{ name: "transfer", type: "function", inputs: [{ name: "to", type: "address" }, { name: "amount", type: "uint256" }], outputs: [{ name: "", type: "bool" }] }],
+      functionName: "transfer",
+      args: [recipientAddress, rawAmount],
+    });
+
+    const executeCalldata = encodeFunctionData({
+      abi: [{ name: "execute", type: "function", inputs: [{ name: "dest", type: "address" }, { name: "value", type: "uint256" }, { name: "func", type: "bytes" }], outputs: [] }],
+      functionName: "execute",
+      args: [SBC, 0n, calldata],
+    });
+
+    // Get nonce
+    const nonce = await publicClient.readContract({
+      address: ENTRY_POINT,
+      abi: [{ name: "getNonce", type: "function", inputs: [{ name: "sender", type: "address" }, { name: "key", type: "uint192" }], outputs: [{ name: "", type: "uint256" }], stateMutability: "view" }],
+      functionName: "getNonce",
+      args: [senderSA, 0n],
+    });
+
+    // Init code for undeployed accounts
+    const code = await publicClient.getCode({ address: senderSA });
+    const isDeployed = code !== undefined && code !== "0x";
+    let initCode = "0x" as Hex;
+    if (!isDeployed) {
+      const factoryCalldata = encodeFunctionData({
+        abi: [{ name: "createAccount", type: "function", inputs: [{ name: "owner", type: "address" }, { name: "salt", type: "uint256" }], outputs: [{ name: "", type: "address" }] }],
+        functionName: "createAccount",
+        args: [senderEoa, 0n],
+      });
+      initCode = concat([FACTORY as Hex, factoryCalldata]);
+    }
+
+    const funderSA = await getFunderSA(c.env);
+    const signedFetch = createSignedRelayFetch(c.env.RELAY_URL, getPrivateKey(c.env), funderSA, c.env.RELAY_SERVICE);
+    const gasPrice = await publicClient.getGasPrice();
+
+    const userOp = {
+      sender: senderSA,
+      nonce,
+      callData: executeCalldata,
+      callGasLimit: 150000n,
+      verificationGasLimit: 240000n,
+      preVerificationGas: 25000n,
+      maxFeePerGas: gasPrice,
+      maxPriorityFeePerGas: gasPrice,
+      signature: "0x" as Hex,
+      ...(initCode !== "0x" ? { factory: FACTORY as Hex, factoryData: `0x${initCode.slice(42)}` as Hex } : {}),
+    };
+
+    // Get paymaster data
+    const paymasterResp = await signedFetch(c.env.RELAY_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        jsonrpc: "2.0", id: 1, method: "pm_getPaymasterData",
+        params: [{
+          sender: userOp.sender,
+          nonce: toHex(userOp.nonce),
+          callData: userOp.callData,
+          callGasLimit: toHex(userOp.callGasLimit),
+          verificationGasLimit: toHex(userOp.verificationGasLimit),
+          preVerificationGas: toHex(userOp.preVerificationGas),
+          maxFeePerGas: toHex(userOp.maxFeePerGas),
+          maxPriorityFeePerGas: toHex(userOp.maxPriorityFeePerGas),
+          signature: userOp.signature,
+          ...(userOp.factory ? { factory: userOp.factory, factoryData: userOp.factoryData } : {}),
+        }, ENTRY_POINT, toHex(723487), {}],
+      }),
+    });
+    const pmData = await paymasterResp.json() as { result?: { paymaster: Hex; paymasterData: Hex; paymasterVerificationGasLimit: Hex; paymasterPostOpGasLimit: Hex } };
+    if (!pmData.result) return c.json({ ok: false, reason: "paymaster_error", detail: pmData }, 502);
+
+    const fullUserOp = {
+      ...userOp,
+      paymaster: pmData.result.paymaster,
+      paymasterData: pmData.result.paymasterData,
+      paymasterVerificationGasLimit: BigInt(pmData.result.paymasterVerificationGasLimit),
+      paymasterPostOpGasLimit: BigInt(pmData.result.paymasterPostOpGasLimit),
+    };
+
+    const userOpHash = getUserOperationHash({
+      userOperation: fullUserOp,
+      entryPointAddress: ENTRY_POINT,
+      entryPointVersion: "0.7",
+      chainId: 723487,
+    });
+
+    const serializedOp = JSON.stringify(fullUserOp, (_key, value) =>
+      typeof value === "bigint" ? `0xn${value.toString(16)}` : value
+    );
+
+    const transaction = {
+      from: senderSA as string,
+      fromEoa: senderEoa as string,
+      to: recipientAddress as string,
+      toEoa: body.to,
+      recipientIsContract: recipientHasCode,
+      amount: `$${dollars.toFixed(6)}`,
+      rawAmount: rawAmount.toString(),
+      token: "0x33ad9e4BD16B69B5BFdED37D8B5D9fF9aba014Fb",
+      chainId: 723487,
+      entryPoint: ENTRY_POINT as string,
+    };
+
+    // Check for an active spending grant — auto-execute if within limits
+    const grantKey = `grant:${(body.sponsor ?? "").toLowerCase()}:${senderEoa.toLowerCase()}`;
+    // Try all possible sponsor keys (check escrow data for sponsor)
+    let grant: SpendingGrant | null = null;
+    let grantKvKey = "";
+    const escrowPrefix = "escrow:";
+    const escrowKeys = await c.env.FUNDED.list({ prefix: escrowPrefix });
+    for (const key of escrowKeys.keys) {
+      const sponsorAddr = key.name.replace(escrowPrefix, "");
+      const gk = `grant:${sponsorAddr}:${senderEoa.toLowerCase()}`;
+      const grantData = await c.env.FUNDED.get(gk);
+      if (grantData) {
+        grant = JSON.parse(grantData);
+        grantKvKey = gk;
+        break;
+      }
+    }
+
+    if (grant && new Date(grant.validUntil) > new Date()) {
+      const remaining = BigInt(grant.maxAmount) - BigInt(grant.spent);
+      const recipientAllowed = !grant.allowedRecipients ||
+        grant.allowedRecipients.includes(body.to.toLowerCase()) ||
+        grant.allowedRecipients.includes(recipientAddress.toLowerCase());
+
+      if (rawAmount <= remaining && recipientAllowed) {
+        // Within grant — auto-execute with the agent's prepared signature
+        // The agent needs to sign for auto-execute, so we use /send/prepare + /send/execute flow
+        // Store as a session and return for agent signing (but mark as grant-approved)
+        const sessionId = crypto.randomUUID();
+        await c.env.FUNDED.put(`send-session:${sessionId}`, serializedOp, { expirationTtl: 120 });
+
+        // Update grant spent amount
+        grant.spent = (BigInt(grant.spent) + rawAmount).toString();
+        await c.env.FUNDED.put(grantKvKey, JSON.stringify(grant), {
+          expirationTtl: Math.max(1, Math.round((new Date(grant.validUntil).getTime() - Date.now()) / 1000)),
+        });
+
+        // Serialize UserOp for response
+        const userOpForResponse: Record<string, unknown> = {};
+        for (const [k, v] of Object.entries(fullUserOp)) {
+          userOpForResponse[k] = typeof v === "bigint" ? toHex(v) : v;
+        }
+
+        return c.json({
+          ok: true,
+          mode: "grant",
+          sessionId,
+          userOpHash,
+          transaction,
+          userOp: userOpForResponse,
+          grant: {
+            remaining: `$${(Number(remaining - rawAmount) / 1e6).toFixed(3)}`,
+            maxAmount: `$${(Number(BigInt(grant.maxAmount)) / 1e6).toFixed(2)}`,
+          },
+          sign_instructions: {
+            message: "Within your spending grant. Sign and call /send/execute to complete.",
+            hash: userOpHash,
+          },
+          message: "Within spending grant — sign and execute. No human approval needed.",
+        });
+      }
+    }
+
+    // No grant or over limit — store as proposal for human approval
+    const proposalId = crypto.randomUUID().slice(0, 8);
+
+    const proposal: Proposal = {
+      id: proposalId,
+      agentEoa: senderEoa,
+      userOp: serializedOp,
+      userOpHash,
+      transaction,
+      description: body.description,
+      status: "pending",
+      createdAt: new Date().toISOString(),
+      expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+    };
+
+    await c.env.FUNDED.put(`proposal:${proposalId}`, JSON.stringify(proposal), { expirationTtl: 3600 });
+
+    return c.json({
+      ok: true,
+      mode: "approval",
+      proposalId,
+      approveUrl: `https://simple-lighthouse.brale-net.workers.dev/approve/${proposalId}`,
+      userOpHash,
+      transaction,
+      description: body.description,
+      message: "Share the approveUrl with your human. They'll connect their wallet and sign to approve.",
+      expires_in: 3600,
+    });
+  } catch (e) {
+    return c.json({ ok: false, reason: "propose_failed", error: (e as Error).message }, 500);
+  }
+});
+
+// Human views and approves a proposal
+app.get("/approve/:id", async (c) => {
+  const id = c.req.param("id");
+  const data = await c.env.FUNDED.get(`proposal:${id}`);
+  if (!data) return c.json({ ok: false, reason: "not_found" }, 404);
+
+  const proposal: Proposal = JSON.parse(data);
+  if (proposal.status !== "pending") {
+    return c.json({ ok: false, reason: `already_${proposal.status}` }, 409);
+  }
+
+  const tx = proposal.transaction;
+
+  c.header("Content-Type", "text/html; charset=utf-8");
+  return c.body(`<!DOCTYPE html>
+<html><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Approve · Simple</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { font-family: -apple-system, system-ui, sans-serif; background: #0a0a0a; color: #fff; min-height: 100vh; display: flex; align-items: center; justify-content: center; }
+  .card { background: #161616; border: 1px solid #2a2a2a; border-radius: 16px; padding: 32px; max-width: 400px; width: 100%; }
+  .amount { font-size: 36px; font-weight: 700; text-align: center; margin: 16px 0; }
+  .label { color: #888; font-size: 13px; margin-bottom: 4px; }
+  .value { font-family: monospace; font-size: 14px; word-break: break-all; margin-bottom: 16px; }
+  .desc { background: #1a1a2e; border-radius: 8px; padding: 12px; margin-bottom: 16px; font-size: 14px; color: #ccc; }
+  .btn { width: 100%; padding: 14px; border: none; border-radius: 12px; font-size: 16px; font-weight: 600; cursor: pointer; margin-top: 8px; }
+  .btn-approve { background: #22c55e; color: #000; }
+  .btn-approve:hover { background: #16a34a; }
+  .btn-approve:disabled { background: #333; color: #666; cursor: not-allowed; }
+  .btn-reject { background: transparent; color: #888; border: 1px solid #333; }
+  .btn-reject:hover { color: #ef4444; border-color: #ef4444; }
+  .status { text-align: center; margin-top: 16px; font-size: 14px; }
+  .status.ok { color: #22c55e; }
+  .status.err { color: #ef4444; }
+  .logo { text-align: center; font-size: 24px; font-weight: 700; color: #22c55e; margin-bottom: 8px; }
+  .sub { text-align: center; color: #888; font-size: 13px; margin-bottom: 24px; }
+</style>
+</head><body>
+<div class="card">
+  <div class="logo">$ Simple</div>
+  <div class="sub">Your agent wants to send</div>
+  <div class="amount">${tx.amount}</div>
+
+  ${proposal.description ? `<div class="desc">${proposal.description}</div>` : ""}
+
+  <div class="label">To</div>
+  <div class="value">${tx.toEoa}</div>
+
+  <div class="label">From (your agent)</div>
+  <div class="value">${tx.fromEoa}</div>
+
+  <button class="btn btn-approve" id="approveBtn" disabled>Connect Wallet</button>
+  <button class="btn btn-reject" id="rejectBtn">Reject</button>
+  <div class="status" id="status"></div>
+</div>
+
+<script>
+const PROPOSAL_ID = "${id}";
+const USER_OP_HASH = "${proposal.userOpHash}";
+let provider = null;
+let account = null;
+
+// EIP-6963: discover wallets
+window.addEventListener("eip6963:announceProvider", (e) => {
+  if (!provider) {
+    provider = e.detail.provider;
+    document.getElementById("approveBtn").disabled = false;
+    document.getElementById("approveBtn").textContent = "Connect & Approve";
+  }
+});
+window.dispatchEvent(new Event("eip6963:requestProvider"));
+
+// Fallback: window.ethereum
+setTimeout(() => {
+  if (!provider && window.ethereum) {
+    provider = window.ethereum;
+    document.getElementById("approveBtn").disabled = false;
+    document.getElementById("approveBtn").textContent = "Connect & Approve";
+  }
+}, 500);
+
+document.getElementById("approveBtn").addEventListener("click", async () => {
+  const btn = document.getElementById("approveBtn");
+  const status = document.getElementById("status");
+
+  try {
+    btn.disabled = true;
+    btn.textContent = "Connecting...";
+
+    const accounts = await provider.request({ method: "eth_requestAccounts" });
+    account = accounts[0];
+
+    btn.textContent = "Signing...";
+    const signature = await provider.request({
+      method: "personal_sign",
+      params: [USER_OP_HASH, account],
+    });
+
+    btn.textContent = "Submitting...";
+    const resp = await fetch("/approve/" + PROPOSAL_ID + "/sign", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ signature, signer: account }),
+    });
+    const result = await resp.json();
+
+    if (result.ok) {
+      status.className = "status ok";
+      status.innerHTML = "✅ Approved and sent!<br><a href='" + result.explorer + "' style='color:#22c55e' target='_blank'>View transaction →</a>";
+      btn.textContent = "Done";
+    } else {
+      status.className = "status err";
+      status.textContent = "❌ " + (result.reason || result.error || "Failed");
+      btn.textContent = "Try Again";
+      btn.disabled = false;
+    }
+  } catch (e) {
+    status.className = "status err";
+    status.textContent = "❌ " + (e.message || "Wallet error");
+    btn.textContent = "Try Again";
+    btn.disabled = false;
+  }
+});
+
+document.getElementById("rejectBtn").addEventListener("click", async () => {
+  await fetch("/approve/" + PROPOSAL_ID + "/reject", { method: "POST" });
+  document.getElementById("status").className = "status";
+  document.getElementById("status").textContent = "Rejected.";
+  document.getElementById("approveBtn").disabled = true;
+  document.getElementById("rejectBtn").disabled = true;
+});
+</script>
+</body></html>`);
+});
+
+// Human signs to approve — execute the transaction
+app.post("/approve/:id/sign", async (c) => {
+  const id = c.req.param("id");
+  const body = await c.req.json<{ signature: string; signer: string }>().catch(() => null);
+  if (!body?.signature || !body?.signer) {
+    return c.json({ ok: false, reason: "missing_fields" }, 400);
+  }
+
+  const data = await c.env.FUNDED.get(`proposal:${id}`);
+  if (!data) return c.json({ ok: false, reason: "not_found" }, 404);
+
+  const proposal: Proposal = JSON.parse(data);
+  if (proposal.status !== "pending") {
+    return c.json({ ok: false, reason: `already_${proposal.status}` }, 409);
+  }
+
+  try {
+    const { toHex } = await import("viem");
+
+    // Deserialize the UserOp
+    const userOp = JSON.parse(proposal.userOp, (_key, value) => {
+      if (typeof value === "string" && value.startsWith("0xn")) return BigInt(`0x${value.slice(3)}`);
+      return value;
+    });
+
+    // Inject the human's signature
+    userOp.signature = body.signature;
+
+    // Submit via relay
+    const funderSA = await getFunderSA(c.env);
+    const signedFetch = createSignedRelayFetch(c.env.RELAY_URL, getPrivateKey(c.env), funderSA, c.env.RELAY_SERVICE);
+
+    const hexOp: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(userOp)) {
+      hexOp[k] = typeof v === "bigint" ? toHex(v) : v;
+    }
+
+    const resp = await signedFetch(c.env.RELAY_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        jsonrpc: "2.0", id: 1, method: "eth_sendUserOperation",
+        params: [hexOp, ENTRY_POINT],
+      }),
+    });
+
+    const result = await resp.json() as { result?: string; error?: { message: string } };
+    if (result.error) return c.json({ ok: false, reason: "bundler_rejected", error: result.error.message }, 400);
+
+    const opHash = result.result;
+
+    // Wait for receipt
+    const { createPublicClient, http } = await import("viem");
+    const { createBundlerClient } = await import("viem/account-abstraction");
+    const publicClient = createPublicClient({ transport: http(c.env.RADIUS_RPC) });
+    const bundlerClient = createBundlerClient({
+      client: publicClient,
+      transport: http(c.env.RELAY_URL, { fetchFn: signedFetch }),
+    });
+
+    const receipt = await bundlerClient.waitForUserOperationReceipt({
+      hash: opHash as Hex,
+      timeout: 30_000,
+    });
+
+    // Mark approved
+    proposal.status = "approved";
+    await c.env.FUNDED.put(`proposal:${id}`, JSON.stringify(proposal), { expirationTtl: 86400 });
+
+    return c.json({
+      ok: true,
+      txHash: receipt.receipt.transactionHash,
+      explorer: `https://brale.network/tx/${receipt.receipt.transactionHash}`,
+    });
+  } catch (e) {
+    return c.json({ ok: false, reason: "execute_failed", error: (e as Error).message }, 500);
+  }
+});
+
+// Reject a proposal
+app.post("/approve/:id/reject", async (c) => {
+  const id = c.req.param("id");
+  const data = await c.env.FUNDED.get(`proposal:${id}`);
+  if (!data) return c.json({ ok: false, reason: "not_found" }, 404);
+
+  const proposal: Proposal = JSON.parse(data);
+  proposal.status = "rejected";
+  await c.env.FUNDED.put(`proposal:${id}`, JSON.stringify(proposal), { expirationTtl: 86400 });
+  return c.json({ ok: true, status: "rejected" });
+});
+
+// ── Spending Grants — human pre-approves a budget for the agent ──
+
+interface SpendingGrant {
+  sponsor: string;      // human's address (who funded the escrow)
+  agentEoa: string;     // agent's EOA
+  maxAmount: string;    // max total spend in raw units (6 decimals)
+  spent: string;        // amount spent so far
+  validUntil: string;   // ISO timestamp
+  allowedRecipients?: string[]; // optional whitelist of recipient addresses
+  createdAt: string;
+}
+
+// Human creates a spending grant for an agent
+app.post("/grants", async (c) => {
+  const body = await c.req.json<{
+    sponsor: string;
+    agentEoa: string;
+    maxAmountUsd: string;    // e.g. "1.00"
+    durationHours?: number;  // default 24
+    allowedRecipients?: string[];
+  }>().catch(() => null);
+
+  if (!body?.sponsor || !body?.agentEoa || !body?.maxAmountUsd) {
+    return c.json({ ok: false, reason: "missing_fields" }, 400);
+  }
+
+  if (!/^0x[0-9a-fA-F]{40}$/.test(body.sponsor)) return c.json({ ok: false, reason: "invalid_sponsor" }, 400);
+  if (!/^0x[0-9a-fA-F]{40}$/.test(body.agentEoa)) return c.json({ ok: false, reason: "invalid_agent" }, 400);
+
+  const maxDollars = parseFloat(body.maxAmountUsd);
+  if (isNaN(maxDollars) || maxDollars <= 0 || maxDollars > 100) {
+    return c.json({ ok: false, reason: "invalid_amount" }, 400);
+  }
+
+  const durationHours = body.durationHours ?? 24;
+  const maxAmount = BigInt(Math.round(maxDollars * 1e6)).toString();
+  const validUntil = new Date(Date.now() + durationHours * 3600_000).toISOString();
+
+  const grant: SpendingGrant = {
+    sponsor: body.sponsor.toLowerCase(),
+    agentEoa: body.agentEoa.toLowerCase(),
+    maxAmount,
+    spent: "0",
+    validUntil,
+    allowedRecipients: body.allowedRecipients?.map((a) => a.toLowerCase()),
+    createdAt: new Date().toISOString(),
+  };
+
+  const grantKey = `grant:${grant.sponsor}:${grant.agentEoa}`;
+  await c.env.FUNDED.put(grantKey, JSON.stringify(grant), {
+    expirationTtl: durationHours * 3600,
+  });
+
+  return c.json({
+    ok: true,
+    grant: {
+      agentEoa: body.agentEoa,
+      maxAmount: `$${maxDollars.toFixed(2)}`,
+      validUntil,
+      allowedRecipients: body.allowedRecipients ?? "any",
+    },
+    message: `Grant created. Agent can spend up to $${maxDollars.toFixed(2)} in the next ${durationHours}h without approval.`,
+  });
+});
+
+// Check a grant
+app.get("/grants/:sponsor/:agent", async (c) => {
+  const grantKey = `grant:${c.req.param("sponsor").toLowerCase()}:${c.req.param("agent").toLowerCase()}`;
+  const data = await c.env.FUNDED.get(grantKey);
+  if (!data) return c.json({ ok: false, reason: "no_active_grant" }, 404);
+
+  const grant: SpendingGrant = JSON.parse(data);
+  const remaining = BigInt(grant.maxAmount) - BigInt(grant.spent);
+
+  return c.json({
+    ok: true,
+    remaining: `$${(Number(remaining) / 1e6).toFixed(3)}`,
+    maxAmount: `$${(Number(BigInt(grant.maxAmount)) / 1e6).toFixed(2)}`,
+    spent: `$${(Number(BigInt(grant.spent)) / 1e6).toFixed(3)}`,
+    validUntil: grant.validUntil,
+    expired: new Date(grant.validUntil) < new Date(),
+    allowedRecipients: grant.allowedRecipients ?? "any",
+  });
+});
+
 // ── Agent Feedback ──
 
 interface Report {
@@ -1165,6 +1757,19 @@ GET https://brale.network/api/price/list             — prices
 \`\`\`
 
 Free: 5 req/min, then auto-pay via x402 (fractions of a cent).
+
+## Propose transactions (recommended)
+
+Instead of signing yourself, propose a transaction for your human to approve:
+\`\`\`
+POST https://simple-lighthouse.brale-net.workers.dev/send/propose
+{"from":"<your_eoa>","to":"<recipient>","amount":"0.50","description":"Pay for API access"}
+\`\`\`
+
+If your human has set a spending grant covering this amount, it auto-approves and returns a session for you to sign (same as /send/prepare). Otherwise it returns an \`approveUrl\` — share this with your human. They connect their wallet and sign.
+
+Check your spending grant:
+\`GET https://simple-lighthouse.brale-net.workers.dev/grants/<sponsor>/<your_eoa>\`
 
 ## Report issues and earn bounties
 
