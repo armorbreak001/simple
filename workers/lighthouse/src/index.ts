@@ -1807,11 +1807,38 @@ app.post("/escrow/close", async (c) => {
 });
 
 // ── Claim — one URL an agent fetches to get funded and start spending ──
+// POST /claim/:id — shortcut that resolves the sponsor and forwards to /onboard
+app.post("/claim/:id", async (c) => {
+  const id = c.req.param("id");
+  const sponsor = await c.env.FUNDED.get(`claim:${id}`);
+  if (!sponsor) {
+    return c.json({
+      ok: false,
+      reason: "claim_not_found",
+      hint: "This claim code doesn't exist or has already been fully used. Ask your human for a new one.",
+    }, 404);
+  }
+
+  // Forward to the onboard flow with the resolved sponsor
+  const url = new URL("/onboard", c.req.url);
+  const body = JSON.stringify({ sponsor });
+  const req = new Request(url.toString(), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body,
+  });
+  return app.fetch(req, c.env, c.executionCtx);
+});
+
 app.get("/claim/:id", async (c) => {
   const id = c.req.param("id");
   const sponsor = await c.env.FUNDED.get(`claim:${id}`);
   if (!sponsor) {
-    return c.json({ ok: false, reason: "not_found" }, 404);
+    return c.json({
+      ok: false,
+      reason: "claim_not_found",
+      hint: "This claim code doesn't exist or has already been fully used. Ask your human for a new one.",
+    }, 404);
   }
 
   // Look up remaining budget

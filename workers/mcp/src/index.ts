@@ -55,7 +55,7 @@ function createServerFactory(
   };
 }
 
-export default new OAuthResourceServer<Env, AuthProps>({
+const oauthServer = new OAuthResourceServer<Env, AuthProps>({
   resourceMetadata: {
     resource: "https://simple-mcp.brale-net.workers.dev/mcp",
     authorization_servers: ["https://simple-auth.brale-net.workers.dev"],
@@ -89,3 +89,18 @@ export default new OAuthResourceServer<Env, AuthProps>({
     },
   },
 });
+
+// Wrap the OAuth server to also serve the bare well-known path
+// (some MCP clients try /.well-known/oauth-protected-resource without the
+// path suffix, per RFC 9728 §3.1 fallback)
+export default {
+  async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+    const url = new URL(request.url);
+    if (url.pathname === "/.well-known/oauth-protected-resource") {
+      // Rewrite to the path-suffixed version that OAuthResourceServer registers
+      const suffixed = new URL("/.well-known/oauth-protected-resource/mcp", url.origin);
+      return oauthServer.fetch(new Request(suffixed.toString(), request), env, ctx);
+    }
+    return oauthServer.fetch(request, env, ctx);
+  },
+};
