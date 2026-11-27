@@ -314,7 +314,7 @@ function AgentPrompt({ claimId, sponsor, budget }: { claimId?: string; sponsor?:
 
   const prompt = claimId
     ? `I'm giving you a budget (from $${budget ?? "?"}). Create your wallet and start: https://simple-lighthouse.brale-net.workers.dev/claim/${claimId}`
-    : `I have a $${budget ?? "?"} budget for you. Create your wallet: POST https://simple-lighthouse.brale-net.workers.dev/onboard {"sponsor":"${sponsor}"} — store the key securely, npm install @noble/curves@1 @noble/hashes@1 for signing, then read https://simple-lighthouse.brale-net.workers.dev/skill`;
+    : `I have a $${budget ?? "?"} budget for you. Create your wallet: POST https://simple-lighthouse.brale-net.workers.dev/onboard {"sponsor":"${sponsor}"} — store the key securely, then follow the next_steps in the response.`;
 
   const handleCopy = useCallback(() => {
     navigator.clipboard.writeText(prompt).then(() => {
