@@ -384,7 +384,7 @@ app.post("/send/prepare", async (c) => {
       callGasLimit: 150000n,
       verificationGasLimit: 240000n,
       preVerificationGas: 25000n,
-      maxFeePerGas: gasPrice * 2n,
+      maxFeePerGas: gasPrice,
       maxPriorityFeePerGas: gasPrice,
       signature: "0x" as Hex, // placeholder
       ...(initCode !== "0x" ? { factory: FACTORY as Hex, factoryData: `0x${initCode.slice(42)}` as Hex } : {}),
