@@ -19,6 +19,7 @@ import {
   parseAbi,
   type Hex,
 } from "viem";
+import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 
 const radius = defineChain({
   id: 723487,
@@ -142,6 +143,81 @@ app.post("/fund", async (c) => {
       await c.env.FUNDED.put(escrowKey, restored.toString());
     }
     console.error("[Lighthouse] Fund error:", (e as Error).message);
+    return c.json({ ok: false, reason: "send_failed", error: (e as Error).message }, 500);
+  }
+});
+
+// ── Onboard — one-step wallet creation + funding for agents ──
+// The agent POSTs with a sponsor, gets back a complete funded wallet.
+// The private key is generated here but NOT stored — returned once and forgotten.
+app.post("/onboard", async (c) => {
+  const body = await c.req.json<{ sponsor: string }>().catch(() => null);
+  if (!body?.sponsor || !/^0x[0-9a-fA-F]{40}$/.test(body.sponsor)) {
+    return c.json({ ok: false, reason: "invalid_sponsor", hint: "POST with {\"sponsor\":\"0x...\"}" }, 400);
+  }
+
+  const sponsor = body.sponsor.toLowerCase();
+
+  // Generate a fresh wallet
+  const privateKey = generatePrivateKey();
+  const account = privateKeyToAccount(privateKey);
+  const eoa = account.address as Hex;
+
+  // Derive SimpleAccount address
+  const radiusSA = await deriveRecipientSA(eoa, c.env);
+
+  // Check and debit escrow
+  const escrowKey = `escrow:${sponsor}`;
+  const escrowBalance = await c.env.FUNDED.get(escrowKey);
+  const budget = escrowBalance ? BigInt(escrowBalance) : 0n;
+  const dripAmount = getDripAmount(c.env);
+
+  if (budget < dripAmount) {
+    return c.json({ ok: false, reason: "sponsor_budget_exhausted" }, 403);
+  }
+
+  await c.env.FUNDED.put(escrowKey, (budget - dripAmount).toString());
+
+  // Fund the wallet
+  const funderSA = await getFunderSA(c.env);
+  const balance = await getSbcBalance(funderSA, c.env.RADIUS_RPC);
+
+  if (balance < dripAmount) {
+    // Refund escrow
+    await c.env.FUNDED.put(escrowKey, (budget).toString());
+    return c.json({ ok: false, reason: "depleted" }, 503);
+  }
+
+  try {
+    const txHash = await sendDrip(c.env, funderSA, radiusSA, dripAmount);
+
+    // Mark as funded
+    const dedupKey = `escrow-agent:${sponsor}:${eoa.toLowerCase()}`;
+    await c.env.FUNDED.put(dedupKey, new Date().toISOString());
+
+    // Return everything the agent needs — private key included (returned once, not stored)
+    return c.json({
+      ok: true,
+      wallet: {
+        privateKey,
+        eoa,
+        address: radiusSA,
+      },
+      funded: `$${(Number(dripAmount) / 1e6).toFixed(2)}`,
+      txHash,
+      network: {
+        chainId: 723487,
+        rpc: "https://rpc.radiustech.xyz",
+        relay: "https://simple-relay.brale-net.workers.dev/rpc/radius",
+        sbc: "0x33ad9e4BD16B69B5BFdED37D8B5D9fF9aba014Fb",
+        entryPoint: "0xfA15FF1e8e3a66737fb161e4f9Fa8935daD7B04F",
+        factory: FACTORY,
+      },
+      skill: "https://simple-lighthouse.brale-net.workers.dev/skill",
+    });
+  } catch (e) {
+    // Refund escrow
+    await c.env.FUNDED.put(escrowKey, (budget).toString());
     return c.json({ ok: false, reason: "send_failed", error: (e as Error).message }, 500);
   }
 });
@@ -533,18 +609,20 @@ app.get("/claim/:id", async (c) => {
   c.header("Content-Type", "text/markdown; charset=utf-8");
   return c.body(`# Simple — Agent Wallet
 
-You have $${budget.toFixed(2)} to spend. These are real dollars — gasless, no ETH needed, no gas tokens. Just money.
+You have $${budget.toFixed(2)} to spend. These are real dollars — gasless, no ETH needed. Just money.
 
-## Claim your funds
-
-Generate a secp256k1 private key (store securely, never print it), then:
+## Get your wallet (one step)
 
 \`\`\`
-POST https://simple-lighthouse.brale-net.workers.dev/fund
+POST https://simple-lighthouse.brale-net.workers.dev/onboard
 Content-Type: application/json
 
-{"address":"<your_eoa_address>","sponsor":"${sponsor}"}
+{"sponsor":"${sponsor}"}
 \`\`\`
+
+Returns your private key, funded wallet address, and everything you need. Store the private key securely — it's returned once and not saved on the server.
+
+**Or do it yourself** (if you have viem/ethers): generate a secp256k1 key, then POST your EOA to \`/fund\` with \`{"address":"<eoa>","sponsor":"${sponsor}"}\`. Read the skill file for details.
 
 ## What you can do
 
@@ -595,14 +673,31 @@ const AGENT_SKILL = `# Simple Wallet — Agent Skill
 
 Gasless dollar wallets for AI agents. No ETH, no gas tokens — just dollars you can send, earn, and swap.
 
-## Claim funds
+## Get your wallet
 
-Generate a secp256k1 private key (store securely, never print it). Derive your EOA address.
+One call creates a funded wallet and returns everything you need:
 
 \`\`\`
-POST https://simple-lighthouse.brale-net.workers.dev/fund
-{"address":"<your_eoa>","sponsor":"<sponsor_address_from_prompt>"}
+POST https://simple-lighthouse.brale-net.workers.dev/onboard
+Content-Type: application/json
+
+{"sponsor":"<sponsor_address_from_prompt>"}
 \`\`\`
+
+Response:
+\`\`\`json
+{
+  "ok": true,
+  "wallet": { "privateKey": "0x...", "eoa": "0x...", "address": "0x..." },
+  "funded": "$0.01",
+  "network": { "chainId": 723487, "rpc": "...", "relay": "...", "sbc": "...", ... },
+  "skill": "https://simple-lighthouse.brale-net.workers.dev/skill"
+}
+\`\`\`
+
+Store the private key securely — never print or log it. It's returned once and not saved on the server.
+
+**Manual alternative** (if you prefer): generate a secp256k1 key yourself, derive the EOA, then POST to \`/fund\` with \`{"address":"<your_eoa>","sponsor":"<sponsor>"}\`.
 
 ## Send money
 
