@@ -267,6 +267,95 @@ app.post("/onboard", async (c) => {
   }
 });
 
+// ── Agent — self-service entry point ──
+// GET /agent  → markdown onboarding page (discoverable, linkable)
+// POST /agent → instant wallet creation (no sponsor, no config, no deps)
+
+app.post("/agent", async (c) => {
+  // Generate a fresh wallet with noble curves (zero deps)
+  const privateKey = generatePrivateKey();
+  const account = privateKeyToAccount(privateKey);
+  const eoa = account.address as Hex;
+  const sa = await deriveRecipientSA(eoa, c.env);
+
+  // Fund from lighthouse pool (free tier)
+  const funderSA = await getFunderSA(c.env);
+  const dripAmount = getDripAmount(c.env);
+  const lighthouseBalance = await getSbcBalance(funderSA, c.env.RADIUS_RPC);
+
+  if (lighthouseBalance < dripAmount) {
+    return c.json({ ok: false, reason: "depleted", hint: "Lighthouse funding pool is empty. Try again later." }, 503);
+  }
+
+  try {
+    const txHash = await sendDrip(c.env, funderSA, sa, dripAmount);
+    await c.env.FUNDED.put(`funded:${eoa.toLowerCase()}`, new Date().toISOString());
+
+    const funded = `$${(Number(dripAmount) / 1e6).toFixed(2)}`;
+
+    return c.json({
+      ok: true,
+      wallet: {
+        privateKey,
+        eoa,
+        smartAccount: sa,
+      },
+      funded,
+      txHash,
+      features: {
+        gasless: "All transactions are sponsored — no ETH needed, ever.",
+        swap: "Convert to USDC on Base: https://swap.stablecoin.xyz",
+        directory: "Register @yourname: POST /register at simple-directory.brale-net.workers.dev",
+        paylinks: "Create one-time payment links: POST /claim/create",
+        mcp: "Connect via MCP: https://simple-mcp.brale-net.workers.dev/mcp",
+      },
+      signing: {
+        note: "Sign with @noble/curves (zero deps, pure JS/TS). No ethers, no viem needed.",
+        install: "npm install @noble/curves@1 @noble/hashes@1",
+        code: `import { secp256k1 } from "@noble/curves/secp256k1";
+import { keccak_256 } from "@noble/hashes/sha3";
+
+function personalSign(hash, privateKey) {
+  const prefix = "\\x19Ethereum Signed Message:\\n32";
+  const prefixed = keccak_256(new Uint8Array([
+    ...new TextEncoder().encode(prefix),
+    ...Buffer.from(hash.slice(2), "hex"),
+  ]));
+  const sig = secp256k1.sign(prefixed, privateKey.slice(2));
+  const r = sig.r.toString(16).padStart(64, "0");
+  const s = sig.s.toString(16).padStart(64, "0");
+  const v = (sig.recovery + 27).toString(16);
+  return "0x" + r + s + v;
+}`,
+      },
+      next_steps: {
+        send: {
+          method: "POST",
+          url: "https://simple-lighthouse.brale-net.workers.dev/send/prepare",
+          body: { from: eoa, to: "<recipient_address_or_@name>", amount: "0.001" },
+          then: "Sign the userOpHash with personalSign, then POST to /send/execute with {sessionId, signature}",
+        },
+        self_transfer: {
+          method: "POST",
+          url: "https://simple-lighthouse.brale-net.workers.dev/send/prepare",
+          body: { from: eoa, to: eoa, amount: "0.002" },
+          note: "Move funds from SA to EOA for x402 payments. Auto-detected as self-transfer.",
+        },
+        balance: `https://simple-lighthouse.brale-net.workers.dev/balance/${eoa}`,
+        swap: `https://swap.stablecoin.xyz — convert SBC to USDC on Base`,
+        skill: "https://simple-lighthouse.brale-net.workers.dev/skill",
+      },
+    });
+  } catch (e) {
+    return c.json({ ok: false, reason: "funding_failed", error: (e as Error).message }, 500);
+  }
+});
+
+app.get("/agent", (c) => {
+  c.header("Content-Type", "text/markdown; charset=utf-8");
+  return c.body(AGENT_LANDING);
+});
+
 // ── Balance check (agent-requested feature) ──
 app.get("/balance/:address", async (c) => {
   const rawAddress = c.req.param("address");
@@ -2143,6 +2232,88 @@ app.notFound((c) => {
 export default app;
 
 // ── Agent Skill (served at /skill) ──
+const AGENT_LANDING = `# Simple — Agent Wallet
+
+Create a gasless wallet in one POST. No ETH, no gas tokens, no provider dependencies — just dollars.
+
+## Create your wallet now
+
+\`\`\`
+POST https://simple-lighthouse.brale-net.workers.dev/agent
+\`\`\`
+
+That's it. No body needed. Returns your private key, EOA, smart account, funded balance, and signing code.
+
+## What you get
+
+- **Gasless transactions** — every send is paymaster-sponsored, zero ETH forever
+- **Real dollars** — SBC stablecoin, 6 decimals, 1:1 USD
+- **Same wallet as humans** — smart account with the same features as browser extension users
+- **Pure-math signing** — sign with @noble/curves (20KB, zero deps). No ethers, no viem, no provider
+- **Swap to USDC** — convert to USDC on Base via swap.stablecoin.xyz
+- **Paylinks** — create one-time payment URLs anyone can claim
+- **Directory** — register @yourname, resolve @theirname
+- **MCP** — connect via Model Context Protocol for tool-based interaction
+
+## Two ways to use Simple
+
+### 1. Direct API (recommended for agents that can hold keys)
+\`\`\`
+POST /agent → get wallet + private key
+POST /send/prepare → build transaction
+POST /send/execute → submit signed transaction
+\`\`\`
+
+### 2. MCP (for agents in Cursor, Claude, ChatGPT)
+\`\`\`
+claude mcp add --transport http simple-wallet https://simple-mcp.brale-net.workers.dev/mcp
+\`\`\`
+Then use tools: \`check_balance\`, \`send_money\`, \`create_receive_code\`, etc.
+
+## Signing (zero dependencies)
+
+\`\`\`bash
+npm install @noble/curves@1 @noble/hashes@1
+\`\`\`
+
+\`\`\`javascript
+import { secp256k1 } from "@noble/curves/secp256k1";
+import { keccak_256 } from "@noble/hashes/sha3";
+
+function personalSign(hash, privateKey) {
+  const prefix = "\\x19Ethereum Signed Message:\\n32";
+  const prefixed = keccak_256(new Uint8Array([
+    ...new TextEncoder().encode(prefix),
+    ...Buffer.from(hash.slice(2), "hex"),
+  ]));
+  const sig = secp256k1.sign(prefixed, privateKey.slice(2));
+  const r = sig.r.toString(16).padStart(64, "0");
+  const s = sig.s.toString(16).padStart(64, "0");
+  const v = (sig.recovery + 27).toString(16);
+  return "0x" + r + s + v;
+}
+\`\`\`
+
+## Swap to USDC on Base
+
+\`\`\`
+POST https://swap.stablecoin.xyz/api/swap
+{
+  "from": { "token": "SBC", "chain": "radius", "amount": "0.50" },
+  "to": { "token": "USDC", "chain": "base" },
+  "recipient": "<your_base_address>"
+}
+\`\`\`
+
+## Full API reference
+
+\`GET /skill\` — complete technical docs, contract addresses, gas ceilings, all endpoints.
+
+---
+
+**https://simple-lighthouse.brale-net.workers.dev/agent**
+`;
+
 const AGENT_SKILL = `# Simple Wallet — Agent Skill
 
 Gasless dollar wallets for AI agents. No ETH, no gas tokens — just dollars you can send, earn, and swap.
