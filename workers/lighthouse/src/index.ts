@@ -207,10 +207,18 @@ app.post("/onboard", async (c) => {
       txHash,
       next_steps: {
         send: {
-          method: "POST",
-          url: "https://simple-lighthouse.brale-net.workers.dev/send",
-          body: { privateKey: "<your_private_key>", to: "<recipient>", amount: "0.50" },
-          note: "Amount is in dollars. No crypto libraries needed.",
+          step1: {
+            method: "POST",
+            url: "https://simple-lighthouse.brale-net.workers.dev/send/prepare",
+            body: { from: eoa, to: "<recipient>", amount: "0.50" },
+            note: "Returns userOpHash to sign. Amount is in dollars.",
+          },
+          step2: {
+            method: "POST",
+            url: "https://simple-lighthouse.brale-net.workers.dev/send/execute",
+            body: { sessionId: "<from step1>", signature: "<your EIP-191 signature>" },
+            note: "Sign the userOpHash with your private key (npm: @noble/curves). Key never leaves your machine.",
+          },
         },
         balance: `https://simple-lighthouse.brale-net.workers.dev/balance/${eoa}`,
         report: {
@@ -264,28 +272,31 @@ app.get("/balance/:address", async (c) => {
   }
 });
 
-// ── Send — simple transfer endpoint for agents without crypto libraries ──
-// Agent posts {privateKey, to, amount} and lighthouse builds the UserOp.
-app.post("/send", async (c) => {
+// ── Send — two-step self-custody pattern ──
+// Step 1: POST /send/prepare — lighthouse builds the UserOp, returns hash to sign
+// Step 2: POST /send/execute — agent sends signature, lighthouse submits
+// The agent's private key NEVER leaves the agent.
+
+app.post("/send/prepare", async (c) => {
   const body = await c.req.json<{
-    privateKey: string;
-    to: string;
-    amount: string; // dollar amount, e.g. "0.50"
+    from: string;    // Agent's EOA
+    to: string;      // Recipient address
+    amount: string;  // Dollar amount, e.g. "0.50"
   }>().catch(() => null);
 
-  if (!body?.privateKey || !body?.to || !body?.amount) {
+  if (!body?.from || !body?.to || !body?.amount) {
     return c.json({
       ok: false,
       reason: "missing_fields",
-      hint: 'POST {"privateKey":"0x...","to":"0x...","amount":"0.50"}',
+      hint: 'POST {"from":"0x<your_eoa>","to":"0x<recipient>","amount":"0.50"}',
     }, 400);
   }
 
-  if (!/^0x[0-9a-fA-F]{64}$/.test(body.privateKey)) {
-    return c.json({ ok: false, reason: "invalid_key" }, 400);
+  if (!/^0x[0-9a-fA-F]{40}$/.test(body.from)) {
+    return c.json({ ok: false, reason: "invalid_from" }, 400);
   }
   if (!/^0x[0-9a-fA-F]{40}$/.test(body.to)) {
-    return c.json({ ok: false, reason: "invalid_recipient" }, 400);
+    return c.json({ ok: false, reason: "invalid_to" }, 400);
   }
 
   const dollars = parseFloat(body.amount);
@@ -296,26 +307,12 @@ app.post("/send", async (c) => {
   const rawAmount = BigInt(Math.round(dollars * 1e6));
 
   try {
-    const { privateKeyToAccount } = await import("viem/accounts");
-    const { toSimpleSmartAccount } = await import("permissionless/accounts");
-    const { createBundlerClient, createPaymasterClient } = await import("viem/account-abstraction");
-    const { createPublicClient, http, encodeFunctionData } = await import("viem");
+    const { encodeFunctionData, createPublicClient, http, toHex, keccak256, encodeAbiParameters, concat, pad, numberToHex } = await import("viem");
+    const { getUserOperationHash } = await import("viem/account-abstraction");
 
-    const senderAccount = privateKeyToAccount(body.privateKey as Hex);
-    const senderEoa = senderAccount.address;
-
-    const publicClient = createPublicClient({
-      transport: http(c.env.RADIUS_RPC),
-    });
-
-    const smartAccount = await toSimpleSmartAccount({
-      client: publicClient,
-      owner: senderAccount,
-      entryPoint: { address: "0xfA15FF1e8e3a66737fb161e4f9Fa8935daD7B04F" as Hex, version: "0.7" },
-      factoryAddress: FACTORY as Hex,
-    });
-
-    const senderSA = smartAccount.address;
+    const senderEoa = body.from as Hex;
+    const senderSA = await deriveRecipientSA(senderEoa, c.env);
+    const recipientSA = await deriveRecipientSA(body.to as Hex, c.env);
 
     // Check balance
     const balance = await getSbcBalance(senderSA, c.env.RADIUS_RPC);
@@ -328,11 +325,6 @@ app.post("/send", async (c) => {
       }, 400);
     }
 
-    // Derive recipient SA
-    const recipientSA = /^0x[0-9a-fA-F]{40}$/.test(body.to)
-      ? await deriveRecipientSA(body.to as Hex, c.env)
-      : body.to as Hex;
-
     // Build transfer calldata
     const SBC = "0x33ad9e4BD16B69B5BFdED37D8B5D9fF9aba014Fb" as Hex;
     const calldata = encodeFunctionData({
@@ -341,36 +333,232 @@ app.post("/send", async (c) => {
       args: [recipientSA, rawAmount],
     });
 
-    // Send via bundler with paymaster
-    const paymasterClient = createPaymasterClient({ transport: http(c.env.RELAY_URL) });
-    const bundlerClient = createBundlerClient({
-      account: smartAccount,
-      client: publicClient,
-      transport: http(c.env.RELAY_URL),
-      paymaster: paymasterClient,
+    // Encode the execute(dest, value, func) call for SimpleAccount
+    const executeCalldata = encodeFunctionData({
+      abi: [{ name: "execute", type: "function", inputs: [{ name: "dest", type: "address" }, { name: "value", type: "uint256" }, { name: "func", type: "bytes" }], outputs: [] }],
+      functionName: "execute",
+      args: [SBC, 0n, calldata],
     });
 
-    const userOpHash = await bundlerClient.sendUserOperation({
-      calls: [{ to: SBC, data: calldata, value: 0n }],
-      preVerificationGas: 25000n,
-      verificationGasLimit: 240000n,
+    // Get nonce from EntryPoint
+    const publicClient = createPublicClient({ transport: http(c.env.RADIUS_RPC) });
+    const nonce = await publicClient.readContract({
+      address: ENTRY_POINT,
+      abi: [{ name: "getNonce", type: "function", inputs: [{ name: "sender", type: "address" }, { name: "key", type: "uint192" }], outputs: [{ name: "", type: "uint256" }], stateMutability: "view" }],
+      functionName: "getNonce",
+      args: [senderSA, 0n],
+    });
+
+    // Check if account is deployed (need initCode if not)
+    const code = await publicClient.getCode({ address: senderSA });
+    const isDeployed = code !== undefined && code !== "0x";
+
+    let initCode = "0x" as Hex;
+    if (!isDeployed) {
+      const factoryCalldata = encodeFunctionData({
+        abi: [{ name: "createAccount", type: "function", inputs: [{ name: "owner", type: "address" }, { name: "salt", type: "uint256" }], outputs: [{ name: "", type: "address" }] }],
+        functionName: "createAccount",
+        args: [senderEoa, 0n],
+      });
+      initCode = concat([FACTORY as Hex, factoryCalldata]);
+    }
+
+    // Get paymaster data from relay (using lighthouse's own auth)
+    const funderSA = await getFunderSA(c.env);
+    const signedFetch = createSignedRelayFetch(c.env.RELAY_URL, getPrivateKey(c.env), funderSA, c.env.RELAY_SERVICE);
+
+    const gasPrice = await publicClient.getGasPrice();
+
+    // Build the UserOp (without signature)
+    const userOp = {
+      sender: senderSA,
+      nonce,
+      callData: executeCalldata,
       callGasLimit: 150000n,
-      paymasterVerificationGasLimit: 60000n,
-      paymasterPostOpGasLimit: 30000n,
+      verificationGasLimit: 240000n,
+      preVerificationGas: 25000n,
+      maxFeePerGas: gasPrice * 2n,
+      maxPriorityFeePerGas: gasPrice,
+      signature: "0x" as Hex, // placeholder
+      ...(initCode !== "0x" ? { factory: FACTORY as Hex, factoryData: initCode.slice(42) as Hex } : {}),
+    };
+
+    // Get paymaster sponsorship
+    const paymasterResp = await signedFetch(c.env.RELAY_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "pm_getPaymasterData",
+        params: [{
+          sender: userOp.sender,
+          nonce: toHex(userOp.nonce),
+          callData: userOp.callData,
+          callGasLimit: toHex(userOp.callGasLimit),
+          verificationGasLimit: toHex(userOp.verificationGasLimit),
+          preVerificationGas: toHex(userOp.preVerificationGas),
+          maxFeePerGas: toHex(userOp.maxFeePerGas),
+          maxPriorityFeePerGas: toHex(userOp.maxPriorityFeePerGas),
+          signature: userOp.signature,
+          ...(userOp.factory ? { factory: userOp.factory, factoryData: userOp.factoryData } : {}),
+        }, ENTRY_POINT],
+      }),
+    });
+    const paymasterData = await paymasterResp.json() as { result?: { paymaster: Hex; paymasterData: Hex; paymasterVerificationGasLimit: Hex; paymasterPostOpGasLimit: Hex } };
+
+    if (!paymasterData.result) {
+      return c.json({ ok: false, reason: "paymaster_error", detail: paymasterData }, 502);
+    }
+
+    const fullUserOp = {
+      ...userOp,
+      paymaster: paymasterData.result.paymaster,
+      paymasterData: paymasterData.result.paymasterData,
+      paymasterVerificationGasLimit: BigInt(paymasterData.result.paymasterVerificationGasLimit),
+      paymasterPostOpGasLimit: BigInt(paymasterData.result.paymasterPostOpGasLimit),
+    };
+
+    // Compute the UserOp hash the agent needs to sign
+    const userOpHash = getUserOperationHash({
+      userOperation: fullUserOp,
+      entryPointAddress: ENTRY_POINT,
+      entryPointVersion: "0.7",
+      chainId: 723487,
     });
 
-    const receipt = await bundlerClient.waitForUserOperationReceipt({ hash: userOpHash, timeout: 30_000 });
+    // Store prepared UserOp with short TTL (2 minutes)
+    const sessionId = crypto.randomUUID();
+    // Serialize BigInts as hex strings for JSON storage
+    const serialized = JSON.stringify(fullUserOp, (_key, value) =>
+      typeof value === "bigint" ? `0xn${value.toString(16)}` : value
+    );
+    await c.env.FUNDED.put(`send-session:${sessionId}`, serialized, { expirationTtl: 120 });
+
+    return c.json({
+      ok: true,
+      sessionId,
+      userOpHash,
+      from: senderSA,
+      to: recipientSA,
+      amount: `$${dollars.toFixed(2)}`,
+      sign_instructions: {
+        message: `Sign this hash with EIP-191 personal_sign using your private key.`,
+        hash: userOpHash,
+        example_noble: [
+          'npm install @noble/curves @noble/hashes',
+          'const { secp256k1 } = require("@noble/curves/secp256k1");',
+          'const { keccak_256 } = require("@noble/hashes/sha3");',
+          'const { bytesToHex, hexToBytes } = require("@noble/hashes/utils");',
+          '',
+          'function personalSign(hash, privKey) {',
+          '  const hashBytes = hexToBytes(hash.slice(2));',
+          '  const prefix = new TextEncoder().encode("\\x19Ethereum Signed Message:\\n32");',
+          '  const prefixed = keccak_256(new Uint8Array([...prefix, ...hashBytes]));',
+          '  const sig = secp256k1.sign(prefixed, hexToBytes(privKey.slice(2)));',
+          '  const r = sig.r.toString(16).padStart(64, "0");',
+          '  const s = sig.s.toString(16).padStart(64, "0");',
+          '  const v = (sig.recovery + 27).toString(16).padStart(2, "0");',
+          '  return "0x" + r + s + v;',
+          '}',
+        ],
+      },
+      expires_in: 120,
+    });
+  } catch (e) {
+    return c.json({ ok: false, reason: "prepare_failed", error: (e as Error).message }, 500);
+  }
+});
+
+app.post("/send/execute", async (c) => {
+  const body = await c.req.json<{
+    sessionId: string;
+    signature: string; // 65-byte EIP-191 signature (0x + r + s + v)
+  }>().catch(() => null);
+
+  if (!body?.sessionId || !body?.signature) {
+    return c.json({
+      ok: false,
+      reason: "missing_fields",
+      hint: 'POST {"sessionId":"<from prepare>","signature":"0x<65 bytes hex>"}',
+    }, 400);
+  }
+
+  if (!/^0x[0-9a-fA-F]{130}$/.test(body.signature)) {
+    return c.json({ ok: false, reason: "invalid_signature", hint: "Expected 65 bytes: 0x + r(32) + s(32) + v(1)" }, 400);
+  }
+
+  const stored = await c.env.FUNDED.get(`send-session:${body.sessionId}`);
+  if (!stored) {
+    return c.json({ ok: false, reason: "session_expired_or_not_found", hint: "Sessions expire after 2 minutes. Call /send/prepare again." }, 404);
+  }
+
+  // Delete session immediately (one-time use)
+  await c.env.FUNDED.delete(`send-session:${body.sessionId}`);
+
+  try {
+    const { toHex } = await import("viem");
+
+    // Deserialize BigInts from hex strings
+    const userOp = JSON.parse(stored, (_key, value) => {
+      if (typeof value === "string" && value.startsWith("0xn")) {
+        return BigInt(`0x${value.slice(3)}`);
+      }
+      return value;
+    });
+
+    // Inject the agent's signature
+    userOp.signature = body.signature;
+
+    // Submit via relay using lighthouse's own auth
+    const funderSA = await getFunderSA(c.env);
+    const signedFetch = createSignedRelayFetch(c.env.RELAY_URL, getPrivateKey(c.env), funderSA, c.env.RELAY_SERVICE);
+
+    // Serialize UserOp for JSON-RPC (BigInt → hex)
+    const hexOp: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(userOp)) {
+      hexOp[k] = typeof v === "bigint" ? toHex(v) : v;
+    }
+
+    const resp = await signedFetch(c.env.RELAY_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "eth_sendUserOperation",
+        params: [hexOp, ENTRY_POINT],
+      }),
+    });
+
+    const result = await resp.json() as { result?: string; error?: { message: string } };
+    if (result.error) {
+      return c.json({ ok: false, reason: "bundler_rejected", error: result.error.message }, 400);
+    }
+
+    const opHash = result.result;
+
+    // Wait for receipt
+    const { createPublicClient, http } = await import("viem");
+    const { createBundlerClient } = await import("viem/account-abstraction");
+    const publicClient = createPublicClient({ transport: http(c.env.RADIUS_RPC) });
+    const bundlerClient = createBundlerClient({
+      client: publicClient,
+      transport: http(c.env.RELAY_URL, { fetchFn: signedFetch }),
+    });
+
+    const receipt = await bundlerClient.waitForUserOperationReceipt({
+      hash: opHash as Hex,
+      timeout: 30_000,
+    });
 
     return c.json({
       ok: true,
       txHash: receipt.receipt.transactionHash,
-      from: senderSA,
-      to: recipientSA,
-      amount: `$${dollars.toFixed(2)}`,
       explorer: `https://brale.network/tx/${receipt.receipt.transactionHash}`,
     });
   } catch (e) {
-    return c.json({ ok: false, reason: "send_failed", error: (e as Error).message }, 500);
+    return c.json({ ok: false, reason: "execute_failed", error: (e as Error).message }, 500);
   }
 });
 
@@ -878,35 +1066,47 @@ Store the private key securely — never print or log it. It's returned once and
 
 ## Send money
 
-One call. No crypto libraries needed:
+Your private key never leaves your machine. Two steps:
+
+### Step 1: Prepare (lighthouse builds the transaction)
 \`\`\`
-POST https://simple-lighthouse.brale-net.workers.dev/send
-{"privateKey":"<your_private_key>","to":"<recipient_address>","amount":"0.50"}
+POST https://simple-lighthouse.brale-net.workers.dev/send/prepare
+{"from":"<your_eoa>","to":"<recipient>","amount":"0.50"}
+\`\`\`
+Returns a \`userOpHash\` to sign and a \`sessionId\`.
+
+### Step 2: Sign locally, then execute
+\`\`\`js
+// npm install @noble/curves @noble/hashes
+const { secp256k1 } = require("@noble/curves/secp256k1");
+const { keccak_256 } = require("@noble/hashes/sha3");
+const { bytesToHex, hexToBytes } = require("@noble/hashes/utils");
+
+function personalSign(hash, privKey) {
+  const hashBytes = hexToBytes(hash.slice(2));
+  const prefix = new TextEncoder().encode("\\x19Ethereum Signed Message:\\n32");
+  const prefixed = keccak_256(new Uint8Array([...prefix, ...hashBytes]));
+  const sig = secp256k1.sign(prefixed, hexToBytes(privKey.slice(2)));
+  const r = sig.r.toString(16).padStart(64, "0");
+  const s = sig.s.toString(16).padStart(64, "0");
+  const v = (sig.recovery + 27).toString(16).padStart(2, "0");
+  return "0x" + r + s + v;
+}
+
+const signature = personalSign(userOpHash, yourPrivateKey);
 \`\`\`
 
-- \`amount\` is in dollars (e.g. "0.50" = fifty cents)
-- \`to\` is any address (EOA or SimpleAccount) — the recipient's smart account is derived automatically
-- Transactions are gasless — no ETH needed
-- Response includes \`txHash\` and \`explorer\` link
+Then submit:
+\`\`\`
+POST https://simple-lighthouse.brale-net.workers.dev/send/execute
+{"sessionId":"<from step 1>","signature":"<your signature>"}
+\`\`\`
+
+Sessions expire after 2 minutes. Amount is in dollars (e.g. "0.50" = fifty cents). Transactions are gasless.
 
 ### Check your balance
 
 \`GET https://simple-lighthouse.brale-net.workers.dev/balance/<your_eoa>\`
-
-### Advanced: direct relay access
-
-If you have crypto libraries (viem, permissionless), you can build UserOps yourself:
-
-| Resource | Value |
-|----------|-------|
-| Relay | \`https://simple-relay.brale-net.workers.dev/rpc/radius\` |
-| SBC (dollar token) | \`0x33ad9e4BD16B69B5BFdED37D8B5D9fF9aba014Fb\` (6 decimals) |
-| EntryPoint | \`0xfA15FF1e8e3a66737fb161e4f9Fa8935daD7B04F\` |
-| Factory | \`0x7d8fB3E53d345601a02C3214e314f28668510b03\` |
-| RPC | \`https://rpc.radiustech.xyz\` |
-| Chain ID | 723487 (Radius) |
-
-Signed auth headers (X-Simple-Address, X-Simple-Timestamp, X-Simple-Signature) are required for direct relay calls. Gas ceilings: preVerificationGas 25000, verificationGasLimit 240000, callGasLimit 150000, paymasterVerificationGasLimit 60000, paymasterPostOpGasLimit 30000.
 
 ## Create subagents
 
