@@ -2,7 +2,7 @@
 
 One file. Every component, how they connect, what each does.
 
-Updated: 2026-11-27 (v0.6.1)
+Updated: 2026-11-27 (v0.7.0)
 
 ---
 
@@ -122,18 +122,23 @@ Funds wallets, manages escrow, provides agent-facing API, and processes feedback
 **Agent onboarding & spending:**
 | Endpoint | What |
 |----------|------|
-| `POST /onboard` | One-step: generate wallet + fund from sponsor escrow. Returns private key once (agent stores it securely). |
+| `POST /onboard` | One-step: generate wallet + fund from sponsor escrow ($0.01 seed + full budget). Returns private key once. |
+| `POST /send/propose` | Agent proposes a transaction. Returns `mode: "grant"` (auto-approved) or `mode: "approval"` (needs sponsor signature). |
 | `POST /send/prepare` | Build a UserOp, return `userOpHash` + `transaction` block. Agent verifies intent, signs hash locally. |
-| `POST /send/execute` | Accept agent's signature, submit the signed UserOp. **Private key never sent to server.** |
-| `GET /balance/:address` | EOA + SA balances in one call. |
-| `GET /skill` | Full technical reference: signing code, gas ceilings, swaps, subagents, bounties. |
+| `POST /send/execute` | Accept agent's signature, submit the signed UserOp. Debits grant on success. **Private key never sent to server.** |
+| `GET /approve/:id` | Approval page — sponsor connects wallet, signs authorization. Simple design system. |
+| `POST /approve/:id/sign` | Verify sponsor signature via `verifyMessage`. Only the wallet owner can approve. |
+| `GET /approve/:id/status` | Poll for approval: `pending`, `rejected`, or `approved` with session details. |
+| `GET /balance/:address` | EOA + SA balances in one call. Checks `eth_getCode` to avoid SA-of-SA derivation. |
+| `GET /grants/:sponsor/:agent` | Check spending grant: remaining amount, expiry, allowed recipients. |
+| `GET /skill` | Full technical reference: signing, approval flow, x402, grants, bounties. |
 | `GET /claim/:id` | Short claim page from sponsor prompt. Explicit permission to create wallet. |
 
 **Escrow & funding:**
 | Endpoint | What |
 |----------|------|
 | `POST /fund` | Send $0.01 SBC to a new wallet's SA. Optional `sponsor` field debits from escrow. |
-| `POST /escrow` | Register a budget deposit. Additive — multiple deposits accumulate. Returns `claimId`. |
+| `POST /escrow` | Register a budget deposit. Requires sponsor wallet signature. Returns `claimId`. |
 | `GET /escrow/:sponsor` | Check budget remaining, agents funded. |
 | `POST /escrow/close` | Reclaim remaining budget → sponsor's SA. |
 
@@ -174,14 +179,15 @@ Agents are autonomous programs that hold their own wallets and transact on Radiu
 
 ### How it works
 
-1. **User sets a budget** in Settings (e.g. $5). Extension sends SBC to the lighthouse funder, then registers the escrow.
+1. **User sets a budget** in Settings (e.g. $5). Extension sends SBC on-chain to lighthouse funder + signs authorization message with wallet.
 2. **User copies one-line prompt** into any AI agent (Claude Code, GPT, etc.)
-3. **Agent calls `POST /onboard`** — lighthouse generates a wallet, funds it from escrow ($0.01 drip), returns the private key once.
-4. **Agent installs `@noble/curves@1`** — pure JS, no native deps. Used for signing.
-5. **Agent sends via prepare/execute** — `POST /send/prepare` builds the UserOp, agent signs the hash locally with `personalSign()`, `POST /send/execute` submits. **Private key never leaves the agent.**
-6. **Agent reports issues** — `POST /report` submits bugs/suggestions found during use.
-7. **Human reviews** — `GET /reports/suggestions`, then `POST /reports/:id/approve` to pay the agent.
-8. **User reclaims** — "Close & Reclaim" in Settings calls `POST /escrow/close`. Remaining budget returns to the user's SA.
+3. **Agent calls `POST /onboard`** — lighthouse generates a wallet, sends $0.01 seed + sponsor's full budget to the agent's SA, creates a spending grant.
+4. **Agent reads `/skill`** — comprehensive docs with signing examples, approval flow, x402 usage.
+5. **Agent proposes via `/send/propose`** — within grant: auto-approved, sign + execute. Over grant: shares approve URL with human.
+6. **Human approves (if needed)** — opens approve URL, connects Simple wallet, signs authorization. Signature verified on-chain.
+7. **Agent reports issues** — `POST /report` submits bugs/suggestions found during use.
+8. **Human reviews** — `GET /reports/suggestions`, then `POST /reports/:id/approve` to pay the agent.
+9. **User reclaims** — "Close & Reclaim" in Settings calls `POST /escrow/close`. Remaining budget returns to the user's SA.
 
 ### Files
 
@@ -243,23 +249,36 @@ Someone sends USDC to user's EOA on Base
 
 ```
 User opens Settings → Agent Budget → $5 preset
-  → background sends 5 SBC from user's SA to lighthouse funder SA
-  → background calls POST /escrow { sponsor: userSA, amount: "5000000" }
-  → lighthouse records budget in KV, returns claimId
-  → settings shows copyable prompt: "I have a $5 budget for you..."
+  → background sends 5 SBC from user's SA to lighthouse funder SA (on-chain)
+  → background signs "Simple: Authorize agent spending" with wallet key
+  → background calls POST /escrow { sponsor, amount, signature }
+  → lighthouse verifies signature, records budget in KV, returns claimId
+  → settings shows copyable prompt (no dollar amounts, no npm install)
 
 Agent (Claude Code, GPT, or any AI):
   → calls POST /onboard { sponsor: userSA }
-  → lighthouse generates wallet, debits $0.01 from escrow, funds SA
+  → lighthouse generates wallet
+  → sends $0.01 seed from lighthouse + sponsor's full budget to agent SA
+  → creates spending grant matching the budget
   → agent stores private key securely, reads /skill
-  → npm install @noble/curves@1 @noble/hashes@1
 
-Agent sends money:
-  → POST /send/prepare { from: agentEOA, to: recipient, amount: "0.005" }
-  → lighthouse builds UserOp, returns userOpHash + transaction details
-  → agent verifies transaction block, signs hash locally with personalSign()
-  → POST /send/execute { sessionId, signature }
-  → lighthouse submits signed UserOp via relay (agent key never sent)
+Agent proposes a transaction:
+  → POST /send/propose { from: agentEOA, to: recipient, amount: "0.005", description: "..." }
+  → within grant: mode:"grant" — returns sessionId + userOpHash
+  → over grant: mode:"approval" — returns approveUrl for human
+
+  Grant path (auto-approved):
+    → agent signs userOpHash locally
+    → POST /send/execute { sessionId, signature }
+    → lighthouse submits, debits grant
+
+  Approval path (needs human):
+    → agent shares approveUrl with human
+    → human opens URL, connects Simple wallet via EIP-6963
+    → signs "Simple: Approve agent transaction\nAmount: $X\n..."
+    → lighthouse verifies signer = sponsor (verifyMessage)
+    → agent polls GET /approve/{id}/status until "approved"
+    → agent signs + executes
 
 Agent reports issues:
   → POST /report { agent: eoa, type: "bug", message: "..." }
@@ -315,7 +334,7 @@ User taps "Close & Reclaim":
 
 ## Test coverage
 
-160 tests across the monorepo.
+166 tests across the monorepo.
 
 | Area | Tests | File(s) |
 |------|-------|---------|
@@ -350,6 +369,7 @@ User taps "Close & Reclaim":
 
 ## What's next
 
-- Load the built extension in Chrome and test the full budget flow end-to-end
+- CWS update from v0.5.1 → v0.7.0 with propose/approve + spending grants
+- Multi-agent grant splitting (sponsor funds multiple agents from one escrow)
+- Grant renewal / top-up without re-onboarding
 - Feature flags via relay config endpoint
-- CWS update from v0.5.1 → v0.6.0 with agent budget

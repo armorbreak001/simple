@@ -1,5 +1,65 @@
 # Changelog
 
+## 0.7.0 — 2026-11-27
+
+### Propose/approve with sponsor wallet signatures
+- **`POST /send/propose`** — agent proposes a transaction. Returns `mode: "grant"` (auto-approved within budget) or `mode: "approval"` (needs human signature).
+- **Approval page** (`GET /approve/:id`) — rebuilt with Simple design system: white background, system font, green `#22c55e` accent, black buttons. Sponsor connects wallet via EIP-6963, signs human-readable message: `"Simple: Approve agent transaction\nAmount: $X\nTo: 0x...\nFrom agent: 0x...\nProposal: abc123"`.
+- **Signature verification** — `POST /approve/:id/sign` verifies signature via `viem.verifyMessage`. Returns 403 if signer ≠ sponsor. No one but the wallet owner can approve.
+- **Approval polling** — `GET /approve/:id/status` returns `pending`, `rejected`, or `approved` with `sessionId` + `userOpHash`.
+
+### Spending grants
+- **Auto-grant on onboard** — agent gets a spending grant matching the sponsor's full escrow budget. Transactions within the grant auto-approve.
+- **Grant enforcement** — checks amount, expiry, allowed recipients. Empty `allowedRecipients` means anyone.
+- **Grant debit on execute** — `POST /send/execute` debits the grant after successful onchain submission.
+
+### Sponsor budget sent upfront
+- **Full budget in wallet** — on onboard, lighthouse sends $0.01 seed (its own funds) + sponsor's entire escrow budget directly to the agent's SA. No dripping, no auto-topup.
+- **Clear breakdown** — onboard response includes `funded: "$0.78"`, `breakdown: { seed: "$0.01", sponsorBudget: "$0.77" }`. Agent knows exactly what it has and where it came from.
+- **Escrow cleared** — sponsor's budget fully transferred to agent, escrow set to 0.
+
+### Sponsor-signed escrow authorization
+- **`POST /escrow` requires wallet signature** — extension signs `"Simple: Authorize agent spending\nAmount: ...\nSponsor: ..."` with the sponsor's private key. Lighthouse verifies via `verifyMessage`. Stored in KV for audit.
+- **On-chain SBC transfer + wallet signature** — two-factor proof: sponsor sent real money AND authorized agent spending.
+
+### Self-transfer and x402 support
+- **Auto-detect self-transfers** — `from === to` sends directly to EOA (skips SA derivation). Enables x402 payments.
+- **`toEoa` flag** — explicit override for sending to any EOA without SA routing.
+- **x402 documented in `/skill`** — step-by-step: self-transfer to fund EOA, then sign EIP-3009 authorizations.
+
+### Directory /resolve fix
+- **Accepts `body.name`** as alias for `body.address`. Strips leading `@`, appends `@simple` as default domain.
+
+### Prompt consistency
+- **Extension prompt** — no dollar amounts, no npm install, references `/onboard` and `next_steps`.
+- **3 consistency tests** — read actual `Settings.tsx` source, fail if prompt drifts.
+- **Extension build required** after changes (Chrome MV3).
+
+### Skill page overhaul
+- **Human Approval Flow** — 6-step documented flow with approval URL, wallet connection, signature verification.
+- **Authorization chain** — escrow signature → grant → per-tx approval, all explained.
+- **No npm install commands** — signing library reference without prescribing install commands.
+- **Spending grant docs** — explains budget is in wallet upfront, grant tracks spending limit.
+
+### Bug fixes (15+)
+- Auto-grant not matching new agents (created before onboard knew EOA)
+- Human can't sign UserOp (AA24) — switched to approval message signing
+- Anyone can click approve (security hole) — now requires wallet signature
+- Approval page wrong design (dark theme → Simple design system)
+- Empty `allowedRecipients []` treated as "nobody allowed" (JS truthy on empty array)
+- Grant key case mismatch (mixed-case sponsor vs lowercase lookup)
+- Balance endpoint derives SA-of-SA (now checks `eth_getCode` first)
+- Grant too small ($0.01 vs full budget)
+- Grant not debited on prepare/execute path
+- Self-transfer routes to SA (x402 blocker)
+- Directory /resolve rejects bare usernames
+- Prompt showed escrow balance to agent
+
+### Test coverage (166 tests)
+- 3 new prompt consistency tests
+- All existing tests updated for signature requirements
+- 16 test files, all passing
+
 ## 0.6.1 — 2026-11-27
 
 ### Self-custody agent wallets (prepare/execute)

@@ -54,7 +54,17 @@ Then load in Chrome:
 
 ## Status
 
-**v0.5.1 — dApp connectivity, tested on Uniswap.** Simple shows up in wallet detection modals and connects successfully. Unlock-first flow: if the wallet is locked when a dApp requests access, the popup opens for unlock → then approval → connected. EIP-6963 provider announcement + EIP-1193 JSON-RPC provider with connect, sign message, and sign typed data approval flows. 98 tests passing. Gasless settlement working on mainnet.
+**v0.7.0 — Propose/approve, spending grants, sponsor-signed authorization.**
+
+Agents propose transactions. Sponsors approve with real wallet signatures. The full spending authorization chain is cryptographically verified:
+
+- **Sponsor funds escrow** — sends SBC on-chain + signs authorization message with their wallet
+- **Agent onboards** — gets $0.01 seed from lighthouse + sponsor's full budget sent to wallet upfront
+- **Agent spends freely** — within the grant, transactions auto-approve via `/send/propose`
+- **Over-grant spending** — agent shares an approve URL, sponsor signs with their wallet, signature verified on-chain
+- **Approval page** — EIP-6963 wallet discovery, Simple design system (white bg, system font, green accent)
+
+166 tests passing. Gasless settlement working on mainnet.
 
 See `BRAIN.md` for everything we've learned and `CHANGELOG.md` for what's changed.
 
