@@ -296,31 +296,49 @@ app.get("/balance/:address", async (c) => {
       });
     }
 
+    // Check if this address is a known funded EOA
+    const isKnownEoa = !!(await c.env.FUNDED.get(`funded:${address.toLowerCase()}`));
+
     // Try treating the address as an EOA — derive its SA and check both
     const sa = await deriveRecipientSA(address, c.env);
-    const [eoaBalance, saBalance] = await Promise.all([
+    const [addressBalance, saBalance] = await Promise.all([
       getSbcBalance(address, c.env.RADIUS_RPC),
       getSbcBalance(sa, c.env.RADIUS_RPC),
     ]);
 
-    // If the derived SA has balance or code, this is a real EOA
-    if (eoaBalance > 0n || saBalance > 0n) {
-      const totalRaw = eoaBalance + saBalance;
+    // If this is a known EOA or its derived SA has balance, return the full pair
+    if (isKnownEoa || saBalance > 0n || addressBalance > 0n) {
+      // Sanity check: if the derived SA is the same as the input, this address
+      // is likely being used as an SA already. Warn the user.
+      if (sa.toLowerCase() === address.toLowerCase()) {
+        return c.json({
+          ok: true,
+          address,
+          type: "smart_account",
+          balance: addressBalance.toString(),
+          displayBalance: `$${(Number(addressBalance) / 1e6).toFixed(4)}`,
+          note: "This address is itself a smart account.",
+        });
+      }
+
+      const totalRaw = addressBalance + saBalance;
       return c.json({
         ok: true,
         eoa: address,
         sa,
         balances: {
-          eoa: eoaBalance.toString(),
+          eoa: addressBalance.toString(),
           sa: saBalance.toString(),
           total: totalRaw.toString(),
         },
         displayTotal: `$${(Number(totalRaw) / 1e6).toFixed(4)}`,
+        ...(isKnownEoa ? {} : {
+          note: "This address has balance but isn't a known Simple wallet. If this is an SA address from /onboard, use the EOA address instead for accurate balance reporting.",
+        }),
       });
     }
 
-    // Neither the address nor its derived SA has balance — zero balance
-    // Could be an unused EOA or a counterfactual SA we can't reverse-derive
+    // Zero balance — return both addresses with a helpful note
     return c.json({
       ok: true,
       eoa: address,
@@ -331,6 +349,7 @@ app.get("/balance/:address", async (c) => {
         total: "0",
       },
       displayTotal: "$0.0000",
+      note: "No balance found. If this is an SA address from /onboard, try the EOA address instead.",
     });
   } catch (e) {
     return c.json({ ok: false, reason: "rpc_error", error: (e as Error).message }, 500);
@@ -385,14 +404,18 @@ app.post("/send/prepare", async (c) => {
     // Recipient routing:
     // - Self-transfer (from === to): send to EOA directly (for x402 funding)
     // - toEoa: true: send to EOA directly (explicit override)
-    // - Recipient has code: send directly (it's a contract/SA)
-    // - Otherwise: derive SA for the EOA
+    // - Recipient has code: send directly (deployed contract/SA)
+    // - Known Simple user (funded before): derive SA (they expect funds there)
+    // - Unknown address: send to EOA as-given (safe default for x402, exchanges)
     const isSelfTransfer = body.from.toLowerCase() === body.to.toLowerCase();
     const publicClient = createPublicClient({ transport: http(c.env.RADIUS_RPC) });
     const recipientCode = await publicClient.getCode({ address: body.to as Hex });
     const recipientHasCode = recipientCode !== undefined && recipientCode !== "0x";
     const sendDirectToEoa = isSelfTransfer || body.toEoa === true;
-    const recipientAddress = (recipientHasCode || sendDirectToEoa)
+    // Only remap to SA for known Simple wallet users — prevents fund loss for
+    // x402 payTo addresses, exchanges, and other non-Simple recipients
+    const isKnownSimpleUser = !!(await c.env.FUNDED.get(`funded:${body.to.toLowerCase()}`));
+    const recipientAddress = (recipientHasCode || sendDirectToEoa || !isKnownSimpleUser)
       ? body.to as Hex
       : await deriveRecipientSA(body.to as Hex, c.env);
 
@@ -761,7 +784,8 @@ app.post("/send/propose", async (c) => {
     const recipientCode = await publicClient.getCode({ address: body.to as Hex });
     const recipientHasCode = recipientCode !== undefined && recipientCode !== "0x";
     const sendDirectToEoa = isSelfTransfer || body.toEoa === true;
-    const recipientAddress = (recipientHasCode || sendDirectToEoa) ? body.to as Hex : await deriveRecipientSA(body.to as Hex, c.env);
+    const isKnownSimpleUser = !!(await c.env.FUNDED.get(`funded:${body.to.toLowerCase()}`));
+    const recipientAddress = (recipientHasCode || sendDirectToEoa || !isKnownSimpleUser) ? body.to as Hex : await deriveRecipientSA(body.to as Hex, c.env);
 
     // Check balance — but DON'T reject yet. The grant may cover the amount
     // even if the SA balance is low (funds are in the agent's wallet from onboard).
