@@ -371,6 +371,9 @@ app.post("/send/prepare", async (c) => {
   }
 
   const rawAmount = BigInt(Math.round(dollars * 1e6));
+  if (rawAmount === 0n) {
+    return c.json({ ok: false, reason: "invalid_amount", hint: "Amount too small — minimum is $0.000001 (1 raw unit)" }, 400);
+  }
 
   try {
     const { encodeFunctionData, createPublicClient, http, toHex, keccak256, encodeAbiParameters, concat, pad, numberToHex } = await import("viem");
@@ -399,8 +402,9 @@ app.post("/send/prepare", async (c) => {
       return c.json({
         ok: false,
         reason: "insufficient_balance",
-        balance: `$${(Math.floor(Number(balance) / 1e3) / 1e3).toFixed(3)}`,
+        balance: `$${(Number(balance) / 1e6).toFixed(4)}`,
         requested: `$${dollars.toFixed(6)}`,
+        hint: "Check your balance with GET /balance/{eoa}. For self-transfers, funds may be on your EOA not your SA.",
       }, 400);
     }
 
@@ -735,10 +739,13 @@ app.post("/send/propose", async (c) => {
 
   const dollars = parseFloat(body.amount);
   if (isNaN(dollars) || dollars <= 0 || dollars > 100) {
-    return c.json({ ok: false, reason: "invalid_amount" }, 400);
+    return c.json({ ok: false, reason: "invalid_amount", hint: "Dollar amount between 0.000001 and 100" }, 400);
   }
 
   const rawAmount = BigInt(Math.round(dollars * 1e6));
+  if (rawAmount === 0n) {
+    return c.json({ ok: false, reason: "invalid_amount", hint: "Amount too small — minimum is $0.000001 (1 raw unit)" }, 400);
+  }
 
   try {
     const { encodeFunctionData, createPublicClient, http, toHex, concat } = await import("viem");
@@ -756,15 +763,9 @@ app.post("/send/propose", async (c) => {
     const sendDirectToEoa = isSelfTransfer || body.toEoa === true;
     const recipientAddress = (recipientHasCode || sendDirectToEoa) ? body.to as Hex : await deriveRecipientSA(body.to as Hex, c.env);
 
-    // Check balance
+    // Check balance — but DON'T reject yet. The grant may cover the amount
+    // even if the SA balance is low (funds are in the agent's wallet from onboard).
     const balance = await getSbcBalance(senderSA, c.env.RADIUS_RPC);
-    if (balance < rawAmount) {
-      return c.json({
-        ok: false,
-        reason: "insufficient_balance",
-        balance: `$${(Math.floor(Number(balance) / 1e3) / 1e3).toFixed(3)}`,
-      }, 400);
-    }
 
     // Build transfer calldata
     const SBC = "0x33ad9e4BD16B69B5BFdED37D8B5D9fF9aba014Fb" as Hex;
@@ -966,7 +967,18 @@ app.post("/send/propose", async (c) => {
       }
     }
 
-    // No grant or over limit — store as proposal for human approval
+    // No grant covers this amount — now check the actual balance
+    if (balance < rawAmount) {
+      return c.json({
+        ok: false,
+        reason: "insufficient_balance",
+        balance: `$${(Number(balance) / 1e6).toFixed(4)}`,
+        requested: `$${dollars.toFixed(6)}`,
+        hint: grant ? "Amount exceeds your spending grant remaining balance." : "No active spending grant found. Check /grants/{sponsor}/{eoa}.",
+      }, 400);
+    }
+
+    // Balance sufficient but no grant — store as proposal for human approval
     const proposalId = crypto.randomUUID().slice(0, 8);
 
     const proposal: Proposal = {
