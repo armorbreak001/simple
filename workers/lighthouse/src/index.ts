@@ -1829,10 +1829,6 @@ app.post("/claim/:id", async (c) => {
     }, 404);
   }
 
-  // Burn the claim code — single use only
-  await c.env.FUNDED.delete(`claim:${id}`);
-  await c.env.FUNDED.delete(`claim-by-sponsor:${sponsor}`);
-
   // Forward to the onboard flow with the resolved sponsor
   const url = new URL("/onboard", c.req.url);
   const body = JSON.stringify({ sponsor });
@@ -1841,7 +1837,15 @@ app.post("/claim/:id", async (c) => {
     headers: { "Content-Type": "application/json" },
     body,
   });
-  return app.fetch(req, c.env, c.executionCtx);
+  const response = await app.fetch(req, c.env, c.executionCtx);
+
+  // Only burn the claim code if onboard succeeded
+  if (response.ok) {
+    await c.env.FUNDED.delete(`claim:${id}`);
+    await c.env.FUNDED.delete(`claim-by-sponsor:${sponsor}`);
+  }
+
+  return response;
 });
 
 app.get("/claim/:id", async (c) => {
@@ -1931,6 +1935,15 @@ Read the skill file for signed relay auth, gas ceilings, contract addresses, swa
 app.get("/skill", (c) => {
   c.header("Content-Type", "text/markdown; charset=utf-8");
   return c.body(AGENT_SKILL);
+});
+
+// JSON 404 for all unmatched routes (instead of Hono's bare "404 Not Found")
+app.notFound((c) => {
+  return c.json({
+    ok: false,
+    reason: "not_found",
+    hint: `No route matches ${c.req.method} ${new URL(c.req.url).pathname}. See GET /openapi.json for available endpoints.`,
+  }, 404);
 });
 
 export default app;
