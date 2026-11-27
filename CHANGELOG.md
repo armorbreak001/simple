@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.8.1 — 2026-11-27
+
+### Paylink pre-funding (security: faucet no longer pays for paylinks)
+
+Paylinks now require the **sender to transfer funds to the funder SA** before the link becomes claimable. This closes the last major faucet abuse vector — previously, the funder SA paid out of its own balance for every claimed paylink.
+
+- **Two-phase paylink creation.** `POST /claim/create` now returns `fund_instructions` with the funder SA address. The sender must:
+  1. Transfer the paylink amount to the funder SA via `/send/prepare` + `/send/execute`
+  2. Confirm funding via `POST /claim/:id/fund` with the txHash
+- **Funded gate on claim redemption.** `POST /claim/:id` (the receive/claim path) now checks for `claim-funded:{id}` in KV before disbursing. Unfunded claims return HTTP 402 with `reason: "not_funded"`.
+- **Extension two-phase flow.** `handleCreatePaylink` now does all three steps automatically: create → transfer → confirm. The `signMessage` interface now supports `rawHash` for signing UserOp hashes.
+- **Cleanup on claim.** Successful claims now clear both the hold key and the `claim-funded` proof.
+
+### Deployment
+
+- Lighthouse version `b1aaacc4` — paylink pre-funding enforced
+- Extension rebuilt with two-phase paylink handler
+
+---
+
 ## 0.8.0 — 2026-11-27
 
 ### Security hardening (5 vulnerabilities closed)

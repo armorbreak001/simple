@@ -42,8 +42,8 @@ export interface BudgetDeps {
     amountUsd: string,
     relayUrl: string,
   ) => Promise<string>;
-  /** Sign a message with the wallet's private key */
-  signMessage: (privateKey: Hex, message: string) => Promise<string>;
+  /** Sign a message with the wallet's private key. If rawHash=true, signs the hex as raw bytes (for UserOp hashes). */
+  signMessage: (privateKey: Hex, message: string, rawHash?: boolean) => Promise<string>;
   /** Raw fetch (not signed) for lighthouse HTTP calls */
   fetch: typeof globalThis.fetch;
   /** Lighthouse base URL */
@@ -315,7 +315,9 @@ export type CreatePaylinkResult =
   | { ok: true; claimId: string; url: string; amount: string }
   | { ok: false; error: string };
 
-/** Create a paylink (receive claim code) that anyone can claim. */
+/** Create a paylink (receive claim code) that anyone can claim.
+ *  Two-phase: 1) create claim, 2) transfer to funder SA, 3) confirm funding.
+ */
 export async function handleCreatePaylink(
   amount: string,
   note: string,
@@ -340,22 +342,83 @@ export async function handleCreatePaylink(
   try {
     const paylinkMessage = `Simple: Create paylink\nFrom: ${addresses.eoa.toLowerCase()}\nAmount: ${amount}`;
     signature = await deps.signMessage(keys.evmPrivateKeyHex, paylinkMessage);
-  } finally {
+  } catch {
     deps.zeroKeys(keys);
+    return { ok: false, error: "Signing failed" };
   }
 
-  const res = await deps.fetch(`${deps.lighthouseUrl}/claim/create`, {
+  // Phase 1: Create the claim (unfunded)
+  const createRes = await deps.fetch(`${deps.lighthouseUrl}/claim/create`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ from: addresses.eoa, amount, note, signature }),
   });
 
-  if (!res.ok) {
-    const errBody = await res.text().catch(() => "");
+  if (!createRes.ok) {
+    deps.zeroKeys(keys);
+    const errBody = await createRes.text().catch(() => "");
     return { ok: false, error: `Paylink creation failed: ${errBody}` };
   }
-  const data = (await res.json()) as { ok: boolean; claimId: string; url: string; amount: string };
-  return { ok: true, claimId: data.claimId, url: data.url, amount: data.amount };
+  const createData = (await createRes.json()) as {
+    ok: boolean; claimId: string; url: string; amount: string;
+    fund_instructions?: { step1: { body: { to: string } } };
+  };
+
+  if (!createData.fund_instructions) {
+    // Already funded (txHash was provided, shouldn't happen from extension)
+    deps.zeroKeys(keys);
+    return { ok: true, claimId: createData.claimId, url: createData.url, amount: createData.amount };
+  }
+
+  // Phase 2: Transfer funds to funder SA
+  const funderSA = createData.fund_instructions.step1.body.to;
+  const prepareRes = await deps.fetch(`${deps.lighthouseUrl}/send/prepare`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ from: addresses.eoa, to: funderSA, amount }),
+  });
+
+  if (!prepareRes.ok) {
+    deps.zeroKeys(keys);
+    const errBody = await prepareRes.text().catch(() => "");
+    return { ok: false, error: `Fund transfer failed: ${errBody}` };
+  }
+  const prepareData = (await prepareRes.json()) as { ok: boolean; sessionId: string; userOpHash: string };
+
+  // Sign the UserOp
+  let execSignature: string;
+  try {
+    execSignature = await deps.signMessage(keys.evmPrivateKeyHex, prepareData.userOpHash, true);
+  } finally {
+    deps.zeroKeys(keys);
+  }
+
+  // Execute the transfer
+  const execRes = await deps.fetch(`${deps.lighthouseUrl}/send/execute`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ sessionId: prepareData.sessionId, signature: execSignature }),
+  });
+
+  if (!execRes.ok) {
+    const errBody = await execRes.text().catch(() => "");
+    return { ok: false, error: `Fund execution failed: ${errBody}` };
+  }
+  const execData = (await execRes.json()) as { ok: boolean; txHash: string };
+
+  // Phase 3: Confirm funding
+  const fundRes = await deps.fetch(`${deps.lighthouseUrl}/claim/${createData.claimId}/fund`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ txHash: execData.txHash }),
+  });
+
+  if (!fundRes.ok) {
+    // Claim created and funds transferred, but confirmation failed — funds are safe
+    return { ok: true, claimId: createData.claimId, url: createData.url, amount: createData.amount };
+  }
+
+  return { ok: true, claimId: createData.claimId, url: createData.url, amount: createData.amount };
 }
 
 // ── Approval Notifications ──

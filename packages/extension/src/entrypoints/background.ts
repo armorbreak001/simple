@@ -866,9 +866,12 @@ function budgetDeps(): BudgetDeps {
     deriveKeys,
     zeroKeys,
     sendSbc,
-    signMessage: async (privateKey: `0x${string}`, message: string) => {
+    signMessage: async (privateKey: `0x${string}`, message: string, rawHash?: boolean) => {
       const { privateKeyToAccount } = await import("viem/accounts");
       const account = privateKeyToAccount(privateKey);
+      if (rawHash) {
+        return account.signMessage({ message: { raw: message as `0x${string}` } });
+      }
       return account.signMessage({ message });
     },
     fetch: _originalFetch,

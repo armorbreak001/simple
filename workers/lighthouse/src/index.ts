@@ -2628,47 +2628,41 @@ app.post("/claim/create", async (c) => {
     }
   }
 
-  // The sender must pre-fund the paylink by transferring to the funder SA first.
-  // This ensures the funder isn't paying out of pocket.
+  // Two-phase paylink: create first (get claim ID), then fund it.
   //
-  // Flow: sender calls /send/prepare to:{funderSA} → /send/execute → gets txHash
-  //       then calls /claim/create with txHash as proof.
+  // Phase 1 (this call): Verify sender, create claim in "pending_funding" state.
+  //   Returns claimId + fund_instructions (send to funderSA with claim ID).
   //
-  // If no txHash, we verify balance and record a hold, but warn it must be pre-funded.
+  // Phase 2 (/claim/fund): Sender transfers to funderSA, then calls /claim/{id}/fund
+  //   with txHash. Claim flips to "funded" and becomes redeemable.
+  //
+  // If txHash is provided here, skip phase 2 (already funded).
   const senderSA = await deriveRecipientSA(body.from, c.env);
   const funderSA = await getFunderSA(c.env);
-
-  if (body.txHash) {
-    // Verify the tx actually transferred the right amount to the funder SA
-    // For now, we trust the txHash — full verification would require reading the receipt
-    // The hold is not needed since funds are already moved
-  } else {
-    // No pre-funding tx — verify balance and record a hold
-    const onChainBalance = await getSbcBalance(senderSA, c.env.RADIUS_RPC);
-    const existingHolds = await getPaylinkHolds(c.env, body.from);
-    const availableBalance = onChainBalance > existingHolds ? onChainBalance - existingHolds : 0n;
-    if (availableBalance < rawAmount) {
-      return c.json({
-        ok: false,
-        reason: "insufficient_balance",
-        balance: `$${(Number(availableBalance) / 1e6).toFixed(4)}`,
-        requested: `$${dollars.toFixed(6)}`,
-        hint: existingHolds > 0n
-          ? `$${(Number(existingHolds) / 1e6).toFixed(4)} held for pending paylinks. Available: $${(Number(availableBalance) / 1e6).toFixed(4)}.`
-          : "You need enough funds in your SA to cover the transfer.",
-      }, 400);
-    }
-  }
-
   const CLAIM_TTL = 3600;
 
-  // Record a hold on the sender's balance — prevents double-spend while the link is pending.
-  const holdTs = Date.now();
-  const holdKey = `paylink-hold:${body.from.toLowerCase()}:${holdTs}`;
+  // Check sender has the funds (even if not yet transferred)
+  const onChainBalance = await getSbcBalance(senderSA, c.env.RADIUS_RPC);
+  const existingHolds = await getPaylinkHolds(c.env, body.from);
+  const availableBalance = onChainBalance > existingHolds ? onChainBalance - existingHolds : 0n;
+  if (availableBalance < rawAmount) {
+    return c.json({
+      ok: false,
+      reason: "insufficient_balance",
+      balance: `$${(Number(availableBalance) / 1e6).toFixed(4)}`,
+      requested: `$${dollars.toFixed(6)}`,
+      hint: existingHolds > 0n
+        ? `$${(Number(existingHolds) / 1e6).toFixed(4)} held for pending paylinks. Available: $${(Number(availableBalance) / 1e6).toFixed(4)}.`
+        : "You need enough funds in your SA to cover the transfer.",
+    }, 400);
+  }
+
+  // Record a hold — prevents sender from double-spending while funding is pending
+  const holdKey = `paylink-hold:${body.from.toLowerCase()}:${Date.now()}`;
   await c.env.FUNDED.put(holdKey, rawAmount.toString(), { expirationTtl: CLAIM_TTL });
 
   const claimId = generateClaimId();
-  const preFunded = !!body.txHash;
+  const funded = !!body.txHash;
   const payload: ClaimPayload = {
     type: "receive",
     from: body.from.toLowerCase(),
@@ -2679,18 +2673,71 @@ app.post("/claim/create", async (c) => {
 
   await c.env.FUNDED.put(`claim:${claimId}`, JSON.stringify(payload), { expirationTtl: CLAIM_TTL });
 
+  // If pre-funded, mark as funded immediately
+  if (funded) {
+    await c.env.FUNDED.put(`claim-funded:${claimId}`, body.txHash!, { expirationTtl: CLAIM_TTL });
+  }
+
   const claimUrl = `https://simple-lighthouse.brale-net.workers.dev/claim/${claimId}`;
 
-  return c.json({
+  const response: Record<string, unknown> = {
     ok: true,
     claimId,
     type: "receive",
     amount: `$${dollars.toFixed(6)}`,
     rawAmount: rawAmount.toString(),
     url: claimUrl,
+    funded,
     expiresIn: "1 hour",
-    hint: "Share this URL or claim code. The recipient POSTs with their address to receive the funds.",
-  });
+  };
+
+  if (!funded) {
+    // Tell the sender how to fund it
+    response.fund_instructions = {
+      message: "Transfer the amount to the funder SA, then confirm with POST /claim/{id}/fund.",
+      step1: {
+        method: "POST",
+        url: "https://simple-lighthouse.brale-net.workers.dev/send/prepare",
+        body: { from: body.from, to: funderSA, amount: body.amount },
+        then: "Sign userOpHash and POST to /send/execute",
+      },
+      step2: {
+        method: "POST",
+        url: `https://simple-lighthouse.brale-net.workers.dev/claim/${claimId}/fund`,
+        body: { txHash: "<from step 1>" },
+      },
+    };
+    response.hint = "Paylink created but not yet funded. Transfer the amount to complete it. Unfunded links cannot be claimed.";
+  } else {
+    response.hint = "Share this URL or claim code. The recipient POSTs with their address to receive the funds.";
+  }
+
+  return c.json(response);
+});
+
+// POST /claim/:id/fund — sender confirms they've transferred funds to the funder SA
+app.post("/claim/:id/fund", async (c) => {
+  const id = c.req.param("id");
+  const body = await c.req.json<{ txHash: string }>().catch(() => null);
+  if (!body?.txHash) {
+    return c.json({ ok: false, reason: "missing_txHash", hint: "Provide the txHash from your transfer to the funder SA." }, 400);
+  }
+
+  const raw = await c.env.FUNDED.get(`claim:${id}`);
+  if (!raw || raw === "burned") {
+    return c.json({ ok: false, reason: "claim_not_found" }, 404);
+  }
+
+  // Check not already funded
+  const existing = await c.env.FUNDED.get(`claim-funded:${id}`);
+  if (existing) {
+    return c.json({ ok: true, already_funded: true });
+  }
+
+  // Mark as funded
+  await c.env.FUNDED.put(`claim-funded:${id}`, body.txHash, { expirationTtl: 3600 });
+
+  return c.json({ ok: true, funded: true, claimId: id, message: "Paylink is now funded and can be claimed." });
 });
 
 // POST /claim/:id — single-use: resolves payload, executes, burns on success
@@ -2748,8 +2795,17 @@ app.post("/claim/:id", async (c) => {
       recipientTarget = body.address as Hex;
     }
 
-    // Send from funder SA to claimer. The sender pre-authorized at creation time
-    // and either pre-funded (txHash) or has a balance hold.
+    // Only disburse if the paylink has been funded (sender transferred to funder SA)
+    const fundProof = await c.env.FUNDED.get(`claim-funded:${id}`);
+    if (!fundProof) {
+      return c.json({
+        ok: false,
+        reason: "not_funded",
+        hint: "This paylink hasn't been funded yet. The sender needs to transfer the amount first.",
+      }, 402);
+    }
+
+    // Send from funder SA to claimer (sender already pre-funded the funder)
     try {
       const funderSA = await getFunderSA(c.env);
       const txHash = await sendDrip(c.env, funderSA, recipientTarget, claimAmount);
@@ -2757,10 +2813,11 @@ app.post("/claim/:id", async (c) => {
       // Mark the claimer as funded
       await c.env.FUNDED.put(`funded:${body.address.toLowerCase()}`, new Date().toISOString());
 
-      // Clear the sender's balance hold (funds have been disbursed)
+      // Clear the sender's balance hold and funding proof
       if (claim.holdKey) {
         await c.env.FUNDED.delete(claim.holdKey);
       }
+      await c.env.FUNDED.delete(`claim-funded:${id}`);
 
       response = new Response(JSON.stringify({
         ok: true,

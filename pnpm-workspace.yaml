@@ -4,9 +4,9 @@ packages:
   - "spikes"
 allowBuilds:
   bufferutil: true
-  core-js-pure: set this to true or false
+  core-js-pure: true
   esbuild: true
-  keccak: set this to true or false
+  keccak: true
   spawn-sync: true
   utf-8-validate: true
   workerd: true
