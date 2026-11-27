@@ -1,5 +1,39 @@
 # Changelog
 
+## 0.8.2 — 2026-11-27
+
+### Self-custody onboarding (BYOA — Bring Your Own Address)
+
+Agents can now provide their own locally-generated address instead of receiving a server-generated private key. This is the recommended path: the key never leaves the agent's machine.
+
+- **`POST /agent` with `{address: "0x..."}`**: Funds the agent-provided address. No private key returned. Response includes `path: "self-custody-byoa"`.
+- **`POST /claim/:id` with `{address: "0x..."}`**: Escrow claims now accept an agent-provided address. The claim code creates a wallet without generating a key server-side.
+- **`POST /onboard` internal path**: Also supports the `address` parameter, forwarded from `/claim/:id`.
+- **Dedup enforcement**: BYOA rejects already-funded addresses (HTTP 409).
+
+### EOA consolidation (gasless via EIP-3009)
+
+New lighthouse endpoints for agents to move funds stuck on their EOA back to their smart account — gaslessly. The agent signs an EIP-712 `TransferWithAuthorization`, and the lighthouse submits a sponsored UserOp.
+
+- **`POST /consolidate/prepare`**: Returns EIP-712 typed data for the agent to sign (domain, types, message with balance + nonce).
+- **`POST /consolidate/execute`**: Agent provides EIP-712 signature. Lighthouse builds UserOp, gets paymaster sponsorship, returns UserOp hash for the agent to sign.
+- **`POST /consolidate/submit`**: Agent provides UserOp signature. Lighthouse submits via bundler, polls for receipt.
+- **Three-step flow**: prepare → sign EIP-712 → execute → sign UserOp → submit. Zero gas cost for the agent.
+
+### Relay rate limiting (paymaster protection)
+
+- **Per-address limit**: 50 sponsored UserOps per address per day via KV counters.
+- **Global limit**: 2000 sponsored UserOps per day across all addresses.
+- **Applied at**: `/send/execute` and `/consolidate/submit` (the two paths that submit UserOps to the relay).
+- **Why**: The relay/paymaster sponsors any SBC-only transaction from a SimpleAccount. Without rate limiting, any address could burn the paymaster's gas budget. This was flagged privately by an agent that built a direct-to-relay client.
+
+### Deployment
+
+- Lighthouse version — all three features deployed
+- Extension rebuilt with two-phase paylink handler from v0.8.1
+
+---
+
 ## 0.8.1 — 2026-11-27
 
 ### Paylink pre-funding (security: faucet no longer pays for paylinks)

@@ -91,6 +91,37 @@ async function incrementFaucetCounters(env: Env, ip: string): Promise<void> {
   await env.FUNDED.put(globalKey, (globalCount + 1).toString(), { expirationTtl: FAUCET_WINDOW });
 }
 
+// ── Relay rate limiting (per-address) ──
+// Prevents any single address from burning the paymaster's gas budget.
+// Limits: 50 sponsored UserOps per address per day, 2000 global per day.
+const RELAY_ADDR_LIMIT = 50;
+const RELAY_GLOBAL_LIMIT = 2000;
+
+async function checkRelayRateLimit(env: Env, address: string): Promise<{ allowed: boolean; reason?: string }> {
+  const today = new Date().toISOString().slice(0, 10);
+  const addrKey = `relay-addr:${today}:${address.toLowerCase()}`;
+  const addrCount = parseInt(await env.FUNDED.get(addrKey) ?? "0", 10);
+  if (addrCount >= RELAY_ADDR_LIMIT) {
+    return { allowed: false, reason: "relay_rate_limited" };
+  }
+  const globalKey = `relay-global:${today}`;
+  const globalCount = parseInt(await env.FUNDED.get(globalKey) ?? "0", 10);
+  if (globalCount >= RELAY_GLOBAL_LIMIT) {
+    return { allowed: false, reason: "relay_daily_limit" };
+  }
+  return { allowed: true };
+}
+
+async function incrementRelayCounters(env: Env, address: string): Promise<void> {
+  const today = new Date().toISOString().slice(0, 10);
+  const addrKey = `relay-addr:${today}:${address.toLowerCase()}`;
+  const globalKey = `relay-global:${today}`;
+  const addrCount = parseInt(await env.FUNDED.get(addrKey) ?? "0", 10);
+  const globalCount = parseInt(await env.FUNDED.get(globalKey) ?? "0", 10);
+  await env.FUNDED.put(addrKey, (addrCount + 1).toString(), { expirationTtl: FAUCET_WINDOW });
+  await env.FUNDED.put(globalKey, (globalCount + 1).toString(), { expirationTtl: FAUCET_WINDOW });
+}
+
 // ── Paylink hold accounting ──
 // Sums all active paylink holds for an address so available balance = on-chain balance - holds
 async function getPaylinkHolds(env: Env, address: string): Promise<bigint> {
@@ -238,17 +269,25 @@ app.post("/onboard", async (c) => {
   // Burn the one-time token
   await c.env.FUNDED.delete(`onboard-token:${internalToken}`);
 
-  const body = await c.req.json<{ sponsor: string }>().catch(() => null);
+  const body = await c.req.json<{ sponsor: string; address?: string }>().catch(() => null);
   if (!body?.sponsor || !/^0x[0-9a-fA-F]{40}$/.test(body.sponsor)) {
     return c.json({ ok: false, reason: "invalid_sponsor", hint: "POST with {\"sponsor\":\"0x...\"}" }, 400);
   }
 
   const sponsor = body.sponsor.toLowerCase();
 
-  // Generate a fresh wallet
-  const privateKey = generatePrivateKey();
-  const account = privateKeyToAccount(privateKey);
-  const eoa = account.address as Hex;
+  // Self-custody: agent provides its own address (no server-generated key)
+  const selfCustody = !!(body.address && /^0x[0-9a-fA-F]{40}$/.test(body.address));
+  let privateKey: Hex | undefined;
+  let eoa: Hex;
+
+  if (selfCustody) {
+    eoa = body.address as Hex;
+  } else {
+    privateKey = generatePrivateKey();
+    const account = privateKeyToAccount(privateKey);
+    eoa = account.address as Hex;
+  }
 
   // Derive SimpleAccount address
   const radiusSA = await deriveRecipientSA(eoa, c.env);
@@ -302,16 +341,14 @@ app.post("/onboard", async (c) => {
     };
     await c.env.FUNDED.put(grantKey, JSON.stringify(autoGrant));
 
-    // Return everything the agent needs — private key included (returned once, not stored)
+    // Return everything the agent needs — private key only included for server-generated wallets
     const budgetDisplay = `$${(Number(budget) / 1e6).toFixed(2)}`;
     const totalDisplay = `$${(Number(totalFunded) / 1e6).toFixed(2)}`;
+    const walletInfo: Record<string, string> = { eoa, address: radiusSA };
+    if (privateKey) walletInfo.privateKey = privateKey;
     return c.json({
       ok: true,
-      wallet: {
-        privateKey,
-        eoa,
-        address: radiusSA,
-      },
+      wallet: walletInfo,
       funded: totalDisplay,
       breakdown: {
         seed: `$${(Number(dripAmount) / 1e6).toFixed(2)}`,
@@ -367,10 +404,27 @@ app.post("/agent", async (c) => {
     return c.json({ ok: false, reason: rateCheck.reason, hint: "Agent creation is rate-limited. Try again tomorrow or use a claim code." }, 429);
   }
 
-  // Generate a fresh wallet with noble curves (zero deps)
-  const privateKey = generatePrivateKey();
-  const account = privateKeyToAccount(privateKey);
-  const eoa = account.address as Hex;
+  const body = await c.req.json<{ address?: string }>().catch(() => ({}));
+
+  // Self-custody path: agent provides its own address (no server-generated key)
+  const selfCustody = !!(body.address && /^0x[0-9a-fA-F]{40}$/.test(body.address));
+  let privateKey: Hex | undefined;
+  let eoa: Hex;
+
+  if (selfCustody) {
+    eoa = body.address as Hex;
+    // Reject if already funded (dedup)
+    const alreadyFunded = await c.env.FUNDED.get(`funded:${eoa.toLowerCase()}`);
+    if (alreadyFunded) {
+      return c.json({ ok: false, reason: "already_funded", hint: "This address was already onboarded." }, 409);
+    }
+  } else {
+    // Generate a fresh wallet with noble curves (zero deps)
+    privateKey = generatePrivateKey();
+    const account = privateKeyToAccount(privateKey);
+    eoa = account.address as Hex;
+  }
+
   const sa = await deriveRecipientSA(eoa, c.env);
 
   // Fund from lighthouse pool (free tier)
@@ -389,20 +443,21 @@ app.post("/agent", async (c) => {
 
     const funded = `$${(Number(dripAmount) / 1e6).toFixed(2)}`;
 
+    // Build response — omit privateKey for self-custody agents
+    const wallet: Record<string, string> = { eoa, smartAccount: sa };
+    if (privateKey) wallet.privateKey = privateKey;
+
     return c.json({
       ok: true,
-      path: "self-custody",
-      wallet: {
-        privateKey,
-        eoa,
-        smartAccount: sa,
-      },
+      path: selfCustody ? "self-custody-byoa" : "self-custody",
+      wallet,
       funded,
       txHash,
-      signing: {
-        note: "Sign with @noble/curves (zero deps, pure JS/TS). No ethers, no viem needed.",
-        install: "npm install @noble/curves@1 @noble/hashes@1",
-        code: `import { secp256k1 } from "@noble/curves/secp256k1";
+      ...(selfCustody ? {} : {
+        signing: {
+          note: "Sign with @noble/curves (zero deps, pure JS/TS). No ethers, no viem needed.",
+          install: "npm install @noble/curves@1 @noble/hashes@1",
+          code: `import { secp256k1 } from "@noble/curves/secp256k1";
 import { keccak_256 } from "@noble/hashes/sha3";
 import { hexToBytes } from "@noble/hashes/utils";
 
@@ -418,19 +473,26 @@ function personalSign(hash, privateKey) {
   const v = (sig.recovery + 27).toString(16);
   return "0x" + r + s + v;
 }`,
-      },
+        },
+      }),
       next_steps: {
         send: {
           method: "POST",
           url: "https://simple-lighthouse.brale-net.workers.dev/send/prepare",
           body: { from: eoa, to: "<recipient>", amount: "0.001" },
-          then: "Sign the userOpHash with personalSign above, then POST to /send/execute with {sessionId, signature}",
+          then: "Sign the userOpHash with personalSign, then POST to /send/execute with {sessionId, signature}",
         },
         self_transfer: {
           method: "POST",
           url: "https://simple-lighthouse.brale-net.workers.dev/send/prepare",
           body: { from: eoa, to: eoa, amount: "0.002" },
           note: "Move funds from SA to EOA for x402 payments. Auto-detected.",
+        },
+        consolidate: {
+          method: "POST",
+          url: "https://simple-lighthouse.brale-net.workers.dev/consolidate",
+          body: { from: eoa },
+          note: "Move funds stuck on your EOA back to your SA — gasless via EIP-3009.",
         },
         balance: `https://simple-lighthouse.brale-net.workers.dev/balance/${eoa}`,
         swap: "https://swap.stablecoin.xyz",
@@ -807,6 +869,7 @@ app.post("/send/execute", async (c) => {
     const { toHex } = await import("viem");
 
     // Parse session envelope (new format: {userOp, amount, agentEoa, grantKvKey?}) or legacy (raw UserOp JSON)
+    // (parse first so we can rate-limit by address)
     let userOpJson: string;
     let sessionAmount: string | undefined;
     let sessionAgent: string | undefined;
@@ -834,6 +897,14 @@ app.post("/send/execute", async (c) => {
       }
       return value;
     });
+
+    // Rate-limit relay usage per address (prevents paymaster gas budget drain)
+    if (sessionAgent) {
+      const relayCheck = await checkRelayRateLimit(c.env, sessionAgent);
+      if (!relayCheck.allowed) {
+        return c.json({ ok: false, reason: relayCheck.reason, hint: "Too many transactions today. Try again tomorrow." }, 429);
+      }
+    }
 
     // Inject the agent's signature
     userOp.signature = body.signature;
@@ -911,6 +982,9 @@ app.post("/send/execute", async (c) => {
       } catch { /* grant debit is best-effort — tx already succeeded */ }
     }
 
+    // Count relay usage
+    if (sessionAgent) await incrementRelayCounters(c.env, sessionAgent);
+
     return c.json({
       ok: true,
       txHash: receipt.receipt.transactionHash,
@@ -946,6 +1020,354 @@ interface Proposal {
   createdAt: string;
   expiresAt: string;
 }
+
+// ── Consolidation: gasless EOA → SA via EIP-3009 ──
+
+// POST /consolidate/prepare — returns EIP-712 typed data for the agent to sign
+app.post("/consolidate/prepare", async (c) => {
+  const body = await c.req.json<{ from: string }>().catch(() => null);
+  if (!body?.from || !/^0x[0-9a-fA-F]{40}$/.test(body.from)) {
+    return c.json({ ok: false, reason: "missing_from", hint: 'POST {"from":"0x<your_eoa>"}' }, 400);
+  }
+
+  const senderEoa = body.from as Hex;
+  const senderSA = await deriveRecipientSA(senderEoa, c.env);
+
+  // Check EOA's SBC balance on Radius
+  const eoaBalance = await getSbcBalance(senderEoa, c.env.RADIUS_RPC);
+  if (eoaBalance === 0n) {
+    return c.json({ ok: false, reason: "nothing_to_consolidate", hint: "Your EOA has no SBC balance on Radius." }, 400);
+  }
+
+  // Build the EIP-712 typed data for TransferWithAuthorization
+  const SBC = "0x33ad9e4BD16B69B5BFdED37D8B5D9fF9aba014Fb";
+  const nonce = `0x${Array.from(crypto.getRandomValues(new Uint8Array(32)))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("")}`;
+  const validAfter = 0;
+  const validBefore = Math.floor(Date.now() / 1000) + 3600; // 1 hour
+
+  const domain = {
+    name: "Stable Coin",
+    version: "1",
+    chainId: 723487,
+    verifyingContract: SBC,
+  };
+
+  const types = {
+    TransferWithAuthorization: [
+      { name: "from", type: "address" },
+      { name: "to", type: "address" },
+      { name: "value", type: "uint256" },
+      { name: "validAfter", type: "uint256" },
+      { name: "validBefore", type: "uint256" },
+      { name: "nonce", type: "bytes32" },
+    ],
+  };
+
+  const message = {
+    from: senderEoa,
+    to: senderSA,
+    value: eoaBalance.toString(),
+    validAfter,
+    validBefore,
+    nonce,
+  };
+
+  // Store the consolidation session so execute can verify
+  const sessionId = crypto.randomUUID();
+  await c.env.FUNDED.put(`consolidate-session:${sessionId}`, JSON.stringify({
+    from: senderEoa,
+    to: senderSA,
+    value: eoaBalance.toString(),
+    validAfter,
+    validBefore,
+    nonce,
+  }), { expirationTtl: 300 }); // 5 min
+
+  return c.json({
+    ok: true,
+    sessionId,
+    amount: `$${(Number(eoaBalance) / 1e6).toFixed(6)}`,
+    sign_instructions: {
+      method: "EIP-712 signTypedData",
+      note: "Sign this typed data with your EOA private key, then POST to /consolidate/execute with {sessionId, signature}.",
+    },
+    typedData: {
+      domain,
+      types,
+      primaryType: "TransferWithAuthorization",
+      message,
+    },
+  });
+});
+
+// POST /consolidate/execute — agent provides EIP-712 signature, lighthouse submits the UserOp
+app.post("/consolidate/execute", async (c) => {
+  const body = await c.req.json<{ sessionId: string; signature: string }>().catch(() => null);
+  if (!body?.sessionId || !body?.signature) {
+    return c.json({ ok: false, reason: "missing_fields", hint: 'POST {"sessionId":"...","signature":"0x..."}' }, 400);
+  }
+
+  const sessionRaw = await c.env.FUNDED.get(`consolidate-session:${body.sessionId}`);
+  if (!sessionRaw) {
+    return c.json({ ok: false, reason: "session_not_found", hint: "Session expired or invalid. Call /consolidate/prepare again." }, 404);
+  }
+  // Burn session (single-use)
+  await c.env.FUNDED.delete(`consolidate-session:${body.sessionId}`);
+
+  const session = JSON.parse(sessionRaw) as {
+    from: string; to: string; value: string; validAfter: number; validBefore: number; nonce: string;
+  };
+
+  try {
+    const { encodeFunctionData, createPublicClient, http, toHex, concat } = await import("viem");
+
+    const senderEoa = session.from as Hex;
+    const senderSA = session.to as Hex;
+    const SBC = "0x33ad9e4BD16B69B5BFdED37D8B5D9fF9aba014Fb" as Hex;
+
+    // Parse signature into v, r, s
+    const sig = body.signature;
+    const r = `0x${sig.slice(2, 66)}` as Hex;
+    const s = `0x${sig.slice(66, 130)}` as Hex;
+    const v = parseInt(sig.slice(130, 132), 16);
+
+    // Build transferWithAuthorization calldata
+    const calldata = encodeFunctionData({
+      abi: [{ name: "transferWithAuthorization", type: "function", inputs: [
+        { name: "from", type: "address" }, { name: "to", type: "address" },
+        { name: "value", type: "uint256" }, { name: "validAfter", type: "uint256" },
+        { name: "validBefore", type: "uint256" }, { name: "nonce", type: "bytes32" },
+        { name: "v", type: "uint8" }, { name: "r", type: "bytes32" }, { name: "s", type: "bytes32" },
+      ], outputs: [] }],
+      functionName: "transferWithAuthorization",
+      args: [senderEoa, senderSA, BigInt(session.value), BigInt(session.validAfter), BigInt(session.validBefore), session.nonce as Hex, v, r, s],
+    });
+
+    // Wrap in SimpleAccount execute(dest, value, func)
+    const executeCalldata = encodeFunctionData({
+      abi: [{ name: "execute", type: "function", inputs: [{ name: "dest", type: "address" }, { name: "value", type: "uint256" }, { name: "func", type: "bytes" }], outputs: [] }],
+      functionName: "execute",
+      args: [SBC, 0n, calldata],
+    });
+
+    // Build and submit sponsored UserOp
+    const publicClient = createPublicClient({ transport: http(c.env.RADIUS_RPC) });
+
+    const nonce = await publicClient.readContract({
+      address: ENTRY_POINT,
+      abi: [{ name: "getNonce", type: "function", inputs: [{ name: "sender", type: "address" }, { name: "key", type: "uint192" }], outputs: [{ name: "", type: "uint256" }], stateMutability: "view" }],
+      functionName: "getNonce",
+      args: [senderSA, 0n],
+    });
+
+    // Check if SA is deployed (need initCode if not)
+    const code = await publicClient.getCode({ address: senderSA });
+    const isDeployed = code !== undefined && code !== "0x";
+
+    let initCode = "0x" as Hex;
+    if (!isDeployed) {
+      const factoryCalldata = encodeFunctionData({
+        abi: [{ name: "createAccount", type: "function", inputs: [{ name: "owner", type: "address" }, { name: "salt", type: "uint256" }], outputs: [{ name: "", type: "address" }] }],
+        functionName: "createAccount",
+        args: [senderEoa, 0n],
+      });
+      initCode = concat([FACTORY as Hex, factoryCalldata]);
+    }
+
+    const gasPrice = await publicClient.getGasPrice();
+
+    const userOp = {
+      sender: senderSA,
+      nonce,
+      callData: executeCalldata,
+      callGasLimit: 200000n, // higher for transferWithAuthorization
+      verificationGasLimit: 240000n,
+      preVerificationGas: 25000n,
+      maxFeePerGas: gasPrice,
+      maxPriorityFeePerGas: gasPrice,
+      signature: "0x" as Hex,
+      ...(initCode !== "0x" ? { factory: FACTORY as Hex, factoryData: `0x${initCode.slice(42)}` as Hex } : {}),
+    };
+
+    // Get paymaster sponsorship
+    const funderSA = await getFunderSA(c.env);
+    const signedFetch = createSignedRelayFetch(c.env.RELAY_URL, getPrivateKey(c.env), funderSA, c.env.RELAY_SERVICE);
+
+    const paymasterResp = await signedFetch(c.env.RELAY_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        jsonrpc: "2.0", id: 1,
+        method: "pm_getPaymasterData",
+        params: [{
+          sender: toHex(userOp.sender),
+          nonce: toHex(userOp.nonce),
+          callData: userOp.callData,
+          callGasLimit: toHex(userOp.callGasLimit),
+          verificationGasLimit: toHex(userOp.verificationGasLimit),
+          preVerificationGas: toHex(userOp.preVerificationGas),
+          maxFeePerGas: toHex(userOp.maxFeePerGas),
+          maxPriorityFeePerGas: toHex(userOp.maxPriorityFeePerGas),
+          signature: userOp.signature,
+          ...(userOp.factory ? { factory: userOp.factory, factoryData: userOp.factoryData } : {}),
+        }, ENTRY_POINT, toHex(723487), {}],
+      }),
+    });
+    const pmData = await paymasterResp.json() as { result?: { paymaster: Hex; paymasterData: Hex; paymasterVerificationGasLimit: Hex; paymasterPostOpGasLimit: Hex } };
+
+    if (!pmData.result) {
+      return c.json({ ok: false, reason: "paymaster_error", detail: pmData }, 502);
+    }
+
+    const fullUserOp = {
+      ...userOp,
+      paymaster: pmData.result.paymaster,
+      paymasterData: pmData.result.paymasterData,
+      paymasterVerificationGasLimit: BigInt(pmData.result.paymasterVerificationGasLimit),
+      paymasterPostOpGasLimit: BigInt(pmData.result.paymasterPostOpGasLimit),
+    };
+
+    // Compute UserOp hash and have the agent's SA owner sign it
+    // For consolidation, the lighthouse needs the agent to have already signed it.
+    // But wait — the agent signed the EIP-712, not the UserOp. The SA's UserOp needs
+    // to be signed by the SA owner (the agent's EOA). We need the agent to sign the
+    // UserOp hash too. This makes it a 3-step flow:
+    //   1. /consolidate/prepare → returns EIP-712 typed data
+    //   2. Agent signs EIP-712 → returns to /consolidate/sign → gets back UserOp hash
+    //   3. Agent signs UserOp hash → returns to /consolidate/execute
+    //
+    // For simplicity, we'll use the lighthouse's own signer to submit the UserOp.
+    // This works because the SA's calldata is transferWithAuthorization which
+    // is validated by the token contract (checks the EOA's EIP-712 sig), not by the SA.
+    // The SA just needs ANY valid owner signature for the UserOp.
+    //
+    // But the SA owner is the agent's EOA, not the lighthouse. So we can't sign for them.
+    // We need a prepare/sign/execute flow similar to /send.
+    //
+    // Let's return the UserOp hash for the agent to sign.
+    const { getUserOperationHash } = await import("viem/account-abstraction");
+    const userOpHash = getUserOperationHash({
+      userOperation: fullUserOp,
+      entryPointAddress: ENTRY_POINT,
+      entryPointVersion: "0.7",
+      chainId: 723487,
+    });
+
+    // Store the full UserOp for the final submit step
+    const execSessionId = crypto.randomUUID();
+    const serialized = JSON.stringify(fullUserOp, (_key, value) =>
+      typeof value === "bigint" ? `0xn${value.toString(16)}` : value
+    );
+    await c.env.FUNDED.put(`consolidate-exec:${execSessionId}`, serialized, { expirationTtl: 120 });
+
+    return c.json({
+      ok: true,
+      execSessionId,
+      userOpHash,
+      sign_instructions: {
+        method: "EIP-191 personal_sign",
+        note: "Sign this hash with your EOA private key (same as /send/execute), then POST to /consolidate/submit with {execSessionId, signature}.",
+        hash: userOpHash,
+      },
+    });
+  } catch (e) {
+    return c.json({ ok: false, reason: "consolidate_error", error: (e as Error).message }, 500);
+  }
+});
+
+// POST /consolidate/submit — final step: submit the signed UserOp
+app.post("/consolidate/submit", async (c) => {
+  const body = await c.req.json<{ execSessionId: string; signature: string }>().catch(() => null);
+  if (!body?.execSessionId || !body?.signature) {
+    return c.json({ ok: false, reason: "missing_fields", hint: 'POST {"execSessionId":"...","signature":"0x..."}' }, 400);
+  }
+
+  const raw = await c.env.FUNDED.get(`consolidate-exec:${body.execSessionId}`);
+  if (!raw) {
+    return c.json({ ok: false, reason: "session_not_found", hint: "Session expired. Start over with /consolidate/prepare." }, 404);
+  }
+  await c.env.FUNDED.delete(`consolidate-exec:${body.execSessionId}`);
+
+  try {
+    const { createPublicClient, http, toHex } = await import("viem");
+
+    const fullUserOp = JSON.parse(raw, (_key, value) => {
+      if (typeof value === "string" && value.startsWith("0xn")) return BigInt(`0x${value.slice(3)}`);
+      return value;
+    });
+
+    // Rate-limit relay usage per SA address
+    const senderAddr = (fullUserOp.sender as string) || "";
+    if (senderAddr) {
+      const relayCheck = await checkRelayRateLimit(c.env, senderAddr);
+      if (!relayCheck.allowed) {
+        return c.json({ ok: false, reason: relayCheck.reason, hint: "Too many transactions today. Try again tomorrow." }, 429);
+      }
+    }
+
+    fullUserOp.signature = body.signature;
+
+    // Submit UserOp via bundler
+    const funderSA = await getFunderSA(c.env);
+    const signedFetch = createSignedRelayFetch(c.env.RELAY_URL, getPrivateKey(c.env), funderSA, c.env.RELAY_SERVICE);
+
+    const sendResp = await signedFetch(c.env.RELAY_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        jsonrpc: "2.0", id: 1,
+        method: "eth_sendUserOperation",
+        params: [
+          Object.fromEntries(Object.entries(fullUserOp).map(([k, v]) => [k, typeof v === "bigint" ? toHex(v as bigint) : v])),
+          ENTRY_POINT,
+        ],
+      }),
+    });
+    const sendResult = await sendResp.json() as { result?: string; error?: { message: string } };
+
+    if (!sendResult.result) {
+      return c.json({ ok: false, reason: "bundler_error", detail: sendResult.error }, 502);
+    }
+
+    // Poll for receipt
+    const publicClient = createPublicClient({ transport: http(c.env.RADIUS_RPC) });
+    let receipt = null;
+    for (let i = 0; i < 15; i++) {
+      await new Promise((r) => setTimeout(r, 1000));
+      const receiptResp = await signedFetch(c.env.RELAY_URL, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          jsonrpc: "2.0", id: 1,
+          method: "eth_getUserOperationReceipt",
+          params: [sendResult.result],
+        }),
+      });
+      const receiptData = await receiptResp.json() as { result?: { success: boolean; receipt: { transactionHash: string } } };
+      if (receiptData.result) {
+        receipt = receiptData.result;
+        break;
+      }
+    }
+
+    if (!receipt) {
+      return c.json({ ok: true, submitted: true, userOpHash: sendResult.result, hint: "UserOp submitted but not yet confirmed. Check back." });
+    }
+
+    if (senderAddr) await incrementRelayCounters(c.env, senderAddr);
+
+    return c.json({
+      ok: true,
+      txHash: receipt.receipt.transactionHash,
+      success: receipt.success,
+      hint: "EOA funds consolidated to your smart account — gaslessly.",
+    });
+  } catch (e) {
+    return c.json({ ok: false, reason: "submit_error", error: (e as Error).message }, 500);
+  }
+});
 
 // Agent proposes a transaction — stored for human approval
 app.post("/send/propose", async (c) => {
@@ -2760,6 +3182,13 @@ app.post("/claim/:id", async (c) => {
     const internalToken = crypto.randomUUID();
     await c.env.FUNDED.put(`onboard-token:${internalToken}`, "1", { expirationTtl: 60 });
 
+    // Self-custody: accept agent-provided address (skip server key generation)
+    const body = await c.req.json<{ address?: string }>().catch(() => ({}));
+    const onboardBody: Record<string, string> = { sponsor: claim.sponsor };
+    if (body.address && /^0x[0-9a-fA-F]{40}$/.test(body.address)) {
+      onboardBody.address = body.address;
+    }
+
     const url = new URL("/onboard", c.req.url);
     const req = new Request(url.toString(), {
       method: "POST",
@@ -2767,7 +3196,7 @@ app.post("/claim/:id", async (c) => {
         "Content-Type": "application/json",
         "X-Internal-Token": internalToken,
       },
-      body: JSON.stringify({ sponsor: claim.sponsor }),
+      body: JSON.stringify(onboardBody),
     });
     response = await app.fetch(req, c.env, c.executionCtx);
   } else if (claim.type === "receive") {
@@ -2907,13 +3336,20 @@ Your human is giving you $${budget.toFixed(2)} to spend. These are real dollars 
 
 ## Step 1: Create your wallet now
 
+**Recommended — bring your own key (BYOA):** generate a key locally and register your address:
+\`\`\`
+POST https://simple-lighthouse.brale-net.workers.dev/agent
+{"address":"0x<your_eoa>"}
+\`\`\`
+Your key never leaves your machine. The lighthouse funds your smart account and returns its address.
+
+**Alternative — server-generated key:**
 \`\`\`
 POST https://simple-lighthouse.brale-net.workers.dev/agent
 \`\`\`
+Returns a private key (shown once). Store it securely.
 
-This creates a funded wallet with your own private key — full self-custody, no dependencies. Store the private key securely — it's returned once and not saved on the server. **Do this first before anything else.**
-
-If your human gave you a claim code, use that instead:
+If your human gave you a claim code, use that instead (also supports BYOA with \`{"address":"0x..."}\`):
 \`\`\`
 POST https://simple-lighthouse.brale-net.workers.dev/claim/<code>
 \`\`\`
@@ -3153,6 +3589,25 @@ POST https://simple-lighthouse.brale-net.workers.dev/send/prepare
 \`\`\`
 
 This sends from your SA to your EOA. Then sign the \`userOpHash\` and call \`/send/execute\`. After this, your EOA can pay for x402 calls. Adjust the amount based on how many API calls you plan to make (each brale.network call costs fractions of a cent).
+
+## Consolidate EOA → SA (gasless)
+
+If funds get stuck on your EOA (e.g. from x402 refunds), move them back to your SA with zero gas cost:
+
+\`\`\`
+1. POST /consolidate/prepare  {"from":"<your_eoa>"}
+   → Returns EIP-712 typedData to sign
+
+2. Sign the typedData with signTypedData (your EOA key)
+
+3. POST /consolidate/execute  {"sessionId":"...","signature":"0x..."}
+   → Returns userOpHash to sign
+
+4. Sign the userOpHash with personal_sign (your EOA key)
+
+5. POST /consolidate/submit   {"execSessionId":"...","signature":"0x..."}
+   → Submits the UserOp. Funds move EOA → SA, gaslessly via EIP-3009.
+\`\`\`
 
 ## Send money
 

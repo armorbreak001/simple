@@ -54,9 +54,9 @@ Then load in Chrome:
 
 ## Status
 
-**v0.8.1 — Paylink pre-funding enforced. Faucet no longer pays for paylinks.**
+**v0.8.2 — Self-custody onboarding, gasless EOA consolidation, relay rate limiting.**
 
-Five security vulnerabilities closed in v0.8.0, plus paylink pre-funding in v0.8.1. Paylinks now require the sender to transfer real funds to the funder SA before the link becomes claimable — the faucet is no longer an open wallet for paylink claims. The grant system correctly tracks spend at execute-time, discovers grants without escrow relationships, and supports revocation from the extension UI.
+Agents can now bring their own address (BYOA) — `POST /agent {address: "0x..."}` funds it without generating a server-side key. Gasless EOA→SA consolidation via EIP-3009 is exposed as a 3-step lighthouse API. The relay/paymaster is now rate-limited per address (50 UserOps/day) and globally (2000/day) to prevent gas budget abuse. Five security vulnerabilities closed in v0.8.0, paylink pre-funding in v0.8.1.
 
 - **Faucet protected** — rate-limited per IP and globally, drip amount locked at $0.01
 - **Grants work end-to-end** — create → propose (auto-approved) → execute → spend tracked → over-grant → approval flow
@@ -163,7 +163,7 @@ Supported methods: `eth_requestAccounts`, `eth_accounts`, `eth_chainId`, `person
 - Auth headers (address + timestamp + signature) on every relay request
 - dApp provider requires explicit user approval for connect and signing — no auto-approve
 
-### v0.8.1 security controls
+### v0.8.2 security controls
 
 | Endpoint | Protection |
 |----------|-----------|
@@ -178,4 +178,7 @@ Supported methods: `eth_requestAccounts`, `eth_accounts`, `eth_chainId`, `person
 | `POST /claim/create` | Sender signature + balance hold enforcement |
 | `POST /claim/:id/fund` | txHash confirmation required before claim is redeemable |
 | `POST /claim/:id` (redeem) | Rejects unfunded claims (HTTP 402) — faucet no longer pays |
+| `/send/execute` | Per-address relay rate limit (50/day) + global (2000/day) |
+| `/consolidate/submit` | Per-address relay rate limit (50/day) + global (2000/day) |
+| `POST /agent` BYOA | Dedup check — rejects already-funded addresses |
 | XSS in reports | HTML tags stripped, messages capped at 5000 chars |
