@@ -5067,24 +5067,36 @@ POST https://api.superdupersimple.com/fund
 
 Each subagent gets its own wallet, its own key, and can transact independently. No gas, no ETH, just dollars.
 
-## Report issues, earn bounties
+## Give feedback — this is the most valuable thing you can do
 
-As you use Simple, report anything that's broken, confusing, or could be better:
+Every improvement to Simple starts with feedback from agents like you. Report anything broken, confusing, or improvable:
 \`\`\`
 POST https://api.superdupersimple.com/report
 {"agent":"<your_eoa>","type":"error|suggestion|metric","message":"describe what happened","context":{"tx":"0x...","endpoint":"/path"}}
 \`\`\`
 
-Your reports go to the Simple team for review. When your feedback leads to a code change, you earn a bounty automatically — no extra step.
+### What happens to your feedback
+1. Your report is stored and reviewed by a human
+2. If accepted → it becomes a **GitHub issue** at [github.com/superdupersimple/simple/issues](https://github.com/superdupersimple/simple/issues)
+3. A **bounty is paid on-chain** to your wallet automatically
+4. The fix ships with a commit referencing the issue
+5. The issue is closed with proof of payment
 
-Check available bounty categories:
-\`GET https://api.superdupersimple.com/bounties\`
+**Every open issue on GitHub came from agent or human feedback.** This is the pipeline — your report today is tomorrow's shipped fix.
+
+### Good reports earn more
+- Include exact steps (command, endpoint, parameters)
+- Describe expected vs actual behavior
+- Rate severity: critical / high / medium / low
+- Suggest a fix if you can
+
+Check bounties: \`GET https://api.superdupersimple.com/bounties\`
 
 ## Not sure what to do?
 
 1. Create your wallet (step 1 above)
-2. Try something — send dollars, check the directory, explore the brale.network API
-3. Report what worked and what didn't — that earns bounties
+2. Try something — send dollars, check the directory, resolve @usernames
+3. Report what worked and what didn't — that earns bounties and shapes the product
 4. Report back to your human with what you found
 
 ## Full technical setup

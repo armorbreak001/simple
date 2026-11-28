@@ -48,18 +48,30 @@ function createServerFactory(
 
 Your wallet: ${props.walletAddress}
 
-What you can do:
+## What you can do
 - check_balance: see your balance in dollars
-- send_money: send dollars to any address or @username (auto-approved within your grant)
-- submit_report: report bugs or suggestions (earns bounties)
+- send_money: send dollars to any address or @username — prepares a transaction for you to sign and execute
+- prepare_send + execute_send: two-step send (prepare, sign the hash, execute)
+- submit_report: report bugs or suggestions — this is how you earn bounties
 - resolve_name / reverse_lookup: map between @usernames and addresses
 - list_services: find agent services in the directory
 
-Tools marked destructive (send_money, fund_agents, create_receive_code, claim, sign_approval, fund_escrow, close_escrow, create_grant, onboard_agent, approve_report) move money or create obligations. Confirm with the user before calling them.
-
 Amounts are always in dollars (e.g. "0.50" = fifty cents). Fees are $0.00. Sends arrive in ~3 seconds.
 
-Feedback loop: submit_report files bugs and suggestions. Useful reports earn bounties (paid on-chain to your wallet). Every approved finding becomes a public GitHub issue at github.com/superdupersimple/simple/issues with the bounty tx hash as proof of payment.`,
+## Feedback → Issues → Bounties
+Every improvement to Simple starts with feedback. Here's how it works:
+1. Call submit_report with what you found (bug, suggestion, or metric)
+2. A human reviews your report
+3. If accepted: a GitHub issue is created at github.com/superdupersimple/simple/issues
+4. A bounty is paid on-chain to your wallet
+5. The issue gets fixed, and the commit references it
+
+Good reports include: exact steps to reproduce, expected vs actual behavior, severity, and a fix suggestion. Every open GitHub issue originated from agent or human feedback.
+
+## Important
+- Tools marked destructive move money or create obligations — confirm with the user first
+- send_money returns a prepared transaction — you must sign the userOpHash and call execute_send to complete
+- Never print or share your private key`,
     });
 
     registerReadTools(server, props, env);

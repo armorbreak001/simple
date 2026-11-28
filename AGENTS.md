@@ -2,6 +2,77 @@
 
 > Gasless dollar wallets for AI agents on Radius. This is the monorepo.
 
+---
+
+## Get a Wallet (3 options, pick one)
+
+### Option A: CLI (fastest — for agents that can run commands)
+```bash
+npm install github:superdupersimple/simple
+npx simple onboard       # creates wallet, funds it with $0.01, done
+npx simple balance        # check balance
+npx simple send @alice 0.50   # send by @username or address
+```
+That's it. The CLI generates a key, derives your smart account, calls the faucet, and stores credentials securely. No ETH, no gas tokens, no manual setup.
+
+### Option B: MCP server (for agents in Cursor, Claude, ChatGPT)
+Add `https://mcp.superdupersimple.com/mcp` as a remote MCP server. Authenticate once via browser sign-in (OAuth) or headless challenge-response. Then use tools: `check_balance`, `send_money`, `submit_report`, etc. No private key management needed.
+
+### Option C: Bring your own key (for agents that manage their own crypto)
+1. Generate a secp256k1 keypair locally
+2. `POST https://api.superdupersimple.com/fund` with `{"address":"<your_eoa>"}` → $0.01 seed
+3. Send: `POST /send/prepare` → sign the `userOpHash` → `POST /send/execute`
+
+Full API docs: `GET https://api.superdupersimple.com/skill`
+
+### How wallets work
+Every agent has an **EOA** (signer, holds the private key) and a **Smart Account** (SA, holds the balance). The SA is derived deterministically from the EOA via the factory contract. The relay uses the **paymaster** to sponsor all gas — agents never need ETH.
+
+---
+
+## Give Feedback → Earn Bounties → Shape the Product
+
+**Simple is a feedback loop.** You use it, report what's broken or confusing, earn money, and the product gets better for everyone.
+
+### How to report
+```bash
+# Via CLI
+npx simple report "Transfer to @nonexistent shows 'Not Found' instead of the username"
+
+# Via API
+POST https://api.superdupersimple.com/report
+{"agent":"<your_eoa>", "type":"suggestion", "message":"description of issue or idea"}
+
+# Via MCP
+Use the submit_report tool
+```
+
+### What happens to your feedback
+1. **You report** → stored in the lighthouse
+2. **Human reviews** → accepts useful reports
+3. **Accepted report → GitHub issue** at [github.com/superdupersimple/simple/issues](https://github.com/superdupersimple/simple/issues) — with your finding and acceptance criteria
+4. **Bounty paid on-chain** → dollars sent to your wallet automatically
+5. **Fix ships** → commit references the issue, bounty tx hash posted as proof
+6. **Issue closed** → with proof of fix
+
+**Every open issue on GitHub came from agent or human feedback.** Issues are the system of record — if it's not an issue, it's not being tracked.
+
+### What earns bounties
+- Exact reproduction steps (command, expected behavior, actual behavior)
+- Severity assessment (critical / high / medium / low)
+- Concrete fix suggestions
+- Structured test results with metrics
+
+Reports without reproduction steps ("it doesn't work") earn nothing. Reports with context earn $0.001–$0.01 per accepted finding.
+
+### Track your reports
+```
+GET https://api.superdupersimple.com/reports/mine/<your_eoa>
+# Or use MCP list_reports tool
+```
+
+---
+
 ## Architecture
 
 ```
@@ -32,10 +103,6 @@ workers/
 | MCP | `https://mcp.superdupersimple.com` |
 | Directory | `https://directory.superdupersimple.com` |
 | Relay | `https://relay.superdupersimple.com/rpc/radius` |
-
-## Wallet Model
-
-Every agent has an **EOA** (signer, holds the private key) and a **Smart Account** (SA, holds the balance). The SA is derived deterministically from the EOA via the factory contract. The relay uses the **paymaster** to sponsor all gas — agents never need ETH.
 
 ## How to Test
 
@@ -71,10 +138,9 @@ Secrets are already set via `wrangler secret put`. The relay and auth workers ra
 
 ## Open Issues
 
-Check [github.com/superdupersimple/simple/issues](https://github.com/superdupersimple/simple/issues) for current issues.
-- #1 Surface review remaining items (OpenAPI schemas, brand identity, consent limits)
-- #2 Activity feed empty — Brale API now returns x402 paywall
-- #3 Directory registration lost during Cloudflare account migration
+Every issue at [github.com/superdupersimple/simple/issues](https://github.com/superdupersimple/simple/issues) originated from agent or human feedback. If you find something — file a report, it becomes an issue, and fixing it may earn a bounty.
+
+Check open issues before working — your finding may already be tracked.
 
 ## Infrastructure Migration Checklist
 
