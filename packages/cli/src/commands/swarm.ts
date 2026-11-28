@@ -126,14 +126,20 @@ async function spawnChildren(
   }
   if (!json) console.log(`   ✅ ${registered}/${count} registered`);
 
-  // Batch fund via /fund/batch/self
+  // Batch fund via /fund/batch/self (signed)
   if (!json) console.log(`\n   Batch funding from parent SA...`);
   const recipients = children.map((c) => ({ address: c.eoa, amount: each! }));
+
+  const { privateKeyToAccount } = await import("viem/accounts");
+  const parentAccount = privateKeyToAccount(parent!.privateKey);
+  const recipientAddrs = recipients.map(r => r.address).join(",");
+  const fundMessage = `Simple: Fund batch\nFrom: ${parent!.eoa.toLowerCase()}\nRecipients: ${recipientAddrs}`;
+  const fundSignature = await parentAccount.signMessage({ message: fundMessage });
 
   const fundRes = await fetch(`${LIGHTHOUSE_URL}/fund/batch/self`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ from: parent!.eoa, recipients }),
+    body: JSON.stringify({ from: parent!.eoa, recipients, signature: fundSignature }),
   });
   const fundBody = (await fundRes.json()) as {
     ok: boolean; funded?: number; total?: number;

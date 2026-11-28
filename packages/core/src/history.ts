@@ -210,6 +210,44 @@ async function fetchBraleActivity(
   }
 }
 
+// ── Lighthouse history API (replaces Brale x402 paywalled endpoint) ──
+
+const LIGHTHOUSE_HISTORY_URL = "https://api.superdupersimple.com/history";
+
+interface LighthouseTx {
+  txHash: string;
+  from: string;
+  to: string;
+  amount: string;
+  timestamp: string;
+  isSelfTransfer?: boolean;
+}
+
+async function fetchLighthouseHistory(address: Hex): Promise<ActivityItem[] | null> {
+  try {
+    const res = await fetch(`${LIGHTHOUSE_HISTORY_URL}/${address.toLowerCase()}?limit=50`);
+    if (!res.ok) return null;
+    const body = (await res.json()) as { ok: boolean; transactions?: LighthouseTx[] };
+    if (!body.ok || !body.transactions) return null;
+
+    return body.transactions
+      .filter(tx => !tx.isSelfTransfer)
+      .map(tx => ({
+        id: tx.txHash,
+        type: tx.from.toLowerCase() === address.toLowerCase() ? "send" as const : "receive" as const,
+        amount: (Number(tx.amount) / 1e6).toFixed(4),
+        chain: "radius",
+        counterparty: tx.from.toLowerCase() === address.toLowerCase() ? tx.to : tx.from,
+        txHash: tx.txHash,
+        timestamp: tx.timestamp,
+        detailUrl: `https://brale.network/tx/radius/sbc/${tx.txHash}`,
+        asset: "SBC",
+      }));
+  } catch {
+    return null;
+  }
+}
+
 // ── Combined activity ──
 
 /**
@@ -245,7 +283,19 @@ export async function getActivity(
     }
   }
 
-  // 3. Brale API (historical — Radius + Base)
+  // 3. Lighthouse history (primary — replaces Brale x402 paywalled API)
+  const lighthouseHistory = await fetchLighthouseHistory(radiusAddress);
+  if (lighthouseHistory) {
+    for (const item of lighthouseHistory) all.set(item.id, item);
+  }
+  if (radiusEoaAddress && radiusEoaAddress.toLowerCase() !== radiusAddress.toLowerCase()) {
+    const eoaHistory = await fetchLighthouseHistory(radiusEoaAddress);
+    if (eoaHistory) {
+      for (const item of eoaHistory) all.set(item.id, item);
+    }
+  }
+
+  // 4. Brale API (historical — may fail with 402 paywall)
   const [braleRadius, braleBase] = await Promise.all([
     fetchBraleActivity("radius", radiusAddress),
     baseAddress ? fetchBraleActivity("base", baseAddress) : Promise.resolve(null),

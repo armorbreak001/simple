@@ -112,14 +112,12 @@ const oauthServer = new OAuthResourceServer<Env, AuthProps>({
 });
 
 // ── Signature-based auth for headless agents (no browser needed) ──
-// Challenge is a random nonce; agent signs it to prove wallet ownership.
-// Token is a simple HMAC(secret, walletAddress:timestamp) — stateless.
+// Fully stateless: challenges are HMAC-signed timestamps, not stored in memory.
+// Any isolate can verify a challenge issued by any other isolate.
+// Token is also HMAC-based — no server state needed.
 
 const CHALLENGE_TTL_MS = 5 * 60 * 1000; // 5 min
 const TOKEN_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
-
-/** Pending challenges: nonce → { walletAddress (optional), expiresAt } */
-const challenges = new Map<string, { expiresAt: number }>();
 
 function randomHex(bytes: number): string {
   const buf = new Uint8Array(bytes);
@@ -162,14 +160,21 @@ async function validateBearerToken(env: Env, token: string): Promise<AuthProps |
   }
 }
 
-async function handleChallenge(): Promise<Response> {
+/**
+ * Stateless challenge: HMAC(secret, nonce:timestamp) proves the challenge
+ * was issued by this service. Any isolate can verify it — no shared state.
+ */
+async function handleChallenge(env: Env): Promise<Response> {
+  const secret = env.MCP_INTERNAL_SECRET;
+  if (!secret) return Response.json({ error: "server misconfigured" }, { status: 500 });
   const nonce = randomHex(32);
-  challenges.set(nonce, { expiresAt: Date.now() + CHALLENGE_TTL_MS });
-  // Garbage-collect old challenges
-  for (const [k, v] of challenges) {
-    if (v.expiresAt < Date.now()) challenges.delete(k);
-  }
-  return Response.json({ challenge: nonce, message: `Simple: MCP auth\nChallenge: ${nonce}`, expiresIn: CHALLENGE_TTL_MS / 1000 });
+  const ts = Date.now().toString();
+  const mac = await hmacSign(secret, `challenge:${nonce}:${ts}`);
+  return Response.json({
+    challenge: `${nonce}:${ts}:${mac}`,
+    message: `Simple: MCP auth\nChallenge: ${nonce}`,
+    expiresIn: CHALLENGE_TTL_MS / 1000,
+  });
 }
 
 async function handleToken(request: Request, env: Env): Promise<Response> {
@@ -181,13 +186,26 @@ async function handleToken(request: Request, env: Env): Promise<Response> {
     return Response.json({ error: "invalid wallet address" }, { status: 400 });
   }
 
-  const entry = challenges.get(body.challenge);
-  if (!entry || entry.expiresAt < Date.now()) {
-    return Response.json({ error: "challenge expired or unknown — request a new one" }, { status: 400 });
+  // Verify stateless challenge: extract nonce, timestamp, mac and validate
+  const parts = body.challenge.split(":");
+  if (parts.length !== 3) {
+    return Response.json({ error: "invalid challenge format" }, { status: 400 });
   }
-  challenges.delete(body.challenge);
+  const [nonce, ts, mac] = parts;
+  const challengeTs = parseInt(ts, 10);
+  if (isNaN(challengeTs) || Date.now() - challengeTs > CHALLENGE_TTL_MS) {
+    return Response.json({ error: "challenge expired — request a new one" }, { status: 400 });
+  }
 
-  const message = `Simple: MCP auth\nChallenge: ${body.challenge}`;
+  const secret = env.MCP_INTERNAL_SECRET;
+  if (!secret) return Response.json({ error: "server misconfigured" }, { status: 500 });
+  const expectedMac = await hmacSign(secret, `challenge:${nonce}:${ts}`);
+  if (mac !== expectedMac) {
+    return Response.json({ error: "challenge tampered or invalid — request a new one" }, { status: 400 });
+  }
+
+  // Challenge is valid — verify the wallet signature
+  const message = `Simple: MCP auth\nChallenge: ${nonce}`;
   try {
     const valid = await verifyMessage({
       address: body.walletAddress as `0x${string}`,
@@ -227,7 +245,7 @@ export default {
 
     // ── Signature-based auth endpoints ──
     if (url.pathname === "/auth/challenge" && request.method === "POST") {
-      return handleChallenge();
+      return handleChallenge(env);
     }
     if (url.pathname === "/auth/token" && request.method === "POST") {
       return handleToken(request, env);

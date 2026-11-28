@@ -27,46 +27,63 @@ export function registerSendTools(
     {
       title: "Send dollars",
       description:
-        "Send dollars to a recipient. If within your spending grant, auto-approved. Otherwise returns an approval URL for your sponsor to sign. Amounts are in dollars (e.g. '0.50' for 50 cents).",
+        "Send dollars to a recipient address or @username. Resolves @names automatically. Returns a prepared transaction with sessionId and userOpHash — sign the hash and call execute_send to complete. Amounts are in dollars (e.g. '0.50' for 50 cents).",
       annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
       inputSchema: {
-        from: z.string().optional().describe("Sender EOA (defaults to your connected wallet)."),
         to: z.string().describe("Recipient address or @username."),
         amount: z.string().describe('Dollar amount, e.g. "0.005"'),
-        description: z
-          .string()
-          .optional()
-          .describe("Why you are sending (shown in approval UI)."),
       },
     },
-    async ({ from, to, amount, description }) => {
-      const sender = from || props.eoa;
+    async ({ to, amount }) => {
+      const sender = props.eoa;
 
+      // Resolve @username to address
       let resolvedTo = to;
       if (to.startsWith("@") || (to.includes("@") && !to.startsWith("0x"))) {
         const name = to.startsWith("@") ? to.slice(1) : to.split("@")[0];
-        const dirRes = env.DIRECTORY_SERVICE
-          ? await env.DIRECTORY_SERVICE.fetch(new Request("https://directory/resolve", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }) }))
-          : await fetch(`${env.DIRECTORY_URL}/resolve`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }) });
-        if (dirRes.ok) {
-          const dirData = (await dirRes.json()) as { routes?: { destination: string }[] };
-          if (dirData.routes?.[0]?.destination) resolvedTo = dirData.routes[0].destination;
+        try {
+          const dirRes = env.DIRECTORY_SERVICE
+            ? await env.DIRECTORY_SERVICE.fetch(new Request(`https://directory/resolve/${encodeURIComponent(name)}`))
+            : await fetch(`${env.DIRECTORY_URL}/resolve/${encodeURIComponent(name)}`);
+          if (dirRes.ok) {
+            const dirData = (await dirRes.json()) as { routes?: { destination: string }[] };
+            if (dirData.routes?.[0]?.destination) {
+              resolvedTo = dirData.routes[0].destination;
+            } else {
+              return result({ ok: false, error: `@${name} not found in directory` }, false);
+            }
+          } else {
+            return result({ ok: false, error: `@${name} not found in directory` }, false);
+          }
+        } catch (e) {
+          return result({ ok: false, error: `Directory lookup failed: ${(e as Error).message}` }, false);
         }
       }
 
-      const res = await env.LIGHTHOUSE_SERVICE.fetch(
-        new Request("https://lighthouse/send/propose", {
+      // Prepare the UserOp
+      const prepRes = await env.LIGHTHOUSE_SERVICE.fetch(
+        new Request("https://lighthouse/send/prepare", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ from: sender, to: resolvedTo, amount, description }),
+          body: JSON.stringify({ from: sender, to: resolvedTo, amount }),
         }),
       );
-      const data = (await res.json()) as Record<string, unknown>;
-      if (data.mode === "approval") {
-        data.ok = false;
-        data.hint = `Transaction requires sponsor approval. Share this URL: ${data.approveUrl}. Poll GET /approve/${data.proposalId}/status for updates.`;
+      const prepData = (await prepRes.json()) as Record<string, unknown>;
+      if (!prepRes.ok || !prepData.userOpHash || !prepData.sessionId) {
+        return result({ ok: false, error: prepData.reason ?? prepData.error ?? "prepare failed", details: prepData }, false);
       }
-      return result(data, res.ok && data.ok !== false);
+
+      return result({
+        ok: true,
+        status: "prepared",
+        sessionId: prepData.sessionId,
+        userOpHash: prepData.userOpHash,
+        from: sender,
+        to: resolvedTo,
+        resolvedFrom: to !== resolvedTo ? to : undefined,
+        amount,
+        next_step: `Sign the userOpHash with your private key (EIP-191 personal_sign), then call execute_send with sessionId and signature.`,
+      });
     },
   );
 
@@ -132,23 +149,35 @@ export function registerSendTools(
     {
       title: "Transfer SA → EOA",
       description:
-        "Transfer funds from your smart account to your EOA. Needed to fund your EOA for x402 payments.",
+        "Prepare a transfer from your smart account to your EOA. Needed to fund your EOA for x402 payments. Sign the userOpHash and call execute_send to complete.",
       annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
       inputSchema: {
-        from: z.string().describe("Your EOA address (funds go from SA to this EOA)."),
         amount: z.string().describe('Dollar amount to transfer, e.g. "0.005"'),
       },
     },
-    async ({ from, amount }) => {
-      const res = await env.LIGHTHOUSE_SERVICE.fetch(
+    async ({ amount }) => {
+      const sender = props.eoa;
+      const prepRes = await env.LIGHTHOUSE_SERVICE.fetch(
         new Request("https://lighthouse/send/prepare", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ from, to: from, amount }),
+          body: JSON.stringify({ from: sender, to: sender, amount }),
         }),
       );
-      const data = await res.json();
-      return result(data, res.ok);
+      const prepData = (await prepRes.json()) as Record<string, unknown>;
+      if (!prepRes.ok || !prepData.sessionId) {
+        return result({ ok: false, error: prepData.reason ?? "prepare failed", details: prepData }, false);
+      }
+      return result({
+        ok: true,
+        status: "prepared",
+        sessionId: prepData.sessionId,
+        userOpHash: prepData.userOpHash,
+        from: `SA(${sender})`,
+        to: sender,
+        amount,
+        next_step: "Sign the userOpHash with your private key, then call execute_send with sessionId and signature.",
+      });
     },
   );
 
@@ -604,7 +633,7 @@ export function registerSendTools(
     {
       title: "Fund multiple agents",
       description:
-        "Fund multiple agent wallets from your balance. Sends the specified amount to each. For swarms: fund children from your wallet.",
+        "Prepare transactions to fund multiple agent wallets. Returns a list of prepared transactions — sign each userOpHash and call execute_send for each.",
       annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
       inputSchema: {
         recipients: z.array(z.object({
@@ -614,25 +643,36 @@ export function registerSendTools(
       },
     },
     async ({ recipients }) => {
-      const results: { address: string; ok: boolean; data: unknown }[] = [];
+      const prepared: { address: string; ok: boolean; sessionId?: string; userOpHash?: string; error?: string }[] = [];
       for (const r of recipients) {
-        const res = await env.LIGHTHOUSE_SERVICE.fetch(
-          new Request("https://lighthouse/send/propose", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              from: props.eoa,
-              to: r.address,
-              amount: r.amount,
-              description: `Fund agent ${r.address.slice(0, 10)}...`,
+        try {
+          const prepRes = await env.LIGHTHOUSE_SERVICE.fetch(
+            new Request("https://lighthouse/send/prepare", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ from: props.eoa, to: r.address, amount: r.amount }),
             }),
-          }),
-        );
-        const data = await res.json();
-        results.push({ address: r.address, ok: res.ok, data });
+          );
+          const prepData = (await prepRes.json()) as Record<string, unknown>;
+          prepared.push({
+            address: r.address,
+            ok: prepRes.ok && !!prepData.sessionId,
+            sessionId: prepData.sessionId as string | undefined,
+            userOpHash: prepData.userOpHash as string | undefined,
+            error: prepRes.ok ? undefined : (prepData.reason as string) ?? "prepare failed",
+          });
+        } catch (e) {
+          prepared.push({ address: r.address, ok: false, error: (e as Error).message.slice(0, 60) });
+        }
       }
-      const allOk = results.every(r => r.ok);
-      return result({ ok: allOk, funded: results.filter(r => r.ok).length, total: results.length, results }, allOk);
+      const okCount = prepared.filter(r => r.ok).length;
+      return result({
+        ok: okCount > 0,
+        prepared: okCount,
+        total: prepared.length,
+        results: prepared,
+        next_step: "Sign each userOpHash with your private key, then call execute_send with each sessionId + signature.",
+      }, okCount > 0);
     },
   );
 }

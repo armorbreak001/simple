@@ -47,10 +47,17 @@ export async function fund(args: string[]): Promise<void> {
 
   const recipients = addresses.map((a) => ({ address: a, amount }));
 
+  // Sign the batch fund request (required by lighthouse for security)
+  const { privateKeyToAccount } = await import("viem/accounts");
+  const account = privateKeyToAccount(creds!.privateKey);
+  const recipientAddrs = recipients.map(r => r.address).join(",");
+  const message = `Simple: Fund batch\nFrom: ${creds!.eoa.toLowerCase()}\nRecipients: ${recipientAddrs}`;
+  const signature = await account.signMessage({ message });
+
   const res = await fetch(`${LIGHTHOUSE_URL}/fund/batch/self`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ from: creds!.eoa, recipients }),
+    body: JSON.stringify({ from: creds!.eoa, recipients, signature }),
   });
 
   const body = (await res.json()) as {

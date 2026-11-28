@@ -37,6 +37,15 @@ const authorizationServer = new OAuthAuthorizationServer<Env>({
   clientRegistrationEndpoint: "/oauth/register",
 });
 
+/** Known first-party client names that display as verified */
+const VERIFIED_CLIENTS = new Set([
+  "cursor",
+  "claude",
+  "chatgpt",
+  "simple wallet",
+  "simple",
+]);
+
 function consentPage(
   clientName: string,
   scopes: string[],
@@ -55,6 +64,16 @@ function consentPage(
     .map((s) => scopeDescriptions[s] || s)
     .map((s) => `<li>${s}</li>`)
     .join("\n");
+
+  const isVerified = VERIFIED_CLIENTS.has(clientName.toLowerCase().trim());
+  const escapedName = clientName.replace(/</g, "&lt;").replace(/>/g, "&gt;").slice(0, 40);
+  const verifiedBadge = isVerified
+    ? '<span style="display:inline-flex;align-items:center;gap:3px;color:#16a34a;font-size:12px;font-weight:500;vertical-align:middle"> ✓ verified</span>'
+    : '<span style="display:inline-flex;align-items:center;gap:3px;color:#d97706;font-size:12px;font-weight:500;vertical-align:middle"> ⚠ unverified</span>';
+  const unverifiedWarning = isVerified ? "" : `
+    <div style="background:#fef3c7;border:1px solid #fbbf24;border-radius:8px;padding:12px;margin-bottom:16px;font-size:13px;color:#92400e;line-height:1.5">
+      <strong>Unverified app.</strong> "${escapedName}" is a self-registered name. Only approve if you trust this application.
+    </div>`;
 
   const html = `<!DOCTYPE html>
 <html lang="en">
@@ -160,8 +179,8 @@ function consentPage(
   <div class="card">
     <div class="logo">$</div>
     <h1>Authorize access</h1>
-    <p class="subtitle"><span class="client-name">${clientName}</span> wants to use your Simple wallet</p>
-
+    <p class="subtitle"><span class="client-name">${escapedName}</span>${verifiedBadge} wants to use your Simple wallet</p>
+    ${unverifiedWarning}
     <div class="permissions">
       <h2>Permissions</h2>
       <ul>${scopeList}</ul>

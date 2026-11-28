@@ -239,7 +239,7 @@ describe("Send tools", () => {
     fetchMcp = buildHandler(DEFAULT_PROPS, env, ["mcp:read", "mcp:send"]);
   });
 
-  it("send_money calls lighthouse /send/propose", async () => {
+  it("send_money calls lighthouse /send/prepare with resolved address", async () => {
     const res = await fetchMcp({
       jsonrpc: "2.0",
       id: 1,
@@ -247,10 +247,8 @@ describe("Send tools", () => {
       params: {
         name: "send_money",
         arguments: {
-          from: "0xAgent1",
           to: "0xRecipient",
           amount: "0.005",
-          description: "Test payment",
         },
       },
     });
@@ -258,13 +256,12 @@ describe("Send tools", () => {
     const service = env.LIGHTHOUSE_SERVICE as unknown as { fetch: ReturnType<typeof vi.fn> };
     expect(service.fetch).toHaveBeenCalled();
     const calledReq = service.fetch.mock.calls[0][0] as Request;
-    expect(new URL(calledReq.url).pathname).toBe("/send/propose");
+    expect(new URL(calledReq.url).pathname).toBe("/send/prepare");
     const body = await calledReq.clone().json();
     expect(body).toEqual({
-      from: "0xAgent1",
+      from: DEFAULT_PROPS.eoa,
       to: "0xRecipient",
       amount: "0.005",
-      description: "Test payment",
     });
   });
 
@@ -500,12 +497,12 @@ describe("Phase 7 validation: EOA default and approval status", () => {
     expect(body.from).toBe("0xSponsorEOA");
   });
 
-  it("send_money for pending approval returns ok:false with hint", async () => {
+  it("send_money prepares a transaction and returns sessionId + userOpHash", async () => {
     const env = createMockEnv({
-      "POST /send/propose": {
-        mode: "approval",
-        proposalId: "abc123",
-        approveUrl: "https://api.superdupersimple.com/approve/abc123",
+      "POST /send/prepare": {
+        ok: true,
+        sessionId: "sess-abc",
+        userOpHash: "0xhash123",
       },
     });
     const fetchMcp = buildHandler(DEFAULT_PROPS, env, ["mcp:read", "mcp:send"]);
@@ -524,7 +521,6 @@ describe("Phase 7 validation: EOA default and approval status", () => {
     });
 
     const text = await res.text();
-    // Parse SSE or JSON
     let content: string;
     if (text.startsWith("{")) {
       const data = JSON.parse(text);
@@ -536,8 +532,10 @@ describe("Phase 7 validation: EOA default and approval status", () => {
     }
 
     const parsed = JSON.parse(content);
-    expect(parsed.ok).toBe(false);
-    expect(parsed.hint).toContain("sponsor approval");
+    expect(parsed.ok).toBe(true);
+    expect(parsed.status).toBe("prepared");
+    expect(parsed.sessionId).toBe("sess-abc");
+    expect(parsed.userOpHash).toBe("0xhash123");
   });
 
   it("prepare_send without 'from' defaults to props.eoa", async () => {

@@ -917,6 +917,41 @@ app.get("/balance/:address", async (c) => {
   }
 });
 
+// ── Transaction history (#2 — fallback when Brale API returns 402) ──
+// Returns recent transactions logged by the lighthouse for a given address.
+// Extension and CLI use this as a primary source, with on-chain scan as supplement.
+
+app.get("/history/:eoa", async (c) => {
+  const rawAddress = c.req.param("eoa");
+  if (!/^0x[0-9a-fA-F]{40}$/.test(rawAddress)) {
+    return c.json({ ok: false, reason: "invalid_address" }, 400);
+  }
+  const eoa = rawAddress.toLowerCase();
+  const limit = Math.min(parseInt(c.req.query("limit") ?? "50", 10), 200);
+
+  try {
+    // Fetch tx records for this address (stored as tx:<eoa>:<timestamp>)
+    const prefix = `tx:${eoa}:`;
+    const keys = await c.env.FUNDED.list({ prefix, limit });
+    const txs: unknown[] = [];
+    for (const key of keys.keys) {
+      const data = await c.env.FUNDED.get(key.name);
+      if (data) {
+        try { txs.push(JSON.parse(data)); } catch { /* skip malformed */ }
+      }
+    }
+    // Sort by timestamp descending (newest first)
+    txs.sort((a: unknown, b: unknown) => {
+      const ta = (a as { timestamp?: string }).timestamp ?? "";
+      const tb = (b as { timestamp?: string }).timestamp ?? "";
+      return tb.localeCompare(ta);
+    });
+    return c.json({ ok: true, total: txs.length, transactions: txs.slice(0, limit) });
+  } catch (e) {
+    return c.json({ ok: false, reason: "history_error", error: (e as Error).message }, 500);
+  }
+});
+
 // ── Send — two-step self-custody pattern ──
 // Step 1: POST /send/prepare — lighthouse builds the UserOp, returns hash to sign
 // Step 2: POST /send/execute — agent sends signature, lighthouse submits
@@ -1347,6 +1382,22 @@ app.post("/send/execute", async (c) => {
 
     // Count relay usage
     if (sessionAgent) await incrementRelayCounters(c.env, sessionAgent);
+
+    // Log transaction for activity history (#2 — Brale API x402 paywall fallback)
+    if (sessionAgent) {
+      try {
+        const txRecord = JSON.stringify({
+          txHash: receipt.receipt.transactionHash,
+          from: sessionAgent,
+          to: (userOp as Record<string, unknown>).sender ? "SA" : "unknown",
+          amount: sessionAmount ?? "0",
+          timestamp: new Date().toISOString(),
+          isSelfTransfer: !!isSelfTransfer,
+        });
+        const txKey = `tx:${sessionAgent}:${Date.now()}`;
+        await c.env.FUNDED.put(txKey, txRecord, { expirationTtl: 86400 * 30 }); // 30 day retention
+      } catch { /* history logging is best-effort */ }
+    }
 
     return c.json({
       ok: true,
