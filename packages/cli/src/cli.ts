@@ -85,6 +85,7 @@ function printHelp() {
 
   GLOBAL FLAGS
     --store <path>       Wallet store (default: ~/.simple/)
+    --store-file         Force file storage (skip OS keychain)
     --json               Machine-readable JSON output
     --sponsor <addr>     Sponsor address for onboard/fund
 

@@ -6,7 +6,8 @@
  */
 import { parseArgs } from "node:util";
 import { LIGHTHOUSE_URL, RELAY_URL, DIRECTORY_URL, SBC, RADIUS_RPC } from "@simple/agent";
-import { resolveStore, loadCredentials } from "../store.js";
+import { resolveStore, loadCredentials, storageMode } from "../store.js";
+import { keychainAvailable, keychainBackend } from "../keychain.js";
 import { fail, succeed } from "../output.js";
 
 interface Check {
@@ -38,6 +39,16 @@ export async function doctor(args: string[]): Promise<void> {
   } else {
     checks.push({ name: "Wallet", ok: false, detail: "No wallet. Run 'simple onboard'.", ms: 0 });
   }
+
+  // 1b. Keychain
+  const mode = storageMode(store);
+  const kcAvail = keychainAvailable();
+  checks.push({
+    name: "Keychain",
+    ok: kcAvail,
+    detail: kcAvail ? `${keychainBackend()} — storing: ${mode}` : `Unavailable — ${mode}`,
+    ms: 0,
+  });
 
   // 2. RPC reachable
   t0 = Date.now();

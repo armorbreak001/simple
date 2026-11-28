@@ -3,7 +3,7 @@
  */
 import { parseArgs } from "node:util";
 import { CHAIN_ID, LIGHTHOUSE_URL, RELAY_URL, DIRECTORY_URL, SBC, ENTRY_POINT, FACTORY } from "@simple/agent";
-import { resolveStore, walletExists } from "../store.js";
+import { resolveStore, walletExists, storageMode } from "../store.js";
 import { succeed } from "../output.js";
 
 export async function info(args: string[]): Promise<void> {
@@ -17,9 +17,11 @@ export async function info(args: string[]): Promise<void> {
   const store = (values.store as string | undefined) ?? resolveStore(args);
   const existing = walletExists(store);
 
+  const mode = storageMode(store);
   const data = {
     wallet: existing ? { eoa: existing.eoa, smartAccount: existing.smartAccount } : null,
     store,
+    storage: mode,
     chain: { id: CHAIN_ID, name: "Radius" },
     lighthouse: LIGHTHOUSE_URL,
     relay: RELAY_URL,
@@ -39,6 +41,7 @@ export async function info(args: string[]): Promise<void> {
     console.log("   No wallet found. Run 'simple onboard' first.");
   }
   console.log(`\n   Store:        ${store}`);
+  console.log(`   Storage:      ${mode}`);
   console.log(`   Chain:        Radius (${CHAIN_ID})`);
   console.log(`   Lighthouse:   ${LIGHTHOUSE_URL}`);
   console.log(`   Relay:        ${RELAY_URL}`);

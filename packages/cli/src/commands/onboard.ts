@@ -6,18 +6,24 @@
  */
 import { parseArgs } from "node:util";
 import { generateWallet, LIGHTHOUSE_URL } from "@simple/agent";
-import { resolveStore, saveCredentials, walletExists } from "../store.js";
+import { resolveStore, saveCredentials, walletExists, isFileOnly, storageMode } from "../store.js";
 import { succeed } from "../output.js";
 
 export async function onboard(args: string[]): Promise<void> {
   const { values } = parseArgs({
     args,
-    options: { store: { type: "string" }, sponsor: { type: "string" }, json: { type: "boolean" } },
+    options: {
+      store: { type: "string" },
+      sponsor: { type: "string" },
+      json: { type: "boolean" },
+      "store-file": { type: "boolean" },
+    },
     allowPositionals: true,
     strict: false,
   });
   const json = !!values.json;
   const store = (values.store as string | undefined) ?? resolveStore(args);
+  const forceFile = !!values["store-file"] || isFileOnly(args);
   const sponsor = values.sponsor as string | undefined;
 
   // Check for existing wallet
@@ -36,7 +42,7 @@ export async function onboard(args: string[]): Promise<void> {
   if (!json) console.log("🤖 Simple Wallet — Onboard\n");
   if (!json) console.log("🔑 Generating wallet locally...");
   const creds = await generateWallet();
-  saveCredentials(store, creds);
+  const { keychain } = saveCredentials(store, creds, forceFile);
 
   if (!json) {
     console.log(`   EOA: ${creds.eoa}`);
@@ -74,9 +80,11 @@ export async function onboard(args: string[]): Promise<void> {
     if (!json) console.log(`⚠️  Registration/funding unavailable: ${fundError}`);
   }
 
-  succeed(json, { existing: false, eoa: creds.eoa, smartAccount: creds.smartAccount, store, funded, fundError });
+  const mode = storageMode(store);
+  succeed(json, { existing: false, eoa: creds.eoa, smartAccount: creds.smartAccount, store, storage: mode, funded, fundError });
 
   console.log(`\n   Store: ${store}`);
-  console.log(`🔑 Private key stored locally (never sent to any server).`);
+  console.log(`🔑 Private key: ${keychain ? `OS keychain (${mode})` : "wallet.json (0600)"}`);
+  if (!keychain && !forceFile) console.log(`   ⚠️  Keychain unavailable — using file fallback.`);
   console.log(`\nRun 'simple balance' to check your funds.`);
 }
