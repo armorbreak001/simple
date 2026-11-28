@@ -1,0 +1,59 @@
+name: Agent Fix
+on:
+  issues:
+    types: [labeled]
+
+jobs:
+  fix:
+    if: github.event.label.name == 'agent:fix'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run agent fix
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          ISSUE_TITLE: ${{ github.event.issue.title }}
+          ISSUE_BODY: ${{ github.event.issue.body }}
+        run: |
+          set -euo pipefail
+
+          # Create a branch for this fix
+          BRANCH="agent/fix-issue-${ISSUE_NUMBER}"
+          git checkout -b "$BRANCH"
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+
+          # Log what we're working on
+          echo "## Working on issue #${ISSUE_NUMBER}: ${ISSUE_TITLE}"
+          echo ""
+          echo "${ISSUE_BODY}"
+
+          # Run tests to establish baseline
+          echo "::group::Baseline tests"
+          npx vitest run 2>&1 || true
+          echo "::endgroup::"
+
+          # For now: comment on the issue with analysis and create a PR branch
+          # Full autonomous fix requires Claude Code CLI or similar
+          gh issue comment "$ISSUE_NUMBER" \
+            --body "🤖 Agent picked up this issue via \`agent:fix\` label. Branch: \`${BRANCH}\`
+
+          **Baseline test results:** $(npx vitest run --reporter=json 2>/dev/null | jq -r '.numPassedTests // 0') passing
+
+          _Automated analysis — a Cursor session or Claude Code CLI can complete the fix on this branch._"
+
+          # Remove the trigger label so it doesn't re-fire
+          gh issue edit "$ISSUE_NUMBER" --remove-label "agent:fix"

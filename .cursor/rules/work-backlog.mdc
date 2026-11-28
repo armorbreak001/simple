@@ -1,0 +1,54 @@
+---
+description: Issue-driven development — triage, prioritize, and work the backlog from GitHub issues
+alwaysApply: true
+---
+
+# Work the Backlog
+
+When the user says "work the backlog", "process issues", "what's next", or similar:
+
+## 1. Pull open issues
+
+```bash
+gh issue list --repo superdupersimple/simple --state open --json number,title,labels,body,createdAt --jq 'sort_by(.number) | .[]'
+```
+
+## 2. Triage by priority
+
+Work issues in this order:
+1. **security** — anything labeled `security` is P0, fix immediately
+2. **bug** — broken functionality users hit, fix before features
+3. **dx** — developer experience issues that slow velocity
+4. **enhancement** — new features and improvements
+5. **feedback** — user-reported items that need investigation
+
+Within the same priority, prefer issues that:
+- Block other issues
+- Affect the most users (extension > CLI > MCP > internal)
+- Have a clear fix path (don't get stuck on ambiguous items)
+
+## 3. Work each issue
+
+For each issue you pick up:
+1. Read the full issue body — understand the problem, reproduction, and any suggested fix
+2. Announce which issue you're working: "Starting #N: <title>"
+3. Make the fix — follow project conventions (tests, lowercase addresses, etc.)
+4. Run `npx vitest run` — all tests must pass
+5. Commit with issue ref: `fix: description (#N)`
+6. If it touches a worker: `cd workers/<name> && npx wrangler deploy`
+7. Close the issue with proof: test output, curl verification, or screenshot
+
+## 4. Report progress
+
+After each issue, briefly report:
+- What was fixed
+- What was deployed
+- What's next in the backlog
+
+## Rules
+
+- **Don't skip triage.** Always check all open issues before diving in — context matters.
+- **One issue at a time.** Finish and close before moving to the next.
+- **If stuck for more than 10 minutes, ask the user.** Don't spin.
+- **If a fix creates a new finding, file a new issue** per the feedback-to-github rule.
+- **Never close without proof.** A passing test, a working curl, or a screenshot.
