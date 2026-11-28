@@ -149,4 +149,21 @@ export default defineUnlistedScript(() => {
 
   window.addEventListener("eip6963:requestProvider", announceProvider);
   announceProvider();
+
+  // ── Legacy detection: window.ethereum + window.simpleWallet ──
+  // Analytics and older dApps check window.ethereum for wallet presence.
+  // Only claim window.ethereum if no other wallet (MetaMask, etc.) has set it.
+  // Always expose window.simpleWallet for direct detection.
+  (window as Record<string, unknown>).simpleWallet = provider;
+
+  if (typeof (window as Record<string, unknown>).ethereum === "undefined") {
+    (window as Record<string, unknown>).ethereum = provider;
+  } else {
+    // Another wallet claimed window.ethereum — register in its providers array
+    // (EIP-5749 / MetaMask multi-provider pattern)
+    const existing = (window as Record<string, unknown>).ethereum as Record<string, unknown>;
+    if (Array.isArray(existing.providers)) {
+      (existing.providers as unknown[]).push(provider);
+    }
+  }
 });
