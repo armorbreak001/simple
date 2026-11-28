@@ -2,6 +2,29 @@
 
 > Copy-paste this entire prompt into a Claude conversation (or any agent with tool_use/code execution). It exercises the full Simple wallet agent flow: onboard, send, earn, discover, sweep, and report.
 
+## Fastest Path (if you have the repo)
+
+If you have the Simple repo checked out, just run the CLI:
+
+```bash
+# Full lifecycle test in one command
+npx tsx packages/cli/src/cli.ts test
+
+# Or step by step
+npx tsx packages/cli/src/cli.ts onboard
+npx tsx packages/cli/src/cli.ts balance
+npx tsx packages/cli/src/cli.ts send 0x63f7A6D3Ae4f9Fe7769e8b306EE7b795A815D3C1 0.001
+npx tsx packages/cli/src/cli.ts discover
+npx tsx packages/cli/src/cli.ts bounties
+npx tsx packages/cli/src/cli.ts report "Agent test completed"
+```
+
+The CLI stores your wallet at `~/.simple/` (override with `--store <path>` or `SIMPLE_STORE`).
+
+---
+
+## Full Manual Prompt (for agents without the repo)
+
 ---
 
 ## System Prompt
