@@ -40,7 +40,7 @@ export default defineConfig({
       },
     },
     content_security_policy: {
-      extension_pages: "script-src 'self'; object-src 'none'; connect-src 'self' https://analytics.brale.com;",
+      extension_pages: "script-src 'self'; object-src 'none'; connect-src 'self' https://relay.superdupersimple.com https://directory.superdupersimple.com https://api.superdupersimple.com https://rpc.radiustech.xyz https://mainnet.base.org https://analytics.brale.com;",
     },
     web_accessible_resources: [
       {
