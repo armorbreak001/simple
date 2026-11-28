@@ -1,3 +1,11 @@
 name = "simple-site"
-pages_build_output_dir = "./public"
+main = "src/index.ts"
 compatibility_date = "2024-11-01"
+account_id = "90767927c36d981d6a41d3e17140dd55"
+
+routes = [
+  { pattern = "superdupersimple.com", custom_domain = true }
+]
+
+[assets]
+directory = "./public"
