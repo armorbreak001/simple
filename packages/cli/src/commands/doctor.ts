@@ -65,13 +65,14 @@ export async function doctor(args: string[]): Promise<void> {
     checks.push({ name: "RPC", ok: false, detail: (e as Error).message.slice(0, 50), ms: Date.now() - t0 });
   }
 
-  // 3. Relay auth
+  // 3. Relay reachable (unsigned — expects 401 "Missing auth headers" to confirm it's up)
+  // Note: RELAY_URL already includes /rpc/radius
   t0 = Date.now();
   try {
     const res = await fetch(RELAY_URL, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_chainId", params: [] }),
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_supportedEntryPoints", params: [] }),
     });
     const body = (await res.json()) as { error?: { message: string }; result?: string };
     if (body.error?.message === "Missing auth headers") {
@@ -86,18 +87,20 @@ export async function doctor(args: string[]): Promise<void> {
   }
 
   // 4. Relay signed auth (if wallet exists)
+  // Uses eth_supportedEntryPoints — an allowed relay method — to verify signed auth works.
   if (creds) {
     t0 = Date.now();
     try {
       const { createSignedFetch } = await import("@simple/agent");
       const signedFetch = createSignedFetch(RELAY_URL, creds.privateKey, creds.eoa);
+      // RELAY_URL already includes /rpc/radius — use it directly
       const res = await signedFetch(RELAY_URL, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_chainId", params: [] }),
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_supportedEntryPoints", params: [] }),
       });
-      const body = (await res.json()) as { result?: string; error?: { message: string } };
-      if (body.result) {
+      const body = (await res.json()) as { result?: string[]; error?: { message: string } };
+      if (body.result?.length) {
         checks.push({ name: "Relay Auth", ok: true, detail: "Signed request accepted", ms: Date.now() - t0 });
       } else {
         checks.push({ name: "Relay Auth", ok: false, detail: body.error?.message ?? "rejected", ms: Date.now() - t0 });
@@ -148,6 +151,7 @@ export async function doctor(args: string[]): Promise<void> {
     try {
       const { createSignedFetch } = await import("@simple/agent");
       const signedFetch = createSignedFetch(RELAY_URL, creds.privateKey, creds.eoa);
+      // RELAY_URL already includes /rpc/radius — use it directly
       const res = await signedFetch(RELAY_URL, {
         method: "POST",
         headers: { "Content-Type": "application/json" },

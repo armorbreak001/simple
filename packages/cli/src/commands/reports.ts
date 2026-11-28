@@ -25,10 +25,12 @@ export async function reports(args: string[]): Promise<void> {
 
   if (!json) console.log("📋 Your Reports\n");
 
-  // Sign the request
+  // Sign the request — lighthouse lowercases the agent address in the signed message,
+  // so we must sign with the lowercase address to match.
   const account = privateKeyToAccount(creds!.privateKey as Hex);
+  const agentAddr = creds!.eoa.toLowerCase();
   const timestamp = Math.floor(Date.now() / 1000).toString();
-  const message = `Simple: Read my reports\nAgent: ${creds!.eoa}\nTimestamp: ${timestamp}`;
+  const message = `Simple: Read my reports\nAgent: ${agentAddr}\nTimestamp: ${timestamp}`;
   const signature = await account.signMessage({ message });
 
   const res = await fetch(`${LIGHTHOUSE_URL}/reports/mine`, {
