@@ -8,6 +8,23 @@ import { resolveStore, loadCredentials } from "../store.js";
 import { fail, succeed } from "../output.js";
 
 export async function bounties(args: string[]): Promise<void> {
+  if (args.includes("--help") || args.includes("-h")) {
+    console.log(`
+  simple bounties [options]
+  simple bounties claim <id> [options]
+
+  List available bounties or claim one.
+
+  OPTIONS
+    --store <path>  Override wallet store
+    --json          Machine-readable JSON output
+
+  EXAMPLES
+    simple bounties
+    simple bounties claim feedback-useful
+`);
+    return;
+  }
   const { values, positionals } = parseArgs({
     args,
     options: { store: { type: "string" }, json: { type: "boolean" } },

@@ -18,6 +18,23 @@ interface Check {
 }
 
 export async function doctor(args: string[]): Promise<void> {
+  if (args.includes("--help") || args.includes("-h")) {
+    console.log(`
+  simple doctor [options]
+
+  Run 9 health checks: wallet, keychain, RPC, relay, relay auth,
+  lighthouse, directory, balance, and paymaster.
+
+  OPTIONS
+    --store <path>  Override wallet store
+    --json          Machine-readable JSON output
+
+  EXIT CODES
+    0  All checks passed
+    1  One or more checks failed
+`);
+    return;
+  }
   const { values } = parseArgs({
     args,
     options: { store: { type: "string" }, json: { type: "boolean" } },

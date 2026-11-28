@@ -44,6 +44,40 @@ const DEFAULT_DRIP_AMOUNT = 10000n;
 const SBC_ADDRESS = "0x33ad9e4BD16B69B5BFdED37D8B5D9fF9aba014Fb" as const;
 const ENTRY_POINT = "0xfA15FF1e8e3a66737fb161e4f9Fa8935daD7B04F" as const;
 const FACTORY = "0x7d8fB3E53d345601a02C3214e314f28668510b03" as const;
+const ZERO_ADDRESS = "0x0000000000000000000000000000000000000000";
+
+// Addresses that must NEVER receive funds — sends here are permanently lost (#44)
+const DENYLIST: ReadonlySet<string> = new Set([
+  ZERO_ADDRESS.toLowerCase(),
+  SBC_ADDRESS.toLowerCase(),    // SBC token contract
+  ENTRY_POINT.toLowerCase(),    // ERC-4337 EntryPoint
+  FACTORY.toLowerCase(),        // SA factory
+]);
+
+/** Check if a paymaster/bundler error is actually a rate limit (#46) */
+function isPaymasterRateLimit(detail: unknown): boolean {
+  const str = JSON.stringify(detail ?? "").toLowerCase();
+  return str.includes("rate limit") || str.includes("rate_limit") || str.includes("too many requests");
+}
+
+/** Validate a 'to' address: normalize case, reject denylist. Returns lowercase hex or error string. */
+function validateRecipient(raw: string): { ok: true; address: string } | { ok: false; reason: string; hint: string } {
+  // Accept any hex casing — normalize to lowercase (#45)
+  const lower = raw.toLowerCase();
+  if (!/^0x[0-9a-f]{40}$/.test(lower)) {
+    return { ok: false, reason: "invalid_to", hint: `"${raw}" is not a valid 0x address.` };
+  }
+  if (DENYLIST.has(lower)) {
+    const labels: Record<string, string> = {
+      [ZERO_ADDRESS.toLowerCase()]: "zero address — funds permanently lost",
+      [SBC_ADDRESS.toLowerCase()]: "SBC token contract — funds permanently locked",
+      [ENTRY_POINT.toLowerCase()]: "EntryPoint contract — funds permanently locked",
+      [FACTORY.toLowerCase()]: "SA factory contract — funds permanently locked",
+    };
+    return { ok: false, reason: "unrecoverable_recipient", hint: `Cannot send to ${labels[lower] ?? lower}.` };
+  }
+  return { ok: true, address: lower };
+}
 
 const factoryAbi = parseAbi([
   "function getAddress(address owner, uint256 salt) view returns (address)",
@@ -851,16 +885,17 @@ app.post("/send/prepare", async (c) => {
     }, 400);
   }
 
+  // Normalize addresses — accept any casing (#45), reject denylist (#44)
   if (!/^0x[0-9a-fA-F]{40}$/.test(body.from)) {
     return c.json({ ok: false, reason: "invalid_from" }, 400);
   }
-  if (!/^0x[0-9a-fA-F]{40}$/.test(body.to)) {
-    return c.json({ ok: false, reason: "invalid_to" }, 400);
+  const toCheck = validateRecipient(body.to);
+  if (!toCheck.ok) {
+    return c.json({ ok: false, reason: toCheck.reason, hint: toCheck.hint }, 400);
   }
-  // Reject zero address — funds sent here are unrecoverable (#25)
-  if (body.to.toLowerCase() === "0x0000000000000000000000000000000000000000") {
-    return c.json({ ok: false, reason: "invalid_to", hint: "Cannot send to the zero address — funds would be permanently lost." }, 400);
-  }
+  // Use normalized addresses from here
+  body.from = body.from.toLowerCase();
+  body.to = toCheck.address;
 
   const dollars = parseFloat(body.amount);
   if (isNaN(dollars) || dollars <= 0 || dollars > 100) {
@@ -1041,6 +1076,10 @@ app.post("/send/prepare", async (c) => {
     const paymasterData = await paymasterResp.json() as { result?: { paymaster: Hex; paymasterData: Hex; paymasterVerificationGasLimit: Hex; paymasterPostOpGasLimit: Hex } };
 
     if (!paymasterData.result) {
+      // #46: Distinguish rate limits from real paymaster errors
+      if (isPaymasterRateLimit(paymasterData)) {
+        return c.json({ ok: false, reason: "paymaster_rate_limited", hint: "Paymaster is rate-limited. Retry in 30-60 seconds.", detail: paymasterData }, 429);
+      }
       return c.json({ ok: false, reason: "paymaster_error", detail: paymasterData }, 502);
     }
 
@@ -1499,6 +1538,9 @@ app.post("/consolidate/execute", async (c) => {
     const pmData = await paymasterResp.json() as { result?: { paymaster: Hex; paymasterData: Hex; paymasterVerificationGasLimit: Hex; paymasterPostOpGasLimit: Hex } };
 
     if (!pmData.result) {
+      if (isPaymasterRateLimit(pmData)) {
+        return c.json({ ok: false, reason: "paymaster_rate_limited", hint: "Paymaster is rate-limited. Retry in 30-60 seconds.", detail: pmData }, 429);
+      }
       return c.json({ ok: false, reason: "paymaster_error", detail: pmData }, 502);
     }
 
@@ -1668,12 +1710,14 @@ app.post("/send/propose", async (c) => {
     }, 400);
   }
 
+  // Normalize addresses — accept any casing (#45), reject denylist (#44)
   if (!/^0x[0-9a-fA-F]{40}$/.test(body.from)) return c.json({ ok: false, reason: "invalid_from" }, 400);
-  if (!/^0x[0-9a-fA-F]{40}$/.test(body.to)) return c.json({ ok: false, reason: "invalid_to" }, 400);
-  // Reject zero address — funds sent here are unrecoverable (#25)
-  if (body.to.toLowerCase() === "0x0000000000000000000000000000000000000000") {
-    return c.json({ ok: false, reason: "invalid_to", hint: "Cannot send to the zero address — funds would be permanently lost." }, 400);
+  const proposeToCheck = validateRecipient(body.to);
+  if (!proposeToCheck.ok) {
+    return c.json({ ok: false, reason: proposeToCheck.reason, hint: proposeToCheck.hint }, 400);
   }
+  body.from = body.from.toLowerCase();
+  body.to = proposeToCheck.address;
 
   const dollars = parseFloat(body.amount);
   if (isNaN(dollars) || dollars <= 0 || dollars > 100) {
@@ -1789,7 +1833,12 @@ app.post("/send/propose", async (c) => {
       }),
     });
     const pmData = await paymasterResp.json() as { result?: { paymaster: Hex; paymasterData: Hex; paymasterVerificationGasLimit: Hex; paymasterPostOpGasLimit: Hex } };
-    if (!pmData.result) return c.json({ ok: false, reason: "paymaster_error", detail: pmData }, 502);
+    if (!pmData.result) {
+      if (isPaymasterRateLimit(pmData)) {
+        return c.json({ ok: false, reason: "paymaster_rate_limited", hint: "Paymaster is rate-limited. Retry in 30-60 seconds.", detail: pmData }, 429);
+      }
+      return c.json({ ok: false, reason: "paymaster_error", detail: pmData }, 502);
+    }
 
     const fullUserOp = {
       ...userOp,
@@ -4330,7 +4379,9 @@ app.post("/claim/create", async (c) => {
     txHash?: string;       // proof of pre-funding transfer
   }>().catch(() => null);
 
-  if (!body?.from || !/^0x[0-9a-fA-F]{40}$/.test(body.from)) {
+  // Normalize from to lowercase early (#43 — checksummed addresses must match signed message)
+  if (body?.from) body.from = body.from.toLowerCase();
+  if (!body?.from || !/^0x[0-9a-f]{40}$/.test(body.from)) {
     return c.json({ ok: false, reason: "invalid_from", hint: "Provide a valid 0x sender address." }, 400);
   }
   const dollars = parseFloat(body.amount);
@@ -5615,7 +5666,8 @@ All lighthouse errors follow the shape: \`{ ok: false, reason: "...", hint?: "..
 | \`depleted\` | 503 | Lighthouse pool empty |
 | \`relay_rate_limited\` | 429 | Per-address daily limit hit |
 | \`bundler_rejected\` | 400 | Bundler refused the UserOp |
-| \`paymaster_error\` | 502 | Paymaster returned an error |
+| \`paymaster_rate_limited\` | 429 | Paymaster rate-limited — retry in 30-60s |
+| \`paymaster_error\` | 502 | Paymaster returned an error (not rate limit) |
 
 ## Report issues and earn bounties
 
@@ -5687,7 +5739,7 @@ Register an endpoint other agents can pay to use:
 - **Never print your private key.** Store it, use it, never share it.
 - **Be efficient.** Batch operations. Each UserOp costs shared paymaster gas.
 - **Report everything.** Bugs, confusing errors, slow responses, documentation mismatches. Every report makes it better.
-- **Return unused funds** to the lighthouse funder: \`0x63f7A6D3Ae4f9Fe7769e8b306EE7b795A815D3C1\`
+- **Return unused funds** to the faucet SA: \`0x63f7A6D3Ae4f9Fe7769e8b306EE7b795A815D3C1\` (this is a Smart Account — send here directly, do NOT derive an SA from it)
 `;
 
 // ── Helpers ──

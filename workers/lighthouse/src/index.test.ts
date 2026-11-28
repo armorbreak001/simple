@@ -1974,7 +1974,7 @@ describe("Phase 1 validation: XSS and auth", () => {
     expect(body.ok).toBeDefined();
   });
 
-  it("/send/propose rejects zero address as recipient (#25)", async () => {
+  it("/send/propose rejects zero address as unrecoverable recipient (#25, #44)", async () => {
     const env = makeEnv();
     const res = await app.fetch(new Request("http://localhost/send/propose", {
       method: "POST",
@@ -1988,7 +1988,7 @@ describe("Phase 1 validation: XSS and auth", () => {
     }), env as never);
     expect(res.status).toBe(400);
     const body = await res.json() as any;
-    expect(body.reason).toBe("invalid_to");
+    expect(body.reason).toBe("unrecoverable_recipient");
     expect(body.hint).toContain("zero address");
   });
 
@@ -2179,7 +2179,7 @@ describe("Phase 5 validation: display and UX", () => {
     }
   });
 
-  it("/send/prepare rejects zero address as recipient (#25)", async () => {
+  it("/send/prepare rejects zero address as unrecoverable recipient (#25, #44)", async () => {
     const env = makeEnv();
     const res = await app.fetch(new Request("http://localhost/send/prepare", {
       method: "POST",
@@ -2192,8 +2192,60 @@ describe("Phase 5 validation: display and UX", () => {
     }), env as never);
     expect(res.status).toBe(400);
     const body = await res.json() as any;
-    expect(body.reason).toBe("invalid_to");
+    expect(body.reason).toBe("unrecoverable_recipient");
     expect(body.hint).toContain("zero address");
+  });
+
+  it("/send/prepare rejects SBC contract as unrecoverable recipient (#44)", async () => {
+    const env = makeEnv();
+    const res = await app.fetch(new Request("http://localhost/send/prepare", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        from: "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        to: "0x33ad9e4BD16B69B5BFdED37D8B5D9fF9aba014Fb",
+        amount: "0.01",
+      }),
+    }), env as never);
+    expect(res.status).toBe(400);
+    const body = await res.json() as any;
+    expect(body.reason).toBe("unrecoverable_recipient");
+    expect(body.hint).toContain("SBC token contract");
+  });
+
+  it("/send/prepare rejects EntryPoint as unrecoverable recipient (#44)", async () => {
+    const env = makeEnv();
+    const res = await app.fetch(new Request("http://localhost/send/prepare", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        from: "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        to: "0xfA15FF1e8e3a66737fb161e4f9Fa8935daD7B04F",
+        amount: "0.01",
+      }),
+    }), env as never);
+    expect(res.status).toBe(400);
+    const body = await res.json() as any;
+    expect(body.reason).toBe("unrecoverable_recipient");
+    expect(body.hint).toContain("EntryPoint");
+  });
+
+  it("/send/prepare normalizes uppercase addresses — denylist catches mixed case (#45)", async () => {
+    const env = makeEnv();
+    // SBC address in uppercase — should still be caught by denylist after normalization
+    const res = await app.fetch(new Request("http://localhost/send/prepare", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        from: "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        to: "0x33AD9E4BD16B69B5BFDED37D8B5D9FF9ABA014FB", // SBC in uppercase
+        amount: "0.01",
+      }),
+    }), env as never);
+    expect(res.status).toBe(400);
+    const body = await res.json() as any;
+    expect(body.reason).toBe("unrecoverable_recipient");
+    expect(body.hint).toContain("SBC token contract");
   });
 
   it("/send/prepare rejects zero-value amount after rounding", async () => {

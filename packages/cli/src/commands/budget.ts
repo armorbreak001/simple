@@ -10,6 +10,26 @@ import { resolveStore, loadCredentials } from "../store.js";
 import { fail, succeed } from "../output.js";
 
 export async function budget(args: string[]): Promise<void> {
+  if (args.includes("--help") || args.includes("-h")) {
+    console.log(`
+  simple budget request <amount> [options]
+  simple budget status <requestId> [options]
+
+  Request a spending budget from a sponsor.
+
+  OPTIONS
+    --purpose "..."    Reason for the budget request
+    --sponsor <addr>   Sponsor address
+    --hours <n>        Budget duration in hours
+    --store <path>     Override wallet store
+    --json             Machine-readable JSON output
+
+  EXAMPLES
+    simple budget request 5.00 --purpose "API testing" --sponsor 0x1234...
+    simple budget status abc123
+`);
+    return;
+  }
   const { values, positionals } = parseArgs({
     args,
     options: {

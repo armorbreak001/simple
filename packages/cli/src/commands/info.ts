@@ -7,6 +7,18 @@ import { resolveStore, walletExists, storageMode } from "../store.js";
 import { succeed } from "../output.js";
 
 export async function info(args: string[]): Promise<void> {
+  if (args.includes("--help") || args.includes("-h")) {
+    console.log(`
+  simple info [options]
+
+  Show wallet addresses, store path, chain, and all service URLs.
+
+  OPTIONS
+    --store <path>  Override wallet store
+    --json          Machine-readable JSON output
+`);
+    return;
+  }
   const { values } = parseArgs({
     args,
     options: { store: { type: "string" }, json: { type: "boolean" } },

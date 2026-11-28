@@ -6,6 +6,21 @@ import { LIGHTHOUSE_URL, DIRECTORY_URL } from "@simple/agent";
 import { succeed } from "../output.js";
 
 export async function discover(args: string[]): Promise<void> {
+  if (args.includes("--help") || args.includes("-h")) {
+    console.log(`
+  simple discover [options]
+
+  Explore the network: faucet pool, bounties, peers, and services.
+
+  OPTIONS
+    --json  Machine-readable JSON output
+
+  EXAMPLES
+    simple discover
+    simple discover --json
+`);
+    return;
+  }
   const { values } = parseArgs({
     args,
     options: { json: { type: "boolean" } },

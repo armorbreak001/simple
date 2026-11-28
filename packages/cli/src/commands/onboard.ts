@@ -10,6 +10,25 @@ import { resolveStore, saveCredentials, walletExists, isFileOnly, storageMode } 
 import { succeed } from "../output.js";
 
 export async function onboard(args: string[]): Promise<void> {
+  if (args.includes("--help") || args.includes("-h")) {
+    console.log(`
+  simple onboard [options]
+
+  Generate a local wallet and get funded from the faucet.
+
+  OPTIONS
+    --sponsor <addr>  Sponsor address (parent-funded onboarding)
+    --store <path>    Override wallet store
+    --store-file      Force file storage (skip OS keychain)
+    --json            Machine-readable JSON output
+
+  EXAMPLES
+    simple onboard
+    simple onboard --sponsor 0x1234...abcd
+    simple onboard --store /tmp/my-agent --store-file
+`);
+    return;
+  }
   const { values } = parseArgs({
     args,
     options: {

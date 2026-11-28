@@ -7,6 +7,19 @@ import { resolveStore, loadCredentials } from "../store.js";
 import { fail, succeed } from "../output.js";
 
 export async function register(args: string[]): Promise<void> {
+  if (args.includes("--help") || args.includes("-h")) {
+    console.log(`
+  simple register [options]
+
+  Register a parent-funded wallet with the lighthouse.
+
+  OPTIONS
+    --address <addr>  Address to register (default: your wallet EOA)
+    --store <path>    Override wallet store
+    --json            Machine-readable JSON output
+`);
+    return;
+  }
   const { values } = parseArgs({
     args,
     options: {

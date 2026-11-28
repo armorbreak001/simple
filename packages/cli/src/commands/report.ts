@@ -7,6 +7,26 @@ import { resolveStore, loadCredentials } from "../store.js";
 import { fail, succeed } from "../output.js";
 
 export async function report(args: string[]): Promise<void> {
+  if (args.includes("--help") || args.includes("-h")) {
+    console.log(`
+  simple report <message> [options]
+
+  Submit feedback, bug reports, or metrics to the lighthouse.
+
+  ARGUMENTS
+    <message>  Your feedback (can be multiple words)
+
+  OPTIONS
+    --type <type>   Report type: suggestion, error, or metric (default: suggestion)
+    --store <path>  Override wallet store
+    --json          Machine-readable JSON output
+
+  EXAMPLES
+    simple report "Send command is slow"
+    simple report "Balance shows wrong amount" --type error
+`);
+    return;
+  }
   const { values, positionals } = parseArgs({
     args,
     options: {

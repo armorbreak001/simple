@@ -7,6 +7,26 @@ import { resolveStore, loadCredentials } from "../store.js";
 import { fail, succeed } from "../output.js";
 
 export async function fund(args: string[]): Promise<void> {
+  if (args.includes("--help") || args.includes("-h")) {
+    console.log(`
+  simple fund <addr1> [addr2 ...] <amount> [options]
+
+  Batch fund child agent wallets from your SA.
+
+  ARGUMENTS
+    <addr>    One or more recipient EOA addresses
+    <amount>  Dollar amount per recipient
+
+  OPTIONS
+    --store <path>  Override wallet store
+    --json          Machine-readable JSON output
+
+  EXAMPLES
+    simple fund 0xabc...123 0.05
+    simple fund 0xabc...123 0xdef...456 0.03 --json
+`);
+    return;
+  }
   const { values, positionals } = parseArgs({
     args,
     options: { store: { type: "string" }, json: { type: "boolean" } },

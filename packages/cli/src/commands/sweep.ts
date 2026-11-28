@@ -12,6 +12,23 @@ import { fail, succeed } from "../output.js";
 import type { Hex } from "viem";
 
 export async function sweep(args: string[]): Promise<void> {
+  if (args.includes("--help") || args.includes("-h")) {
+    console.log(`
+  simple sweep [options]
+
+  Move EOA balance → SA (gasless). Uses the lighthouse 3-step flow,
+  falls back to SDK EIP-3009 on paymaster error.
+
+  OPTIONS
+    --store <path>  Override wallet store
+    --json          Machine-readable JSON output
+
+  EXAMPLES
+    simple sweep
+    simple sweep --json
+`);
+    return;
+  }
   const { values } = parseArgs({
     args,
     options: { store: { type: "string" }, json: { type: "boolean" } },

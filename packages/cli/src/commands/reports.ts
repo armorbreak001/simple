@@ -12,6 +12,18 @@ import { fail, succeed } from "../output.js";
 import type { Hex } from "viem";
 
 export async function reports(args: string[]): Promise<void> {
+  if (args.includes("--help") || args.includes("-h")) {
+    console.log(`
+  simple reports [options]
+
+  View your submitted reports from the lighthouse (signed auth).
+
+  OPTIONS
+    --store <path>  Override wallet store
+    --json          Machine-readable JSON output
+`);
+    return;
+  }
   const { values } = parseArgs({
     args,
     options: { store: { type: "string" }, json: { type: "boolean" } },

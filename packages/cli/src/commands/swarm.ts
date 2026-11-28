@@ -35,6 +35,19 @@ function loadChildren(store: string): AgentCredentials[] {
 }
 
 export async function swarm(args: string[]): Promise<void> {
+  if (args.includes("--help") || args.includes("-h")) {
+    console.log(`
+  simple swarm spawn <n> --each <amount>  Generate + fund n child agents
+  simple swarm drain                      Sweep all children → parent
+  simple swarm list                       List children and balances
+
+  OPTIONS
+    --each <amount>  Dollar amount per child (spawn only)
+    --store <path>   Override wallet store
+    --json           Machine-readable JSON output
+`);
+    return;
+  }
   const { values, positionals } = parseArgs({
     args,
     options: {
