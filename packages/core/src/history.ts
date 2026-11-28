@@ -221,6 +221,7 @@ export async function getActivity(
   radiusAddress: Hex,
   baseAddress?: Hex,
   previousActivity?: ActivityItem[],
+  radiusEoaAddress?: Hex,
 ): Promise<ActivityItem[]> {
   const all = new Map<string, ActivityItem>();
 
@@ -232,9 +233,16 @@ export async function getActivity(
   }
 
   // 2. Scan on-chain logs (Radius — last ~16 min)
-  const onChainItems = await scanRadiusLogs(radiusAddress);
-  for (const item of onChainItems) {
-    all.set(item.id, item);
+  // Scan both the SA and EOA — sends via directory land on the EOA
+  const scanPromises: Promise<ActivityItem[]>[] = [scanRadiusLogs(radiusAddress)];
+  if (radiusEoaAddress && radiusEoaAddress.toLowerCase() !== radiusAddress.toLowerCase()) {
+    scanPromises.push(scanRadiusLogs(radiusEoaAddress));
+  }
+  const scanResults = await Promise.all(scanPromises);
+  for (const items of scanResults) {
+    for (const item of items) {
+      all.set(item.id, item);
+    }
   }
 
   // 3. Brale API (historical — Radius + Base)
@@ -250,6 +258,11 @@ export async function getActivity(
     for (const item of braleBase) all.set(item.id, item);
   }
 
+  // Build set of own addresses to hide internal consolidation transfers
+  const ownAddresses = new Set<string>();
+  ownAddresses.add(radiusAddress.toLowerCase());
+  if (radiusEoaAddress) ownAddresses.add(radiusEoaAddress.toLowerCase());
+
   // Filter and relabel settlement plumbing
   const visible: ActivityItem[] = [];
   for (const item of all.values()) {
@@ -260,6 +273,9 @@ export async function getActivity(
 
     // Hide sends to infrastructure (escrow, settlement contracts)
     if (item.type === "send" && INFRA_ADDRESSES.has(cp)) continue;
+
+    // Hide internal consolidation (EOA→SA or SA→EOA transfers to self)
+    if (ownAddresses.has(cp)) continue;
 
     // Relabel solver fills as "Deposit" (settlement arrived)
     if (item.type === "receive" && cp === SOLVER_ADDRESS) {

@@ -657,6 +657,7 @@ async function pollActivity() {
       addresses.radius,
       addresses.eoa,
       cachedActivity ?? [],
+      addresses.eoa,
     );
     // Check for new receives the user hasn't seen
     const prevIds = new Set((cachedActivity ?? []).map((i: { id: string }) => i.id));
