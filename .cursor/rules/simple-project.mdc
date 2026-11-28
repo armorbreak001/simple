@@ -1,0 +1,32 @@
+---
+description: Simple Wallet project conventions — architecture, testing, deploy workflow
+alwaysApply: true
+---
+
+# Simple Wallet Project
+
+Gasless dollar wallets for AI agents on Radius (chain 723487). Monorepo with CLI, SDK, Cloudflare Workers, and browser extension.
+
+## Architecture
+- `packages/cli/` — CLI commands (`simple <cmd>`)
+- `packages/core/` — SDK (sendSbc, balance, deriveSmartAccount)
+- `workers/lighthouse/` — Main backend (5900+ lines, faucet, send, reports, paylinks, grants)
+- `workers/mcp/` — MCP server for AI agents
+- `workers/directory/` — Username registry
+- `workers/relay/` — ERC-4337 bundler/paymaster proxy
+
+## Workflow
+1. Make changes, write tests
+2. `npx vitest run` — must pass (369+ tests)
+3. Commit with issue refs: `fix: description (#N)`
+4. `git push`
+5. Deploy: `cd workers/<name> && npx wrangler deploy`
+6. Run inter-deploy tests: `docs/inter-deploy-test.md`
+
+## Conventions
+- Every finding → GitHub issue (`superduperdot/simple`)
+- All CLI commands must have `--help`/`-h` guards
+- Server addresses normalized to lowercase before processing
+- Denylist blocks sends to SBC, EntryPoint, factory, zero address
+- Never hardcode keys — use env vars or wrangler secrets
+- SECURITY-DISCLOSURE.md stays gitignored
