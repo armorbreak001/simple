@@ -339,7 +339,7 @@ async function handleCreateWallet(password: string) {
     });
 
     await chrome.storage.session.set({ aesKey: aesKeyExported, tempMnemonic: mnemonic });
-    setSignedFetchConfig(buildSignedFetchConfig(keys.evmPrivateKeyHex, addresses.radius));
+    setSignedFetchConfig(buildSignedFetchConfig(keys.evmPrivateKeyHex, addresses.eoa));
     resetAutoLockTimer();
 
     pollBalance();
@@ -404,7 +404,7 @@ async function handleImportWallet(mnemonic: string, password: string) {
     });
 
     await chrome.storage.session.set({ aesKey: aesKeyExported });
-    setSignedFetchConfig(buildSignedFetchConfig(keys.evmPrivateKeyHex, addresses.radius));
+    setSignedFetchConfig(buildSignedFetchConfig(keys.evmPrivateKeyHex, addresses.eoa));
     resetAutoLockTimer();
 
     pollBalance();
@@ -454,8 +454,8 @@ async function handleUnlock(password: string) {
 
       // Set signed fetch config with the (now-repaired) address
       const { addresses } = await chrome.storage.local.get("addresses");
-      if (addresses?.radius) {
-        setSignedFetchConfig(buildSignedFetchConfig(keys.evmPrivateKeyHex, addresses.radius));
+      if (addresses?.eoa) {
+        setSignedFetchConfig(buildSignedFetchConfig(keys.evmPrivateKeyHex, addresses.eoa));
       }
 
       pollBalance();
