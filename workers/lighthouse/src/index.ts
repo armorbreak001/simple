@@ -5350,12 +5350,16 @@ async function getSbcBalance(address: Hex, rpcUrl: string): Promise<bigint> {
 function createSignedRelayFetch(
   relayUrl: string,
   privateKey: Hex,
-  saAddress: Hex,
+  _saAddress: Hex, // kept for call-site compatibility; NOT used for auth
   relayService?: Fetcher,
 ): typeof fetch {
   return async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const { privateKeyToAccount } = await import("viem/accounts");
     const account = privateKeyToAccount(privateKey);
+    // The relay verifies the signature via ecrecover, which recovers the EOA
+    // (the address derived from the private key). Sending the SA causes a
+    // mismatch → 401 "Invalid signature". Always use the EOA.
+    const eoaAddress = account.address;
     const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : (input as Request).url;
 
     if (!url.startsWith(relayUrl)) {
@@ -5377,7 +5381,7 @@ function createSignedRelayFetch(
     const signature = await account.signMessage({ message });
 
     const headers = new Headers(init?.headers);
-    headers.set("X-Simple-Address", saAddress);
+    headers.set("X-Simple-Address", eoaAddress);
     headers.set("X-Simple-Timestamp", timestamp);
     headers.set("X-Simple-Signature", signature);
 

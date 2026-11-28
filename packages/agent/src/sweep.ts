@@ -89,7 +89,7 @@ export async function sweepEoaToSa(
   // EIP-712 typed data for transferWithAuthorization
   const signature = await owner.signTypedData({
     domain: {
-      name: "SBC",
+      name: "Stable Coin",
       version: "1",
       chainId: BigInt(creds.chain.id),
       verifyingContract: SBC,

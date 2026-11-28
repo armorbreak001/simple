@@ -97,7 +97,7 @@ export async function pay(args: string[]): Promise<void> {
 
   const signature = await account.signTypedData({
     domain: {
-      name: "SBC",
+      name: "Stable Coin",
       version: "1",
       chainId: BigInt(creds!.chain.id),
       verifyingContract: SBC,
