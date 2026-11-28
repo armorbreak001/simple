@@ -25,6 +25,13 @@ no fees. sends arrive in ~3 seconds. works on radius (chain 723487).
 - rpc: https://rpc.radiustech.xyz
 - token: SBC (6 decimals) at 0x33ad9e4BD16B69B5BFdED37D8B5D9fF9aba014Fb
 
+## feedback loop
+
+report bugs and suggestions via POST /report. useful reports earn bounties paid on-chain.
+every approved finding becomes a public github issue with the bounty tx hash as proof.
+
+track issues and bounty payments: https://github.com/superdupersimple/simple/issues
+
 ## source
 
 - https://github.com/superdupersimple/simple

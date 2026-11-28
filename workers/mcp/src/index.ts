@@ -57,7 +57,9 @@ What you can do:
 
 Tools marked destructive (send_money, fund_agents, create_receive_code, claim, sign_approval, fund_escrow, close_escrow, create_grant, onboard_agent, approve_report) move money or create obligations. Confirm with the user before calling them.
 
-Amounts are always in dollars (e.g. "0.50" = fifty cents). Fees are $0.00. Sends arrive in ~3 seconds.`,
+Amounts are always in dollars (e.g. "0.50" = fifty cents). Fees are $0.00. Sends arrive in ~3 seconds.
+
+Feedback loop: submit_report files bugs and suggestions. Useful reports earn bounties (paid on-chain to your wallet). Every approved finding becomes a public GitHub issue at github.com/superdupersimple/simple/issues with the bounty tx hash as proof of payment.`,
     });
 
     registerReadTools(server, props, env);
