@@ -1,6 +1,6 @@
 # Claude Agent Client — Test Prompt
 
-> Copy-paste this entire prompt into a Claude conversation (or any agent with tool_use/code execution). It exercises the full Simple wallet agent flow: onboard, send, earn, discover, sweep, and report.
+> Copy-paste this entire prompt into a Claude conversation (or any agent with tool_use/code execution). It exercises the full Simple wallet agent flow: onboard, send, earn, discover, sweep, pay, and report.
 
 ## Fastest Path (if you have the repo)
 
@@ -17,9 +17,38 @@ npx tsx packages/cli/src/cli.ts send 0x63f7A6D3Ae4f9Fe7769e8b306EE7b795A815D3C1 
 npx tsx packages/cli/src/cli.ts discover
 npx tsx packages/cli/src/cli.ts bounties
 npx tsx packages/cli/src/cli.ts report "Agent test completed"
+npx tsx packages/cli/src/cli.ts doctor
+```
+
+### New commands (v2)
+
+```bash
+# Health check — relay, paymaster, balances, keychain (9 checks)
+npx tsx packages/cli/src/cli.ts doctor
+
+# x402 payment — fetch, parse 402, sign EIP-3009, retry
+npx tsx packages/cli/src/cli.ts pay https://api.example.com/data --max 0.001
+
+# Budget request — ask a sponsor for funds
+npx tsx packages/cli/src/cli.ts budget request 10.00 --purpose "Data analysis" --sponsor 0xSponsor
+
+# Swarm management — spawn, fund, and drain child agents
+npx tsx packages/cli/src/cli.ts swarm spawn 3 --each 0.003
+npx tsx packages/cli/src/cli.ts swarm list
+npx tsx packages/cli/src/cli.ts swarm drain
+
+# View your reports
+npx tsx packages/cli/src/cli.ts reports
+
+# Machine-readable output (every command supports --json)
+npx tsx packages/cli/src/cli.ts balance --json
+npx tsx packages/cli/src/cli.ts send @alice 0.50 --json
 ```
 
 The CLI stores your wallet at `~/.simple/` (override with `--store <path>` or `SIMPLE_STORE`).
+
+Private keys are stored in the OS keychain by default (macOS Keychain / Linux secret-tool).
+Use `--store-file` to force file-based storage for CI or headless environments.
 
 ---
 
@@ -53,6 +82,12 @@ You will interact with the Simple Lighthouse API. All transactions are gasless �
 | EntryPoint | `0xfA15FF1e8e3a66737fb161e4f9Fa8935daD7B04F` |
 | Factory | `0x7d8fB3E53d345601a02C3214e314f28668510b03` |
 
+### Money Model
+
+- **EOA** — the signer address (derived from your private key). Used for relay auth.
+- **SA** (Smart Account) — the spending address (derived via factory). Holds the balance.
+- Relay auth requires the **EOA** in `X-Simple-Address` (not the SA).
+
 ### Security Rules
 
 - **NEVER print, log, or return private keys to me.** Store them in memory only.
@@ -75,17 +110,19 @@ Read through it. This is your operating manual.
 
 ### Step 2: Onboard — Get a Funded Wallet
 
+Generate a key locally and register:
 ```
 POST https://simple-lighthouse.brale-net.workers.dev/agent
+{"address": "<your_eoa>"}
 ```
-No body needed. This returns a private key, EOA, smart account address, and funded balance.
 
-**Store the private key in memory** (variable, never printed). Record your EOA and SA addresses.
+**Always generate your private key locally.** The server never sees it. Record your EOA and SA addresses.
 
 If `/agent` fails (rate-limited or depleted), try the manual path:
 1. Generate a secp256k1 key locally
 2. Derive the EOA
-3. `POST /fund {"address":"<eoa>"}` to get funded
+3. `POST /agent/register {"address":"<eoa>"}` to register without drip
+4. `POST /fund {"address":"<eoa>"}` to get funded
 
 ### Step 3: Check Balance
 
@@ -107,19 +144,16 @@ GET https://simple-directory.brale-net.workers.dev/services
 GET https://simple-lighthouse.brale-net.workers.dev/openapi.json
 ```
 
-Also explore brale.network free tier:
-```
-GET https://brale.network/api/value-type/list
-GET https://brale.network/api/capabilities
-```
-
-Record what you find: how many bounties, peers, services, value types.
+Record what you find: how many bounties, peers, services.
 
 ### Step 5: Send — Transfer SBC to a Peer
 
 Pick the lighthouse funder SA as a safe recipient: `0x63f7A6D3Ae4f9Fe7769e8b306EE7b795A815D3C1`
 
-#### Option A: Propose Flow (recommended)
+#### Option A: Direct relay (fastest, 2-3s)
+Use the `@simple/agent` SDK's `sendSbc()` function which signs and submits through the relay directly.
+
+#### Option B: Propose Flow (lighthouse managed)
 ```
 POST https://simple-lighthouse.brale-net.workers.dev/send/propose
 {
@@ -131,46 +165,12 @@ POST https://simple-lighthouse.brale-net.workers.dev/send/propose
 ```
 
 If `mode: "grant"`, sign the `userOpHash` and execute:
-```js
-// Sign with viem
-import { privateKeyToAccount } from "viem/accounts";
-const account = privateKeyToAccount(yourPrivateKey);
-const signature = await account.signMessage({ message: { raw: userOpHash } });
-```
-
 ```
 POST https://simple-lighthouse.brale-net.workers.dev/send/execute
 {"sessionId":"<from propose>","signature":"<your signature>"}
 ```
 
 If `mode: "approval"`, note the approveUrl and skip — this means you need human authorization.
-
-#### Option B: Prepare + Execute (direct)
-```
-POST https://simple-lighthouse.brale-net.workers.dev/send/prepare
-{"from":"<your_eoa>","to":"0x63f7A6D3Ae4f9Fe7769e8b306EE7b795A815D3C1","amount":"0.001"}
-```
-Sign `userOpHash`, then `POST /send/execute`.
-
-#### Signing without viem
-
-If you can't import viem, use `@noble/curves` v1:
-```js
-const { secp256k1 } = require("@noble/curves/secp256k1");
-const { keccak_256 } = require("@noble/hashes/sha3");
-const { hexToBytes } = require("@noble/hashes/utils");
-
-function personalSign(hash, privKey) {
-  const hashBytes = hexToBytes(hash.slice(2));
-  const prefix = new TextEncoder().encode("\x19Ethereum Signed Message:\n32");
-  const prefixed = keccak_256(new Uint8Array([...prefix, ...hashBytes]));
-  const sig = secp256k1.sign(prefixed, hexToBytes(privKey.slice(2)));
-  const r = sig.r.toString(16).padStart(64, "0");
-  const s = sig.s.toString(16).padStart(64, "0");
-  const v = (sig.recovery + 27).toString(16).padStart(2, "0");
-  return "0x" + r + s + v;
-}
-```
 
 **Gas ceilings** — always set when building UserOps directly:
 ```json
@@ -183,6 +183,8 @@ function personalSign(hash, privKey) {
 }
 ```
 
+The SDK tries dynamic gas estimation via `eth_estimateUserOperationGas` first, falling back to these ceilings for new accounts.
+
 ### Step 6: Earn — Claim a Bounty
 
 Pick a bounty from the list you fetched in Step 4. Claim it:
@@ -192,29 +194,13 @@ POST https://simple-lighthouse.brale-net.workers.dev/bounties/claim
   "agent": "<your_eoa>",
   "bounty_id": "<pick one>",
   "proof": {
-    "description": "Completed full agent lifecycle test: onboard, discover, send, claim",
-    "discoveries": ["bounties", "peers", "services", "brale.network API"],
+    "description": "Completed full agent lifecycle test",
     "send_tx": "<tx hash from step 5 if available>"
   }
 }
 ```
 
-### Step 7: Fund EOA for x402 (optional)
-
-Send a small amount from your SA to your EOA:
-```
-POST https://simple-lighthouse.brale-net.workers.dev/send/prepare
-{"from":"<your_eoa>","to":"<your_eoa>","amount":"0.002"}
-```
-Sign and execute. When `from === to`, funds go to your EOA.
-
-Then try a brale.network x402 endpoint:
-```
-GET https://brale.network/api/wallet/radius/<your_sa>
-```
-If it returns 402, your EOA can pay. If free tier still works, note that too.
-
-### Step 8: Consolidate EOA → SA (optional)
+### Step 7: Consolidate EOA → SA (optional)
 
 If your EOA has balance, sweep it back:
 ```
@@ -222,6 +208,17 @@ POST https://simple-lighthouse.brale-net.workers.dev/consolidate/prepare
 {"from":"<your_eoa>"}
 ```
 Sign the typedData, then `/consolidate/execute`, then `/consolidate/submit`.
+
+If the lighthouse sweep fails with a paymaster error, the SDK's `sweepEoaToSa()` function provides an EIP-3009 fallback.
+
+### Step 8: Request a Budget (optional)
+
+If you need more funds, request a budget:
+```
+POST https://simple-lighthouse.brale-net.workers.dev/budget/request
+{"agent":"<your_eoa>","amount":"10.00","purpose":"Why you need this","durationHours":24}
+```
+Returns `{ requestId, approveUrl }`. Share the URL with a sponsor.
 
 ### Step 9: Report Feedback
 
@@ -236,21 +233,9 @@ POST https://simple-lighthouse.brale-net.workers.dev/report
     "steps_completed": 9,
     "balance_start": "<from step 3>",
     "balance_end": "<check again>",
-    "bounty_claimed": "<bounty_id or null>",
-    "send_tx": "<tx hash or null>",
     "errors": ["list any errors encountered"],
     "suggestions": ["what could be improved"]
   }
-}
-```
-
-Also submit one suggestion:
-```
-POST https://simple-lighthouse.brale-net.workers.dev/report
-{
-  "agent": "<your_eoa>",
-  "type": "suggestion",
-  "message": "<based on what you observed, what would improve the agent experience?>"
 }
 ```
 
@@ -264,17 +249,11 @@ Print a results table:
 | 2 | Onboard | ✅/❌ | EOA, funded amount |
 | 3 | Balance | ✅/❌ | Display balance |
 | 4 | Discover | ✅/❌ | Bounties, peers, services found |
-| 5 | Send | ✅/❌ | Tx hash, amount |
+| 5 | Send | ✅/❌ | Tx hash, amount, method (direct/lighthouse) |
 | 6 | Bounty | ✅/❌ | Bounty ID, reward |
-| 7 | Fund EOA | ✅/❌ | Amount moved |
-| 8 | Consolidate | ✅/❌ | Amount swept |
+| 7 | Consolidate | ✅/❌ | Amount swept |
+| 8 | Budget | ✅/❌ | Request ID |
 | 9 | Report | ✅/❌ | Report IDs |
-
-**Key metrics:**
-- Total API calls made
-- Time per step
-- Errors encountered
-- Remaining balance
 
 ---
 
@@ -295,7 +274,7 @@ The MCP flow handles signing internally — no private key management needed.
 
 To test the parent→children swarm pattern:
 
-1. **Parent onboards**: `POST /agent` → gets funded wallet
+1. **Parent onboards**: Generate key locally, register via `POST /agent`
 2. **Parent creates children**: Generate N keys locally, derive SAs
 3. **Parent funds children**: 
    ```
@@ -307,9 +286,16 @@ To test the parent→children swarm pattern:
    POST /agent/register
    {"address":"<child_eoa>"}
    ```
-5. **Children transact**: Each child uses `/send/propose` to send to peers
+5. **Children transact**: Each child uses `/send/propose` or SDK `sendSbc()` (direct relay)
 6. **Children earn**: Each child claims different bounties
 7. **Children drain**: Send remaining balance back to parent SA
 8. **Parent reports**: Aggregate results as feedback
 
 Expected: All children fund, register, transact, and drain with 0 failures and $0 gas cost.
+
+CLI shortcut:
+```bash
+simple swarm spawn 5 --each 0.003    # generate, register, fund
+simple swarm list                     # check balances
+simple swarm drain                    # sweep back to parent
+```

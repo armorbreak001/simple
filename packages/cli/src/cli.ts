@@ -29,6 +29,7 @@ import { doctor } from "./commands/doctor.js";
 import { reports } from "./commands/reports.js";
 import { pay } from "./commands/pay.js";
 import { swarm } from "./commands/swarm.js";
+import { budget } from "./commands/budget.js";
 
 const COMMANDS: Record<string, (args: string[]) => Promise<void>> = {
   onboard,
@@ -46,6 +47,7 @@ const COMMANDS: Record<string, (args: string[]) => Promise<void>> = {
   reports,
   pay,
   swarm,
+  budget,
 };
 
 function printHelp() {
@@ -62,10 +64,12 @@ function printHelp() {
     doctor               Health check: relay, paymaster, balances
 
   TRANSACT
-    send <to> <amount>   Send SBC (address or @username)
+    send <to> <amount>   Send SBC (direct relay, lighthouse fallback)
     sweep                Move EOA balance → SA (gasless)
     fund <addr...> <amt> Batch fund child agents
     pay <url> [--max $]  x402: pay for API access
+    budget request <$>   Request a spending budget from a sponsor
+    budget status <id>   Check budget request status
 
   DISCOVER
     discover             Explore: bounties, peers, services

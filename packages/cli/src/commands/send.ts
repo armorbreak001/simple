@@ -1,8 +1,15 @@
 /**
- * simple send <to> <amount> [--desc "reason"] [--json]
+ * simple send <to> <amount> [--desc "reason"] [--direct] [--json]
+ *
+ * Default: direct relay path via SDK sendSbc() (2-3s).
+ * Falls back to lighthouse propose/execute if:
+ *   - Direct send fails (relay error, paymaster issue)
+ *   - The account needs approval (no grant / budget exceeded)
+ *
+ * --direct   Force direct relay path only (skip lighthouse fallback)
  */
 import { parseArgs } from "node:util";
-import { LIGHTHOUSE_URL, DIRECTORY_URL } from "@simple/agent";
+import { LIGHTHOUSE_URL, DIRECTORY_URL, type AgentCredentials } from "@simple/agent";
 import { privateKeyToAccount } from "viem/accounts";
 import { resolveStore, loadCredentials } from "../store.js";
 import { fail, succeed } from "../output.js";
@@ -26,40 +33,38 @@ async function resolveRecipient(to: string, json: boolean): Promise<string> {
   return data.routes[0].destination;
 }
 
-export async function send(args: string[]): Promise<void> {
-  const { values, positionals } = parseArgs({
-    args,
-    options: {
-      store: { type: "string" },
-      desc: { type: "string" },
-      json: { type: "boolean" },
-    },
-    allowPositionals: true,
-    strict: false,
-  });
-  const json = !!values.json;
-  const store = (values.store as string | undefined) ?? resolveStore(args);
-  const creds = loadCredentials(store);
-  if (!creds) fail(json, "No wallet found. Run 'simple onboard' first.");
+/** Direct relay path: SDK sendSbc() — 2-3 seconds, no lighthouse involved */
+async function sendDirect(
+  creds: AgentCredentials,
+  to: Hex,
+  amountDollars: string,
+  json: boolean,
+): Promise<{ ok: boolean; txHash?: string; userOpHash?: string; error?: string }> {
+  try {
+    const { sendSbc } = await import("@simple/agent");
+    const amountMicro = BigInt(Math.round(Number(amountDollars) * 1e6));
+    if (!json) console.log("   ⚡ Direct relay path...");
+    const result = await sendSbc(creds, to, amountMicro);
+    return { ok: result.confirmed, txHash: result.txHash, userOpHash: result.userOpHash };
+  } catch (e) {
+    return { ok: false, error: (e as Error).message };
+  }
+}
 
-  if (positionals.length < 2) fail(json, "Usage: simple send <to> <amount> [--desc \"reason\"]");
+/** Lighthouse path: propose → sign → execute — handles approval flows */
+async function sendViaLighthouse(
+  creds: AgentCredentials,
+  to: string,
+  amountStr: string,
+  description: string,
+  json: boolean,
+): Promise<{ ok: boolean; txHash?: string; mode?: string; approveUrl?: string; sessionId?: string; reason?: string }> {
+  if (!json) console.log("   🏠 Lighthouse path...");
 
-  const [rawTo, amountStr] = positionals;
-  const description = values.desc as string | undefined;
-
-  const to = await resolveRecipient(rawTo, json);
-  if (!json) console.log(`📤 Sending $${amountStr} to ${to.slice(0, 10)}...`);
-
-  // Step 1: Propose
   const proposeRes = await fetch(`${LIGHTHOUSE_URL}/send/propose`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      from: creds!.eoa,
-      to,
-      amount: amountStr,
-      description: description ?? `CLI send to ${rawTo}`,
-    }),
+    body: JSON.stringify({ from: creds.eoa, to, amount: amountStr, description }),
   });
 
   const proposal = (await proposeRes.json()) as {
@@ -67,34 +72,82 @@ export async function send(args: string[]): Promise<void> {
     approveUrl?: string; reason?: string; hint?: string;
   };
 
-  if (!proposal.ok) fail(json, proposal.reason ?? proposal.hint ?? "Propose failed");
+  if (!proposal.ok) return { ok: false, reason: proposal.reason ?? proposal.hint };
 
   if (proposal.mode === "approval") {
-    succeed(json, { mode: "approval", sessionId: proposal.sessionId, approveUrl: proposal.approveUrl });
-    console.log(`\n⏳ Requires human approval.`);
-    console.log(`   Share this URL with your sponsor:`);
-    console.log(`   ${proposal.approveUrl}`);
-    console.log(`\n   Poll: GET ${LIGHTHOUSE_URL}/approve/${proposal.sessionId}/status`);
-    return;
+    return { ok: true, mode: "approval", approveUrl: proposal.approveUrl, sessionId: proposal.sessionId };
   }
 
-  // Step 2: Sign
-  const account = privateKeyToAccount(creds!.privateKey as Hex);
+  // Sign and execute
+  const account = privateKeyToAccount(creds.privateKey as Hex);
   const signature = await account.signMessage({ message: { raw: proposal.userOpHash as Hex } });
 
-  // Step 3: Execute
   const execRes = await fetch(`${LIGHTHOUSE_URL}/send/execute`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ sessionId: proposal.sessionId, signature }),
   });
 
-  const result = (await execRes.json()) as { ok: boolean; txHash?: string; explorer?: string; reason?: string };
+  const result = (await execRes.json()) as { ok: boolean; txHash?: string; reason?: string };
+  return { ok: result.ok, txHash: result.txHash, reason: result.reason };
+}
 
-  if (!result.ok) fail(json, result.reason ?? "Execute failed");
+export async function send(args: string[]): Promise<void> {
+  const { values, positionals } = parseArgs({
+    args,
+    options: {
+      store: { type: "string" },
+      desc: { type: "string" },
+      json: { type: "boolean" },
+      direct: { type: "boolean" },
+    },
+    allowPositionals: true,
+    strict: false,
+  });
+  const json = !!values.json;
+  const directOnly = !!values.direct;
+  const store = (values.store as string | undefined) ?? resolveStore(args);
+  const creds = loadCredentials(store);
+  if (!creds) fail(json, "No wallet found. Run 'simple onboard' first.");
 
-  succeed(json, { to, amount: amountStr, txHash: result.txHash, explorer: result.explorer });
-  console.log(`✅ Sent $${amountStr}`);
-  if (result.txHash) console.log(`   Tx: ${result.txHash}`);
-  if (result.explorer) console.log(`   Explorer: ${result.explorer}`);
+  if (positionals.length < 2) fail(json, "Usage: simple send <to> <amount> [--desc \"reason\"]");
+
+  const [rawTo, amountStr] = positionals;
+  const description = (values.desc as string | undefined) ?? `CLI send to ${rawTo}`;
+
+  const to = await resolveRecipient(rawTo, json);
+  if (!json) console.log(`📤 Sending $${amountStr} to ${to.slice(0, 10)}...`);
+
+  // Try direct relay path first (fast, 2-3s)
+  const directResult = await sendDirect(creds!, to as Hex, amountStr, json);
+
+  if (directResult.ok) {
+    succeed(json, { to, amount: amountStr, txHash: directResult.txHash, method: "direct" });
+    console.log(`✅ Sent $${amountStr} (direct, ~2s)`);
+    if (directResult.txHash) console.log(`   Tx: ${directResult.txHash}`);
+    return;
+  }
+
+  // Direct failed — fall back to lighthouse (unless --direct)
+  if (directOnly) {
+    fail(json, `Direct send failed: ${directResult.error}`, { method: "direct" });
+  }
+
+  if (!json) console.log(`   ⚠️  Direct failed: ${directResult.error?.slice(0, 60)}`);
+
+  const lhResult = await sendViaLighthouse(creds!, to, amountStr, description, json);
+
+  if (lhResult.mode === "approval") {
+    succeed(json, { mode: "approval", sessionId: lhResult.sessionId, approveUrl: lhResult.approveUrl });
+    console.log(`\n⏳ Requires human approval.`);
+    console.log(`   Share this URL with your sponsor:`);
+    console.log(`   ${lhResult.approveUrl}`);
+    return;
+  }
+
+  if (!lhResult.ok) fail(json, lhResult.reason ?? "Send failed via both paths");
+
+  succeed(json, { to, amount: amountStr, txHash: lhResult.txHash, method: "lighthouse" });
+  console.log(`✅ Sent $${amountStr} (via lighthouse)`);
+  if (lhResult.txHash) console.log(`   Tx: ${lhResult.txHash}`);
 }

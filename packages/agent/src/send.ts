@@ -91,9 +91,29 @@ export async function sendSbc(
     args: [to, amount],
   });
 
+  // Try dynamic gas estimation first; fall back to hardcoded ceilings
+  // (new accounts fail estimation because the SA isn't deployed yet)
+  let gasOverrides: Record<string, bigint> = { ...GAS_CEILINGS };
+  try {
+    const estimate = await bundler.estimateUserOperationGas({
+      calls: [{ to: SBC, data: callData, value: 0n }],
+    });
+    if (estimate.callGasLimit && estimate.verificationGasLimit) {
+      gasOverrides = {
+        preVerificationGas: estimate.preVerificationGas ?? GAS_CEILINGS.preVerificationGas,
+        verificationGasLimit: estimate.verificationGasLimit,
+        callGasLimit: estimate.callGasLimit,
+        paymasterVerificationGasLimit: estimate.paymasterVerificationGasLimit ?? GAS_CEILINGS.paymasterVerificationGasLimit,
+        paymasterPostOpGasLimit: estimate.paymasterPostOpGasLimit ?? GAS_CEILINGS.paymasterPostOpGasLimit,
+      };
+    }
+  } catch {
+    // Estimation failed (new account, paymaster issue) — use hardcoded ceilings
+  }
+
   const userOpHash = await bundler.sendUserOperation({
     calls: [{ to: SBC, data: callData, value: 0n }],
-    ...GAS_CEILINGS,
+    ...gasOverrides,
   });
 
   if (!awaitReceipt) {
@@ -171,9 +191,24 @@ export async function sendBatch(
   }));
 
   try {
+    // Try dynamic gas estimation; fall back to sized ceilings
+    let gasOverrides: Record<string, bigint> = { ...batchGasCeilings(recipients.length) };
+    try {
+      const estimate = await bundler.estimateUserOperationGas({ calls });
+      if (estimate.callGasLimit && estimate.verificationGasLimit) {
+        gasOverrides = {
+          preVerificationGas: estimate.preVerificationGas ?? gasOverrides.preVerificationGas,
+          verificationGasLimit: estimate.verificationGasLimit,
+          callGasLimit: estimate.callGasLimit,
+          paymasterVerificationGasLimit: estimate.paymasterVerificationGasLimit ?? gasOverrides.paymasterVerificationGasLimit,
+          paymasterPostOpGasLimit: estimate.paymasterPostOpGasLimit ?? gasOverrides.paymasterPostOpGasLimit,
+        };
+      }
+    } catch { /* use sized ceilings */ }
+
     const userOpHash = await bundler.sendUserOperation({
       calls,
-      ...batchGasCeilings(recipients.length),
+      ...gasOverrides,
     });
 
     const receipt = await waitForReceipt(signedFetch, creds.relay, userOpHash);

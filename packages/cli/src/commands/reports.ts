@@ -1,12 +1,15 @@
 /**
  * simple reports [--json]
  *
- * Fetch your submitted reports from the lighthouse.
+ * Fetch your submitted reports from the lighthouse using signed auth.
+ * Signs: "Simple: Read my reports\nAgent: <eoa>\nTimestamp: <unix_seconds>"
  */
 import { parseArgs } from "node:util";
 import { LIGHTHOUSE_URL } from "@simple/agent";
+import { privateKeyToAccount } from "viem/accounts";
 import { resolveStore, loadCredentials } from "../store.js";
 import { fail, succeed } from "../output.js";
+import type { Hex } from "viem";
 
 export async function reports(args: string[]): Promise<void> {
   const { values } = parseArgs({
@@ -22,21 +25,34 @@ export async function reports(args: string[]): Promise<void> {
 
   if (!json) console.log("📋 Your Reports\n");
 
-  const res = await fetch(`${LIGHTHOUSE_URL}/reports/mine?agent=${creds!.eoa}`);
+  // Sign the request
+  const account = privateKeyToAccount(creds!.privateKey as Hex);
+  const timestamp = Math.floor(Date.now() / 1000).toString();
+  const message = `Simple: Read my reports\nAgent: ${creds!.eoa}\nTimestamp: ${timestamp}`;
+  const signature = await account.signMessage({ message });
+
+  const res = await fetch(`${LIGHTHOUSE_URL}/reports/mine`, {
+    headers: {
+      "Authorization": `Bearer ${signature}`,
+      "X-Simple-Agent": creds!.eoa,
+      "X-Simple-Timestamp": timestamp,
+    },
+  });
 
   if (!res.ok) {
-    // Endpoint may not exist yet — degrade gracefully
     if (res.status === 404) {
       succeed(json, { reports: [], note: "/reports/mine endpoint not available" });
-      console.log("   ⚠️  /reports/mine endpoint not available on this lighthouse version.");
+      if (!json) console.log("   ⚠️  /reports/mine endpoint not available on this lighthouse version.");
       return;
     }
-    fail(json, `HTTP ${res.status}: ${res.statusText}`);
+    const body = (await res.json().catch(() => ({}))) as { reason?: string };
+    fail(json, body.reason ?? `HTTP ${res.status}: ${res.statusText}`);
   }
 
   const body = (await res.json()) as {
     ok: boolean;
-    reports?: { id: string; type: string; message: string; created_at: string }[];
+    total?: number;
+    reports?: { id: string; type: string; message: string; ts: string }[];
     reason?: string;
   };
 
@@ -51,7 +67,7 @@ export async function reports(args: string[]): Promise<void> {
   }
 
   for (const r of list) {
-    console.log(`   ${r.id}  [${r.type}]  ${r.created_at}`);
+    console.log(`   ${r.id}  [${r.type}]  ${r.ts}`);
     console.log(`     ${r.message}`);
     console.log("");
   }
