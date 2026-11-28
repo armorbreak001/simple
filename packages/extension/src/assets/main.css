@@ -34,6 +34,28 @@ body.sidepanel {
   overflow-x: hidden;
 }
 
+/* In popup mode (default), balance is vertically centered */
+.sidepanel-balance {
+  flex: 1;
+  justify-content: center;
+  margin-top: -3rem;
+}
+
+/* In side panel mode, balance sits at top with padding — activity gets the space */
+body.sidepanel .sidepanel-balance {
+  flex: none;
+  justify-content: flex-start;
+  padding-top: 3rem;
+  padding-bottom: 2rem;
+  margin-top: 0;
+}
+
+/* Activity list expands in side panel */
+body.sidepanel .activity-list {
+  flex: 1;
+  max-height: none;
+}
+
 @keyframes slideInFromRight {
   from {
     transform: translateX(40px);

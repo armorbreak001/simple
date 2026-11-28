@@ -1,5 +1,5 @@
 import { useState, useCallback, useEffect } from "react";
-import { ArrowLeft, LogOut, Loader2, Check, AlertCircle, Bot, ArrowDownToLine, Plus, Copy, Link2, Shield, ShieldAlert, ChevronDown, ChevronUp, Clock, Ban } from "lucide-react";
+import { ArrowLeft, LogOut, Loader2, Check, AlertCircle, Bot, ArrowDownToLine, Plus, Copy, Link2, Shield, ShieldAlert, ChevronDown, ChevronUp, Clock, Ban, PanelRight, Minimize2 } from "lucide-react";
 
 const USERNAME_REGEX = /^[a-z0-9_]+$/;
 const USERNAME_MIN = 3;
@@ -129,6 +129,9 @@ export function Settings({
           )}
         </div>
 
+        {/* Display Mode — side panel vs popup (#54) */}
+        <DisplayModeToggle />
+
         {/* Agent Budget */}
         <AgentBudgetSection />
 
@@ -152,6 +155,70 @@ export function Settings({
           </button>
         </div>
       </div>
+    </div>
+  );
+}
+
+// ── Display Mode Toggle — side panel vs popup (#54) ──
+
+function DisplayModeToggle() {
+  const [mode, setMode] = useState<"panel" | "popup">("panel");
+  const [switching, setSwitching] = useState(false);
+
+  useEffect(() => {
+    // Read current preference
+    chrome.storage.local.get("displayMode", ({ displayMode }) => {
+      setMode(displayMode === "popup" ? "popup" : "panel");
+    });
+  }, []);
+
+  const handleSwitch = useCallback(async (newMode: "panel" | "popup") => {
+    if (newMode === mode) return;
+    setSwitching(true);
+
+    await chrome.storage.local.set({ displayMode: newMode });
+    setMode(newMode);
+
+    // Tell background to reconfigure
+    chrome.runtime.sendMessage({ type: "SET_DISPLAY_MODE", mode: newMode });
+
+    setSwitching(false);
+  }, [mode]);
+
+  return (
+    <div>
+      <label className="block text-sm font-medium text-text-secondary mb-2">
+        Display
+      </label>
+      <div className="flex gap-2">
+        <button
+          onClick={() => handleSwitch("panel")}
+          disabled={switching}
+          className={`flex-1 flex items-center justify-center gap-2 py-3 rounded-xl text-sm font-medium transition-all active:scale-[0.98] ${
+            mode === "panel"
+              ? "bg-[rgb(var(--color-text))] text-white"
+              : "bg-surface border border-border text-text-secondary hover:bg-gray-100"
+          }`}
+        >
+          <PanelRight size={16} />
+          Side Panel
+        </button>
+        <button
+          onClick={() => handleSwitch("popup")}
+          disabled={switching}
+          className={`flex-1 flex items-center justify-center gap-2 py-3 rounded-xl text-sm font-medium transition-all active:scale-[0.98] ${
+            mode === "popup"
+              ? "bg-[rgb(var(--color-text))] text-white"
+              : "bg-surface border border-border text-text-secondary hover:bg-gray-100"
+          }`}
+        >
+          <Minimize2 size={16} />
+          Popup
+        </button>
+      </div>
+      <p className="text-xs text-text-secondary mt-1.5 px-1">
+        {mode === "panel" ? "Opens as a sidebar — stays open while you browse." : "Opens as a dropdown — classic wallet style."}
+      </p>
     </div>
   );
 }

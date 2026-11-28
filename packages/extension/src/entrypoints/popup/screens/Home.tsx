@@ -67,9 +67,9 @@ export function Home({
         </button>
       </div>
 
-      {/* Balance — tap to refresh */}
+      {/* Balance — tap to refresh. In side panel mode, sits at top instead of vertically centered */}
       <div
-        className="flex-1 flex flex-col items-center justify-center px-6 -mt-12 cursor-pointer active:opacity-60 transition-opacity"
+        className="flex flex-col items-center px-6 cursor-pointer active:opacity-60 transition-opacity sidepanel-balance"
         onClick={onRefresh}
       >
         <span className="balance-amount text-5xl font-semibold tracking-tight">
@@ -103,8 +103,8 @@ export function Home({
         </div>
       </div>
 
-      {/* Activity */}
-      <div className="border-t border-border px-6 pt-4 pb-6 flex-shrink-0 overflow-y-auto max-h-60">
+      {/* Activity — expands in side panel mode */}
+      <div className="activity-list border-t border-border px-6 pt-4 pb-6 flex-shrink-0 overflow-y-auto max-h-60">
         <p className="text-sm font-medium text-text-secondary mb-3">Activity</p>
 
         {activity.length === 0 ? (

@@ -66,9 +66,29 @@ export default defineBackground(() => {
   console.log("[Simple] Background service worker started");
 
   // ── Side panel: open on toolbar click instead of popup (#54) ──
-  // Disable the default popup so clicks go through chrome.action.onClicked
-  chrome.sidePanel?.setOptions?.({ enabled: true }).catch(() => {});
-  chrome.sidePanel?.setPanelBehavior?.({ openPanelOnActionClick: true }).catch(() => {});
+  // Read saved preference, default to side panel
+  chrome.storage.local.get("displayMode", ({ displayMode }) => {
+    applyDisplayMode(displayMode === "popup" ? "popup" : "panel");
+  });
+
+  /** Apply display mode: side panel or classic popup (#54) */
+  function applyDisplayMode(mode: "panel" | "popup") {
+    if (mode === "popup") {
+      // Classic popup dropdown
+      chrome.sidePanel?.setPanelBehavior?.({ openPanelOnActionClick: false }).catch(() => {});
+      chrome.action.setPopup({ popup: "popup.html" });
+    } else {
+      // Side panel (default)
+      chrome.action.setPopup({ popup: "" }); // clear popup so clicks open side panel
+      chrome.sidePanel?.setOptions?.({ enabled: true }).catch(() => {});
+      chrome.sidePanel?.setPanelBehavior?.({ openPanelOnActionClick: true }).catch(() => {});
+    }
+  }
+
+  function setDisplayMode(mode: "panel" | "popup") {
+    chrome.storage.local.set({ displayMode: mode });
+    applyDisplayMode(mode);
+  }
 
   // Activity fetches go directly to Brale (CORS: Access-Control-Allow-Origin: *)
 
@@ -235,6 +255,11 @@ export default defineBackground(() => {
           sendResponse({ ok: false, error: e.message }),
         );
         return true;
+
+      // ── Display mode toggle (#54) ──
+      case "SET_DISPLAY_MODE":
+        setDisplayMode(msg.mode as "panel" | "popup");
+        return false;
     }
   });
 
