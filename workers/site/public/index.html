@@ -3,16 +3,16 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Simple — A dollar wallet that just works</title>
-  <meta name="description" content="Simple is a free Chrome extension that gives you a dollar wallet. No fees. No gas. No jargon. Send and receive dollars instantly.">
-  <meta property="og:title" content="Simple — A dollar wallet that just works">
-  <meta property="og:description" content="A free Chrome extension that gives you a dollar wallet. No fees. No gas. No jargon.">
+  <title>Simple</title>
+  <meta name="description" content="A dollar wallet. Send and receive instantly. No fees.">
+  <meta property="og:title" content="Simple">
+  <meta property="og:description" content="A dollar wallet. Send and receive instantly. No fees.">
   <meta property="og:image" content="https://superdupersimple.com/og.png">
   <meta property="og:url" content="https://superdupersimple.com">
   <meta property="og:type" content="website">
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="Simple — A dollar wallet that just works">
-  <meta name="twitter:description" content="A free Chrome extension. Send and receive dollars instantly. No fees. No gas. No jargon.">
+  <meta name="twitter:title" content="Simple">
+  <meta name="twitter:description" content="A dollar wallet. Send and receive instantly. No fees.">
   <meta name="twitter:image" content="https://superdupersimple.com/og.png">
   <link rel="icon" type="image/png" sizes="32x32" href="/icon-32.png">
   <link rel="icon" type="image/png" sizes="16x16" href="/icon-16.png">
@@ -20,342 +20,104 @@
   <style>
     * { margin: 0; padding: 0; box-sizing: border-box; }
 
-    :root {
-      --bg: #0a0a0a;
-      --card: #161616;
-      --border: #2a2a2a;
-      --text: #fafafa;
-      --muted: #888;
-      --green: #4ade80;
-      --green-bg: #22c55e;
-    }
-
     body {
-      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', sans-serif;
-      background: var(--bg);
-      color: var(--text);
-      line-height: 1.6;
+      font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Helvetica Neue', sans-serif;
+      background: #000;
+      color: #fff;
       -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
     }
 
-    .container { max-width: 960px; margin: 0 auto; padding: 0 24px; }
+    a { color: inherit; }
 
-    /* ── Hero ── */
-    .hero {
-      text-align: center;
-      padding: 120px 0 80px;
-    }
-
-    .hero-icon {
-      width: 72px;
-      height: 72px;
-      border-radius: 18px;
-      margin-bottom: 32px;
-    }
-
-    .hero h1 {
-      font-size: 48px;
-      font-weight: 700;
-      letter-spacing: -1px;
-      margin-bottom: 16px;
-    }
-
-    .hero p {
-      font-size: 20px;
-      color: var(--muted);
-      max-width: 480px;
-      margin: 0 auto 40px;
-    }
-
-    .cta-btn {
-      display: inline-flex;
-      align-items: center;
-      gap: 10px;
-      background: var(--text);
-      color: var(--bg);
-      font-size: 16px;
-      font-weight: 600;
-      padding: 14px 32px;
-      border-radius: 12px;
-      text-decoration: none;
-      transition: opacity 0.15s;
-    }
-    .cta-btn:hover { opacity: 0.85; }
-
-    .cta-btn svg { width: 20px; height: 20px; }
-
-    .cta-sub {
-      display: block;
-      margin-top: 12px;
-      font-size: 13px;
-      color: var(--muted);
-    }
-
-    /* ── Screenshots ── */
-    .screenshots {
+    main {
+      min-height: 100vh;
       display: flex;
-      gap: 24px;
+      flex-direction: column;
       justify-content: center;
-      padding: 40px 0 80px;
-      overflow-x: auto;
+      padding: 80px 32px;
+      max-width: 520px;
     }
 
-    .screenshots img {
-      width: 280px;
-      border-radius: 16px;
-      border: 1px solid var(--border);
-      flex-shrink: 0;
-    }
-
-    /* ── Features ── */
-    .features {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
-      gap: 20px;
-      padding: 60px 0;
-    }
-
-    .feature {
-      background: var(--card);
-      border: 1px solid var(--border);
-      border-radius: 16px;
-      padding: 28px;
-    }
-
-    .feature-icon {
-      font-size: 28px;
-      margin-bottom: 12px;
-    }
-
-    .feature h3 {
-      font-size: 17px;
-      font-weight: 600;
-      margin-bottom: 8px;
-    }
-
-    .feature p {
-      font-size: 14px;
-      color: var(--muted);
-      line-height: 1.5;
-    }
-
-    /* ── How it works ── */
-    .how {
-      padding: 60px 0;
-      text-align: center;
-    }
-
-    .how h2 {
-      font-size: 32px;
+    h1 {
+      font-size: 64px;
       font-weight: 700;
+      letter-spacing: -2.5px;
+      line-height: 1;
+      margin-bottom: 24px;
+    }
+
+    .what {
+      font-size: 17px;
+      line-height: 1.65;
+      color: #999;
       margin-bottom: 48px;
     }
 
-    .steps {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-      gap: 32px;
-      text-align: center;
-    }
+    .what strong { color: #fff; font-weight: 500; }
 
-    .step-num {
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      width: 40px;
-      height: 40px;
-      border-radius: 50%;
-      background: var(--green-bg);
-      color: white;
-      font-weight: 700;
-      font-size: 16px;
-      margin-bottom: 16px;
-    }
-
-    .steps h3 {
-      font-size: 16px;
-      font-weight: 600;
-      margin-bottom: 8px;
-    }
-
-    .steps p {
-      font-size: 14px;
-      color: var(--muted);
-    }
-
-    /* ── For developers ── */
-    .developers {
-      background: var(--card);
-      border: 1px solid var(--border);
-      border-radius: 20px;
-      padding: 48px;
-      margin: 40px 0;
-      text-align: center;
-    }
-
-    .developers h2 {
-      font-size: 28px;
-      font-weight: 700;
-      margin-bottom: 12px;
-    }
-
-    .developers p {
-      font-size: 15px;
-      color: var(--muted);
-      max-width: 520px;
-      margin: 0 auto 24px;
-    }
-
-    .developers code {
+    .get {
       display: inline-block;
-      background: var(--bg);
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 10px 20px;
-      font-family: 'SF Mono', 'Fira Code', monospace;
-      font-size: 14px;
-      color: var(--green);
+      font-size: 15px;
+      font-weight: 600;
+      color: #000;
+      background: #fff;
+      padding: 12px 28px;
+      border-radius: 980px;
+      text-decoration: none;
+      transition: opacity 0.15s;
     }
+    .get:hover { opacity: 0.8; }
 
-    /* ── Footer ── */
-    footer {
-      border-top: 1px solid var(--border);
-      padding: 40px 0;
-      text-align: center;
-    }
-
-    footer p {
-      font-size: 13px;
-      color: var(--muted);
-    }
-
-    footer a {
-      color: var(--muted);
-      text-decoration: underline;
-      text-underline-offset: 2px;
-    }
-    footer a:hover { color: var(--text); }
-
-    .footer-links {
+    .links {
+      margin-top: 80px;
       display: flex;
       gap: 24px;
-      justify-content: center;
-      margin-bottom: 16px;
+      font-size: 13px;
     }
 
-    /* ── Responsive ── */
-    @media (max-width: 640px) {
-      .hero { padding: 80px 0 48px; }
-      .hero h1 { font-size: 32px; }
-      .hero p { font-size: 17px; }
-      .screenshots img { width: 220px; }
-      .developers { padding: 32px 20px; }
+    .links a {
+      color: #666;
+      text-decoration: none;
+      transition: color 0.15s;
+    }
+    .links a:hover { color: #fff; }
+
+    .spec {
+      margin-top: 64px;
+      font-size: 12px;
+      font-family: 'SF Mono', 'Menlo', monospace;
+      color: #444;
+      line-height: 2;
+    }
+
+    @media (max-width: 600px) {
+      main { padding: 64px 24px; }
+      h1 { font-size: 44px; letter-spacing: -1.5px; }
     }
   </style>
 </head>
 <body>
 
-  <!-- Hero -->
-  <section class="hero">
-    <div class="container">
-      <img src="/icon-128.png" alt="Simple" class="hero-icon">
-      <h1>A dollar wallet<br>that just works.</h1>
-      <p>No fees. No gas. No jargon. Just dollars you can send and receive instantly from your browser.</p>
-      <a href="#install" class="cta-btn" id="install">
-        <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-1 17.93c-3.95-.49-7-3.85-7-7.93 0-.62.08-1.21.21-1.79L9 15v1c0 1.1.9 2 2 2v1.93zm6.9-2.54c-.26-.81-1-1.39-1.9-1.39h-1v-3c0-.55-.45-1-1-1H8v-2h2c.55 0 1-.45 1-1V7h2c1.1 0 2-.9 2-2v-.41c2.93 1.19 5 4.06 5 7.41 0 2.08-.8 3.97-2.1 5.39z"/></svg>
-        Add to Chrome — Free
-      </a>
-      <span class="cta-sub">Works in Chrome, Brave, Edge, and Arc</span>
+  <main>
+    <h1>Simple</h1>
+    <p class="what">
+      <strong>A dollar wallet.</strong> Send and receive instantly.
+      No fees, no gas, no account. Works for humans and AI agents.
+      Self-custody — your keys stay on your device.
+    </p>
+    <a href="https://chrome.google.com/webstore" class="get">Get the extension</a>
+    <nav class="links">
+      <a href="https://github.com/superduperdot/simple">GitHub</a>
+      <a href="https://simple-lighthouse.brale-net.workers.dev/skill">API</a>
+      <a href="https://simple-mcp.brale-net.workers.dev/mcp">MCP</a>
+      <a href="/privacy.html">Privacy</a>
+    </nav>
+    <div class="spec">
+      Radius 723487 · SBC · ERC-4337 · Gasless<br>
+      CLI: npx @simple/cli · SDK: @simple/core
     </div>
-  </section>
-
-  <!-- Screenshots -->
-  <section class="screenshots container">
-    <img src="/screenshot-home.png" alt="Simple — balance view" loading="lazy">
-    <img src="/screenshot-send.png" alt="Simple — send dollars" loading="lazy">
-    <img src="/screenshot-receive.png" alt="Simple — receive via QR" loading="lazy">
-  </section>
-
-  <!-- Features -->
-  <section class="container">
-    <div class="features">
-      <div class="feature">
-        <div class="feature-icon">💵</div>
-        <h3>Real dollars</h3>
-        <p>Your balance is in dollars. Send $5, receive $10. No tokens, no conversions, no confusion.</p>
-      </div>
-      <div class="feature">
-        <div class="feature-icon">⚡</div>
-        <h3>Instant &amp; free</h3>
-        <p>Transactions confirm in under a second. Zero fees, always. No gas, no network costs, no hidden charges.</p>
-      </div>
-      <div class="feature">
-        <div class="feature-icon">🔒</div>
-        <h3>Your keys, your money</h3>
-        <p>Self-custody. Your private key never leaves your device. Encrypted with AES-256. No account signup needed.</p>
-      </div>
-      <div class="feature">
-        <div class="feature-icon">📱</div>
-        <h3>One address everywhere</h3>
-        <p>Share your address or QR code. Receive from any chain — dollars show up in your wallet automatically.</p>
-      </div>
-      <div class="feature">
-        <div class="feature-icon">🤖</div>
-        <h3>Agent-ready</h3>
-        <p>AI agents can hold, send, and receive dollars too. Budget controls keep spending in check. MCP and API access built in.</p>
-      </div>
-      <div class="feature">
-        <div class="feature-icon">🛡️</div>
-        <h3>Audited security</h3>
-        <p>CSP-locked extension. XSS-hardened pages. Replay-protected transactions. No analytics, no tracking, no cookies.</p>
-      </div>
-    </div>
-  </section>
-
-  <!-- How it works -->
-  <section class="how">
-    <div class="container">
-      <h2>Three steps. That's it.</h2>
-      <div class="steps">
-        <div>
-          <div class="step-num">1</div>
-          <h3>Install</h3>
-          <p>Add Simple to Chrome. Create a password. Your wallet is ready.</p>
-        </div>
-        <div>
-          <div class="step-num">2</div>
-          <h3>Receive</h3>
-          <p>Share your QR code or address. Dollars arrive in your wallet from any chain.</p>
-        </div>
-        <div>
-          <div class="step-num">3</div>
-          <h3>Send</h3>
-          <p>Enter an amount and recipient. Hit send. Done in under a second.</p>
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <!-- For developers -->
-  <section class="container">
-    <div class="developers">
-      <h2>Build with Simple</h2>
-      <p>Give your AI agent a dollar wallet. One API call creates a funded account. MCP server included for Claude, ChatGPT, Cursor, and any MCP-compatible client.</p>
-      <code>POST /agent → { wallet, funded: "$0.84" }</code>
-    </div>
-  </section>
-
-  <!-- Footer -->
-  <footer>
-    <div class="container">
-      <div class="footer-links">
-        <a href="/privacy.html">Privacy</a>
-        <a href="https://github.com/superduperdot/simple">GitHub</a>
-        <a href="https://simple-lighthouse.brale-net.workers.dev/skill">API Docs</a>
-      </div>
-      <p>&copy; 2026 Simple. A dollar wallet that just works.</p>
-    </div>
-  </footer>
+  </main>
 
 </body>
 </html>
