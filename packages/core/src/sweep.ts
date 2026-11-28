@@ -135,6 +135,7 @@ export async function sweepKernelToEoa(
 
     const receipt = await bundler.waitForUserOperationReceipt({
       hash: userOpHash,
+      pollingInterval: 200,
     });
 
     return {

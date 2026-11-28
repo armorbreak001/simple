@@ -310,6 +310,33 @@ app.get("/services/agent/:address", async (c) => {
   return c.json({ ok: true, count: services.length, services });
 });
 
+// Admin: prune test/example services
+app.post("/services/prune", async (c) => {
+  const adminKey = c.req.header("X-Admin-Key");
+  if (!adminKey || adminKey !== c.env.DIRECTORY_SIGNING_KEY) {
+    return c.json(
+      { type: "about:blank", title: "Forbidden", status: 403, detail: "Invalid admin key" },
+      403,
+    );
+  }
+
+  let pruned = 0;
+  const keys = await c.env.DIRECTORY.list({ prefix: "service:" });
+  for (const key of keys.keys) {
+    const data = await c.env.DIRECTORY.get(key.name);
+    if (data) {
+      try {
+        const service = JSON.parse(data) as { url?: string };
+        if (service.url && service.url.includes("example.com")) {
+          await c.env.DIRECTORY.delete(key.name);
+          pruned++;
+        }
+      } catch {}
+    }
+  }
+  return c.json({ ok: true, pruned });
+});
+
 export default app;
 
 // ── Helpers ──

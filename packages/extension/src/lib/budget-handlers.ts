@@ -90,16 +90,28 @@ export async function handleFundAgentBudget(
   const { parseUnits } = await import("viem");
   const amountRaw = parseUnits(amountUsd, 6);
 
+  // Fetch a single-use nonce for replay protection
+  let nonce: string;
+  try {
+    const nonceRes = await deps.fetch(`${deps.lighthouseUrl}/escrow/nonce`);
+    if (!nonceRes.ok) return { ok: false, error: "Could not get escrow nonce" };
+    const nonceData = (await nonceRes.json()) as { ok: boolean; nonce: string };
+    nonce = nonceData.nonce;
+  } catch {
+    return { ok: false, error: "Network error fetching escrow nonce" };
+  }
+
   const mnemonic = await deps.decryptVault(vault, aesKey);
   const keys = deps.deriveKeys(mnemonic);
 
   let signature: string;
+  let txHash: string;
   try {
-    // Send SBC on-chain to lighthouse funder
-    await deps.sendSbc(keys.evmPrivateKeyHex, LIGHTHOUSE_FUNDER, amountUsd, deps.relayUrl);
+    // Send SBC on-chain to lighthouse funder — capture the tx hash
+    txHash = await deps.sendSbc(keys.evmPrivateKeyHex, LIGHTHOUSE_FUNDER, amountUsd, deps.relayUrl);
 
-    // Sign authorization message — proves sponsor wallet owner approved this spending
-    const authMessage = `Simple: Authorize agent spending\nAmount: ${amountRaw.toString()}\nSponsor: ${sponsor.toLowerCase()}`;
+    // Sign authorization message with nonce — proves sponsor wallet owner approved this spending
+    const authMessage = `Simple: Authorize agent spending\nAmount: ${amountRaw.toString()}\nSponsor: ${sponsor.toLowerCase()}\nNonce: ${nonce}`;
     signature = await deps.signMessage(keys.evmPrivateKeyHex, authMessage);
   } finally {
     deps.zeroKeys(keys);
@@ -108,7 +120,7 @@ export async function handleFundAgentBudget(
   const res = await deps.fetch(`${deps.lighthouseUrl}/escrow`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ sponsor, amount: amountRaw.toString(), signature }),
+    body: JSON.stringify({ sponsor, amount: amountRaw.toString(), signature, txHash, nonce }),
   });
 
   if (!res.ok) {

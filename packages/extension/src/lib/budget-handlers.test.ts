@@ -42,14 +42,22 @@ function mockDeps(overrides: Partial<BudgetDeps> = {}): BudgetDeps {
 
 // ── handleFundAgentBudget ──
 
+/** Helper: create a mock fetch that serves nonce first, then escrow POST */
+function mockFundFetch(escrowResponse?: Response) {
+  const nonceResponse = new Response(JSON.stringify({ ok: true, nonce: "test-nonce-uuid" }), { status: 200 });
+  const escrow = escrowResponse ?? new Response(JSON.stringify({ ok: true, budget: "5000000", displayBudget: "$5.00", claimId: "xK7m" }), { status: 200 });
+  let callCount = 0;
+  return vi.fn().mockImplementation((url: string) => {
+    callCount++;
+    if (typeof url === "string" && url.includes("/escrow/nonce")) return Promise.resolve(nonceResponse);
+    return Promise.resolve(escrow);
+  });
+}
+
 describe("handleFundAgentBudget", () => {
   it("sends SBC and registers escrow on success", async () => {
     const deps = mockDeps({
-      fetch: vi.fn().mockResolvedValue(
-        new Response(JSON.stringify({ ok: true, budget: "5000000", displayBudget: "$5.00", claimId: "xK7m" }), {
-          status: 200,
-        }),
-      ),
+      fetch: mockFundFetch(),
     });
 
     const result = await handleFundAgentBudget("5", deps);
@@ -62,11 +70,16 @@ describe("handleFundAgentBudget", () => {
       "https://test-relay.example.com/rpc/radius",
     );
     expect(deps.signMessage).toHaveBeenCalled();
-    const fetchCall = (deps.fetch as ReturnType<typeof vi.fn>).mock.calls[0];
-    const sentBody = JSON.parse(fetchCall[1].body as string);
+    // The escrow POST is the second fetch call (after nonce)
+    const fetchCalls = (deps.fetch as ReturnType<typeof vi.fn>).mock.calls;
+    const escrowCall = fetchCalls.find((c: unknown[]) => typeof c[0] === "string" && (c[0] as string).includes("/escrow") && !(c[0] as string).includes("/nonce"));
+    expect(escrowCall).toBeDefined();
+    const sentBody = JSON.parse(escrowCall![1].body as string);
     expect(sentBody.sponsor).toBe(SPONSOR);
     expect(sentBody.amount).toBe("5000000");
     expect(sentBody.signature).toBe("0xmocksignature");
+    expect(sentBody.txHash).toBe("0xtxhash");
+    expect(sentBody.nonce).toBe("test-nonce-uuid");
     expect(deps.setAgentSponsor).toHaveBeenCalledWith(SPONSOR);
   });
 
@@ -117,33 +130,51 @@ describe("handleFundAgentBudget", () => {
 
   it("reports escrow registration failure after SBC sent", async () => {
     const deps = mockDeps({
-      fetch: vi.fn().mockResolvedValue(new Response("error", { status: 500 })),
+      fetch: mockFundFetch(new Response("error", { status: 500 })),
     });
 
     const result = await handleFundAgentBudget("5", deps);
 
     expect(result.ok).toBe(false);
-    expect(result.error).toMatch(/escrow registration failed/i);
-    expect(result.error).toContain("500");
+    if (!result.ok) {
+      expect(result.error).toMatch(/escrow registration failed/i);
+      expect(result.error).toContain("500");
+    }
     expect(deps.sendSbc).toHaveBeenCalled();
-    // Should auto-report the failure
-    expect(deps.fetch).toHaveBeenCalledTimes(2); // /escrow + /report
+    // Should auto-report the failure: nonce + escrow + report = 3 calls
+    expect(deps.fetch).toHaveBeenCalledTimes(3);
   });
 
   it("converts amount to 6-decimal SBC units correctly", async () => {
     const deps = mockDeps({
-      fetch: vi.fn().mockResolvedValue(
+      fetch: mockFundFetch(
         new Response(JSON.stringify({ ok: true }), { status: 200 }),
       ),
     });
 
     await handleFundAgentBudget("1.50", deps);
 
-    const fetchCall = (deps.fetch as ReturnType<typeof vi.fn>).mock.calls[0];
-    const body = JSON.parse(fetchCall[1].body as string);
+    const fetchCalls = (deps.fetch as ReturnType<typeof vi.fn>).mock.calls;
+    const escrowCall = fetchCalls.find((c: unknown[]) => typeof c[0] === "string" && (c[0] as string).includes("/escrow") && !(c[0] as string).includes("/nonce"));
+    expect(escrowCall).toBeDefined();
+    const body = JSON.parse(escrowCall![1].body as string);
     expect(body.amount).toBe("1500000");
     expect(body.sponsor).toBe(SPONSOR);
     expect(body.signature).toBe("0xmocksignature");
+  });
+
+  it("fails when nonce fetch fails", async () => {
+    const deps = mockDeps({
+      fetch: vi.fn().mockResolvedValue(new Response("error", { status: 500 })),
+    });
+
+    const result = await handleFundAgentBudget("5", deps);
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.error).toMatch(/nonce/i);
+    }
+    expect(deps.sendSbc).not.toHaveBeenCalled();
   });
 });
 
@@ -296,7 +327,7 @@ describe("handleCloseAgentBudget", () => {
       "https://test-lighthouse.example.com/escrow/close",
       expect.objectContaining({
         method: "POST",
-        body: JSON.stringify({ sponsor: SPONSOR }),
+        body: JSON.stringify({ sponsor: SPONSOR, signature: "0xmocksignature" }),
       }),
     );
   });

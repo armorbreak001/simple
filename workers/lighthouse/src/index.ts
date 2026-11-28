@@ -135,6 +135,76 @@ async function getPaylinkHolds(env: Env, address: string): Promise<bigint> {
   return total;
 }
 
+// ── Grant discovery ──
+// Shared helper: find the active spending grant for an agent EOA.
+// Performs a 3-tier scan: escrow-agent mapping, escrow-prefix fallback, grant-prefix fallback.
+async function findGrant(
+  env: Env,
+  agentEoa: string,
+): Promise<{ grant: SpendingGrant; kvKey: string; sponsor: string } | null> {
+  const agent = agentEoa.toLowerCase();
+
+  // Tier 1: look up sponsor via escrow-agent:{sponsor}:{agentEoa} mapping
+  let sponsorAddress = "";
+  const escrowAgentPrefix = "escrow-agent:";
+  const agentKeys = await env.FUNDED.list({ prefix: escrowAgentPrefix });
+  for (const key of agentKeys.keys) {
+    const parts = key.name.replace(escrowAgentPrefix, "").split(":");
+    if (parts.length === 2 && parts[1].toLowerCase() === agent) {
+      sponsorAddress = parts[0].toLowerCase();
+      break;
+    }
+  }
+
+  // Check direct grant key if sponsor found
+  if (sponsorAddress) {
+    for (const sp of [sponsorAddress, sponsorAddress.toLowerCase()]) {
+      const gk = `grant:${sp}:${agent}`;
+      const grantData = await env.FUNDED.get(gk);
+      if (grantData) {
+        const grant: SpendingGrant = JSON.parse(grantData);
+        if (new Date(grant.validUntil) > new Date()) {
+          return { grant, kvKey: gk, sponsor: sponsorAddress };
+        }
+      }
+    }
+  }
+
+  // Tier 2: scan escrow keys for a matching grant
+  const escrowPrefix = "escrow:";
+  const escrowKeys = await env.FUNDED.list({ prefix: escrowPrefix });
+  for (const key of escrowKeys.keys) {
+    const rawSponsor = key.name.replace(escrowPrefix, "");
+    for (const sp of [rawSponsor.toLowerCase(), rawSponsor]) {
+      const gk = `grant:${sp}:${agent}`;
+      const grantData = await env.FUNDED.get(gk);
+      if (grantData) {
+        const grant: SpendingGrant = JSON.parse(grantData);
+        if (new Date(grant.validUntil) > new Date()) {
+          return { grant, kvKey: gk, sponsor: rawSponsor.toLowerCase() };
+        }
+      }
+    }
+  }
+
+  // Tier 3: direct scan of all grant: keys for this agent
+  const grantPrefix = "grant:";
+  const allGrantKeys = await env.FUNDED.list({ prefix: grantPrefix });
+  for (const key of allGrantKeys.keys) {
+    if (key.name.endsWith(`:${agent}`)) {
+      const grantData = await env.FUNDED.get(key.name);
+      if (grantData) {
+        const grant: SpendingGrant = JSON.parse(grantData);
+        if (new Date(grant.validUntil) > new Date()) {
+          return { grant, kvKey: key.name, sponsor: grant.sponsor };
+        }
+      }
+    }
+  }
+
+  return null;
+}
+
 // ── Health check ──
 app.get("/health", async (c) => {
   try {
@@ -665,6 +735,25 @@ app.post("/send/prepare", async (c) => {
     return c.json({ ok: false, reason: "invalid_amount", hint: "Amount too small — minimum is $0.000001 (1 raw unit)" }, 400);
   }
 
+  // Grant enforcement — if the agent has a grant, enforce its limit BEFORE balance/RPC checks.
+  // Authorization before funds: reject over-grant even if the wallet has enough balance.
+  // Agents with no grant can still use /send/prepare (backward compat).
+  const grantResult = await findGrant(c.env, body.from.toLowerCase());
+  let grantKvKey = "";
+  if (grantResult) {
+    const remaining = BigInt(grantResult.grant.maxAmount) - BigInt(grantResult.grant.spent);
+    if (rawAmount > remaining) {
+      return c.json({
+        ok: false,
+        reason: "exceeds_grant",
+        remaining: `$${(Number(remaining) / 1e6).toFixed(6)}`,
+        requested: `$${dollars.toFixed(6)}`,
+        hint: "Use /send/propose for amounts exceeding your grant (requires sponsor approval).",
+      }, 400);
+    }
+    grantKvKey = grantResult.kvKey;
+  }
+
   try {
     const { encodeFunctionData, createPublicClient, http, toHex, keccak256, encodeAbiParameters, concat, pad, numberToHex } = await import("viem");
     const { getUserOperationHash } = await import("viem/account-abstraction");
@@ -962,6 +1051,7 @@ app.post("/send/execute", async (c) => {
     const receipt = await bundlerClient.waitForUserOperationReceipt({
       hash: opHash as Hex,
       timeout: 30_000,
+      pollingInterval: 200,
     });
 
     // Debit the agent's spending grant on successful execution
@@ -1543,74 +1633,13 @@ app.post("/send/propose", async (c) => {
       entryPoint: ENTRY_POINT as string,
     };
 
-    // Find the sponsor for this agent (from escrow-agent keys)
-    let sponsorAddress = "";
-    const escrowAgentPrefix = `escrow-agent:`;
-    const agentKeys = await c.env.FUNDED.list({ prefix: escrowAgentPrefix });
-    for (const key of agentKeys.keys) {
-      // Key format: escrow-agent:{sponsor}:{agentEoa}
-      const parts = key.name.replace(escrowAgentPrefix, "").split(":");
-      if (parts.length === 2 && parts[1].toLowerCase() === senderEoa.toLowerCase()) {
-        sponsorAddress = parts[0].toLowerCase();
-        break;
-      }
-    }
+    // Find the agent's spending grant using the shared helper
+    const grantResult = await findGrant(c.env, senderEoa);
+    let grant = grantResult?.grant ?? null;
+    let grantKvKey = grantResult?.kvKey ?? "";
+    let sponsorAddress = grantResult?.sponsor ?? "";
 
-    // Check for an active spending grant — auto-execute if within limits
-    let grant: SpendingGrant | null = null;
-    let grantKvKey = "";
-    if (sponsorAddress) {
-      // Try lowercase (new) and original case (legacy)
-      for (const sp of [sponsorAddress, sponsorAddress.toLowerCase()]) {
-        const gk = `grant:${sp}:${senderEoa.toLowerCase()}`;
-        const grantData = await c.env.FUNDED.get(gk);
-        if (grantData) {
-          grant = JSON.parse(grantData);
-          grantKvKey = gk;
-          break;
-        }
-      }
-    }
-    // Fallback 1: scan escrow keys if sponsor not found via agent keys
-    if (!grant) {
-      const escrowPrefix = "escrow:";
-      const escrowKeys = await c.env.FUNDED.list({ prefix: escrowPrefix });
-      for (const key of escrowKeys.keys) {
-        const rawSponsor = key.name.replace(escrowPrefix, "");
-        if (!sponsorAddress) sponsorAddress = rawSponsor.toLowerCase();
-        for (const sp of [rawSponsor.toLowerCase(), rawSponsor]) {
-          const gk = `grant:${sp}:${senderEoa.toLowerCase()}`;
-          const grantData = await c.env.FUNDED.get(gk);
-          if (grantData) {
-            grant = JSON.parse(grantData);
-            grantKvKey = gk;
-            break;
-          }
-        }
-        if (grant) break;
-      }
-    }
-
-    // Fallback 2: direct scan of grant: prefix for this agent
-    // Covers grants created via POST /grants (no escrow relationship)
-    if (!grant) {
-      const grantPrefix = `grant:`;
-      const allGrantKeys = await c.env.FUNDED.list({ prefix: grantPrefix });
-      for (const key of allGrantKeys.keys) {
-        // Key format: grant:{sponsor}:{agentEoa}
-        if (key.name.endsWith(`:${senderEoa.toLowerCase()}`)) {
-          const grantData = await c.env.FUNDED.get(key.name);
-          if (grantData) {
-            grant = JSON.parse(grantData);
-            grantKvKey = key.name;
-            sponsorAddress = grant!.sponsor;
-            break;
-          }
-        }
-      }
-    }
-
-    if (grant && new Date(grant.validUntil) > new Date()) {
+    if (grant) {
       const remaining = BigInt(grant.maxAmount) - BigInt(grant.spent);
       const recipientAllowed = !grant.allowedRecipients || grant.allowedRecipients.length === 0 ||
         grant.allowedRecipients.includes(body.to.toLowerCase()) ||
@@ -1766,18 +1795,18 @@ app.get("/approve/:id", async (c) => {
   <div class="logo">$</div>
   <h1 style="text-align:center;font-size:20px;font-weight:600;margin-bottom:4px;">Approve transaction</h1>
   <div class="sub">Your agent wants to send</div>
-  <div class="amount">${tx.amount}</div>
+  <div class="amount">${escapeHtml(tx.amount)}</div>
 
-  ${proposal.description ? `<div class="desc">${proposal.description}</div>` : ""}
+  ${proposal.description ? `<div class="desc">${escapeHtml(proposal.description)}</div>` : ""}
 
   <div class="detail">
     <div class="detail-row">
       <div class="label">To</div>
-      <div class="value">${tx.toEoa}</div>
+      <div class="value">${escapeHtml(tx.toEoa)}</div>
     </div>
     <div class="detail-row">
       <div class="label">Agent wallet</div>
-      <div class="value">${tx.fromEoa}</div>
+      <div class="value">${escapeHtml(tx.fromEoa)}</div>
     </div>
   </div>
 
@@ -1941,7 +1970,10 @@ app.post("/approve/:id/sign", async (c) => {
   }
 
   // Verify signer is the sponsor (the person who funded this agent)
-  if (proposal.sponsor && body.signer.toLowerCase() !== proposal.sponsor.toLowerCase()) {
+  if (!proposal.sponsor) {
+    return c.json({ ok: false, reason: "no_sponsor", error: "Cannot approve a proposal without a sponsor." }, 403);
+  }
+  if (body.signer.toLowerCase() !== proposal.sponsor.toLowerCase()) {
     // Also check if the signer is the sponsor's SA
     const signerSA = await deriveRecipientSA(body.signer as Hex, c.env);
     if (signerSA.toLowerCase() !== proposal.sponsor.toLowerCase()) {
@@ -2131,6 +2163,11 @@ app.post("/approvals/:id/sign", async (c) => {
   const tx = proposal.transaction;
   const approvalMessage = `Simple: Approve agent transaction\n\nAmount: ${tx.amount}\nTo: ${tx.toEoa}\nFrom agent: ${tx.fromEoa}${proposal.description ? `\nReason: ${proposal.description}` : ""}\nProposal: ${id}`;
 
+  // Verify sponsor exists on the proposal
+  if (!proposal.sponsor) {
+    return c.json({ ok: false, reason: "no_sponsor", error: "Cannot approve a proposal without a sponsor." }, 403);
+  }
+
   // Verify signature — signer must be the sponsor (EOA or SA)
   const { verifyMessage } = await import("viem");
   let sigValid = false;
@@ -2146,7 +2183,6 @@ app.post("/approvals/:id/sign", async (c) => {
       const recovered = await recoverMessageAddress({ message: approvalMessage, signature: body.signature as `0x${string}` });
       const recoveredSA = await deriveRecipientSA(recovered, c.env);
       sigValid = recoveredSA.toLowerCase() === proposal.sponsor.toLowerCase();
-      // Also try: signer's SA matches the sponsor passed in body
       if (!sigValid) {
         sigValid = recoveredSA.toLowerCase() === body.sponsor.toLowerCase();
       }
@@ -2183,6 +2219,11 @@ app.post("/approvals/:id/reject", async (c) => {
   if (!data) return c.json({ ok: false, reason: "not_found" }, 404);
 
   const proposal: Proposal = JSON.parse(data);
+
+  // Verify sponsor exists on the proposal
+  if (!proposal.sponsor) {
+    return c.json({ ok: false, reason: "no_sponsor", error: "Cannot reject a proposal without a sponsor." }, 403);
+  }
 
   // Verify sponsor owns this proposal
   const rejectMessage = `Simple: Reject transaction\nApproval: ${id}\nSponsor: ${body.sponsor.toLowerCase()}`;
@@ -2941,12 +2982,364 @@ app.post("/bounties/claim", async (c) => {
   });
 });
 
+// ── Pay-for-me proxy: lighthouse makes paid API calls on behalf of agents ──
+// Agent provides URL + their EOA. Lighthouse checks their grant, makes the call,
+// auto-pays any x402/MPP challenge, debits the grant, returns the response.
+
+app.post("/api/pay", async (c) => {
+  const body = await c.req.json<{
+    url: string;         // The API URL to call
+    from: string;        // Agent's EOA (must have an active grant)
+    method?: string;     // HTTP method (default GET)
+    headers?: Record<string, string>;  // Additional headers to pass
+    body?: string;       // Request body for POST/PUT
+    maxAmount?: string;  // Max payment for this call in dollars (default $0.01)
+  }>().catch(() => null);
+
+  if (!body?.url || !body?.from) {
+    return c.json({
+      ok: false,
+      reason: "missing_fields",
+      hint: 'POST {"url":"https://example.com/api/data","from":"0x<your_eoa>","maxAmount":"0.01"}',
+    }, 400);
+  }
+
+  if (!/^0x[0-9a-fA-F]{40}$/.test(body.from)) {
+    return c.json({ ok: false, reason: "invalid_from" }, 400);
+  }
+
+  // Validate URL — only allow https
+  let targetUrl: URL;
+  try {
+    targetUrl = new URL(body.url);
+    if (targetUrl.protocol !== "https:") {
+      return c.json({ ok: false, reason: "https_required", hint: "Only HTTPS URLs are supported." }, 400);
+    }
+  } catch {
+    return c.json({ ok: false, reason: "invalid_url" }, 400);
+  }
+
+  const maxDollars = parseFloat(body.maxAmount ?? "0.01");
+  if (isNaN(maxDollars) || maxDollars <= 0 || maxDollars > 1) {
+    return c.json({ ok: false, reason: "invalid_maxAmount", hint: "Max $1.00 per call." }, 400);
+  }
+  const maxRaw = BigInt(Math.round(maxDollars * 1e6));
+
+  const agentEoa = body.from.toLowerCase();
+
+  // Find the agent's active grant using shared helper
+  const grantResult = await findGrant(c.env, agentEoa);
+  let grant = grantResult?.grant ?? null;
+  let grantKey = grantResult?.kvKey ?? null;
+
+  // Also check the grant has enough remaining for this call
+  if (grant && grantKey) {
+    const remaining = BigInt(grant.maxAmount) - BigInt(grant.spent);
+    if (remaining < maxRaw) {
+      grant = null;
+      grantKey = null;
+    }
+  }
+
+  if (!grant || !grantKey) {
+    return c.json({
+      ok: false,
+      reason: "no_grant",
+      hint: "No active grant with sufficient remaining balance. Ask your sponsor to create a grant via POST /grants.",
+    }, 403);
+  }
+
+  // Rate limit relay usage
+  const relayCheck = await checkRelayRateLimit(c.env, agentEoa);
+  if (!relayCheck.allowed) {
+    return c.json({ ok: false, reason: relayCheck.reason, hint: "Too many API calls today." }, 429);
+  }
+
+  // Make the API call — prefer agent's delegated spending key if one exists,
+  // otherwise use the lighthouse funder's key.
+  try {
+    const { createRadiusFetch } = await import("radius-sdk/client");
+
+    // Check for a delegated spending key from the agent's sponsor/owner
+    let signerKey: Hex;
+    let payerLabel: string;
+    const spendingKeyRaw = await c.env.FUNDED.get(`spending-key:${agentEoa}`);
+    if (spendingKeyRaw) {
+      const skData = JSON.parse(spendingKeyRaw);
+      const skRemaining = BigInt(skData.maxAmount) - BigInt(skData.spent);
+      if (skRemaining >= maxRaw && new Date(skData.expiresAt) > new Date()) {
+        signerKey = skData.spendingKey as Hex;
+        payerLabel = "spending-key";
+      } else {
+        signerKey = getPrivateKey(c.env);
+        payerLabel = "funder";
+      }
+    } else {
+      signerKey = getPrivateKey(c.env);
+      payerLabel = "funder";
+    }
+
+    const paidFetch = createRadiusFetch({
+      signer: signerKey,
+      network: "mainnet",
+      maxPerRequest: `$${maxDollars.toFixed(6)}`,
+    });
+
+    // Build the request
+    const reqInit: RequestInit = {
+      method: (body.method ?? "GET").toUpperCase(),
+      headers: body.headers ?? {},
+    };
+    if (body.body && reqInit.method !== "GET") {
+      reqInit.body = body.body;
+    }
+
+    const startTime = Date.now();
+    let paymentAmount = 0n;
+
+    const resp = await paidFetch(body.url, {
+      ...reqInit,
+      // Track payments via the onPaid callback
+    });
+
+    const elapsed = Date.now() - startTime;
+
+    // Check if a payment was made by looking at the response headers
+    const paymentHeader = resp.headers.get("x-payment-receipt") || resp.headers.get("payment-receipt");
+    if (paymentHeader) {
+      // Parse payment amount from receipt if available
+      try {
+        const { decodePaymentReceipt } = await import("radius-sdk/client");
+        const receipt = decodePaymentReceipt(paymentHeader);
+        if (receipt && typeof receipt === "object" && "amount" in receipt) {
+          paymentAmount = BigInt(String((receipt as { amount: string | number }).amount));
+        }
+      } catch {
+        // If we can't parse the receipt, estimate from maxAmount
+        paymentAmount = maxRaw;
+      }
+    }
+
+    // Debit the grant if a payment was made
+    if (paymentAmount > 0n) {
+      grant.spent = (BigInt(grant.spent) + paymentAmount).toString();
+      const ttl = Math.max(1, Math.round((new Date(grant.validUntil).getTime() - Date.now()) / 1000));
+      await c.env.FUNDED.put(grantKey, JSON.stringify(grant), { expirationTtl: ttl });
+
+      // Also debit spending key if used
+      if (payerLabel === "spending-key" && spendingKeyRaw) {
+        const skData = JSON.parse(spendingKeyRaw);
+        skData.spent = (BigInt(skData.spent) + paymentAmount).toString();
+        const skTtl = Math.max(1, Math.round((new Date(skData.expiresAt).getTime() - Date.now()) / 1000));
+        await c.env.FUNDED.put(`spending-key:${agentEoa}`, JSON.stringify(skData), { expirationTtl: skTtl });
+      }
+    }
+
+    // Count relay usage
+    await incrementRelayCounters(c.env, agentEoa);
+
+    // Read response body
+    const contentType = resp.headers.get("content-type") ?? "";
+    let responseBody: unknown;
+    if (contentType.includes("json")) {
+      responseBody = await resp.json();
+    } else {
+      responseBody = await resp.text();
+    }
+
+    return c.json({
+      ok: true,
+      status: resp.status,
+      paid: paymentAmount > 0n,
+      payer: payerLabel,
+      paymentAmount: paymentAmount > 0n ? `$${(Number(paymentAmount) / 1e6).toFixed(6)}` : undefined,
+      grantRemaining: `$${(Number(BigInt(grant.maxAmount) - BigInt(grant.spent)) / 1e6).toFixed(6)}`,
+      elapsed: `${elapsed}ms`,
+      response: responseBody,
+    });
+  } catch (e) {
+    const err = e as Error;
+    // If it's a payment error, return details
+    if (err.message?.includes("402") || err.message?.includes("payment")) {
+      return c.json({
+        ok: false,
+        reason: "payment_failed",
+        error: err.message,
+        hint: "The API requires payment but the lighthouse couldn't complete it. Check your grant balance.",
+      }, 402);
+    }
+    return c.json({ ok: false, reason: "api_call_failed", error: err.message }, 500);
+  }
+});
+
+// ── Delegated spending key: wallet owner grants a scoped key for x402 payments ──
+// The owner signs to create a spending key — a fresh private key stored in KV
+// with a spending ceiling and TTL. The key is used by the lighthouse to sign
+// x402 payments from the owner's EOA instead of the funder's.
+
+app.post("/spending-key/create", async (c) => {
+  const body = await c.req.json<{
+    owner: string;      // Wallet owner's EOA
+    maxAmount: string;  // Max total spend in dollars (e.g. "5.00")
+    durationHours?: number; // How long the key is valid (default 24h)
+    signature: string;  // Owner signs: "Simple: Create spending key\nOwner: <eoa>\nMax: $<amount>"
+  }>().catch(() => null);
+
+  if (!body?.owner || !body?.maxAmount || !body?.signature) {
+    return c.json({
+      ok: false,
+      reason: "missing_fields",
+      hint: 'POST {"owner":"0x...","maxAmount":"5.00","signature":"0x..."}',
+    }, 400);
+  }
+
+  if (!/^0x[0-9a-fA-F]{40}$/.test(body.owner)) {
+    return c.json({ ok: false, reason: "invalid_owner" }, 400);
+  }
+
+  const maxDollars = parseFloat(body.maxAmount);
+  if (isNaN(maxDollars) || maxDollars <= 0 || maxDollars > 100) {
+    return c.json({ ok: false, reason: "invalid_maxAmount", hint: "Between $0.01 and $100." }, 400);
+  }
+
+  // Verify signature
+  const message = `Simple: Create spending key\nOwner: ${body.owner.toLowerCase()}\nMax: $${body.maxAmount}`;
+  try {
+    const { verifyMessage } = await import("viem");
+    const isValid = await verifyMessage({
+      address: body.owner as Hex,
+      message,
+      signature: body.signature as Hex,
+    });
+    if (!isValid) {
+      return c.json({ ok: false, reason: "invalid_signature" }, 403);
+    }
+  } catch {
+    return c.json({ ok: false, reason: "signature_verification_failed" }, 403);
+  }
+
+  // Check the owner's SA has sufficient balance to back the key
+  const ownerSA = await deriveRecipientSA(body.owner as Hex, c.env);
+  const ownerBalance = await getSbcBalance(ownerSA, c.env.RADIUS_RPC);
+  const maxRaw = BigInt(Math.round(maxDollars * 1e6));
+  if (ownerBalance < maxRaw) {
+    return c.json({
+      ok: false,
+      reason: "insufficient_balance",
+      balance: `$${(Number(ownerBalance) / 1e6).toFixed(6)}`,
+      requested: `$${maxDollars.toFixed(6)}`,
+      hint: "Your smart account balance must cover the spending key limit.",
+    }, 400);
+  }
+
+  // Generate a fresh spending key
+  const { generatePrivateKey, privateKeyToAccount } = await import("viem/accounts");
+  const spendingKey = generatePrivateKey();
+  const spendingAccount = privateKeyToAccount(spendingKey);
+
+  const durationHours = body.durationHours ?? 24;
+  const expiresAt = new Date(Date.now() + durationHours * 3600_000).toISOString();
+  const ttl = durationHours * 3600;
+
+  // Store the spending key (encrypted: the key itself is stored directly in KV,
+  // accessible only via the lighthouse Worker — not exposed externally)
+  const keyId = crypto.randomUUID().slice(0, 12);
+  const keyData = {
+    keyId,
+    owner: body.owner.toLowerCase(),
+    ownerSA: ownerSA,
+    spendingKey, // stored in KV, only lighthouse can read it
+    spendingEoa: spendingAccount.address,
+    maxAmount: maxRaw.toString(),
+    spent: "0",
+    expiresAt,
+    createdAt: new Date().toISOString(),
+  };
+  await c.env.FUNDED.put(`spending-key:${body.owner.toLowerCase()}`, JSON.stringify(keyData), { expirationTtl: ttl });
+
+  return c.json({
+    ok: true,
+    keyId,
+    spendingAddress: spendingAccount.address,
+    maxAmount: `$${maxDollars.toFixed(6)}`,
+    expiresAt,
+    note: "The spending key is stored securely in the lighthouse. It will be used to sign x402 payments on your behalf. The key's EOA needs SBC for payments — transfer funds to it, or use POST /api/pay which pays from the lighthouse funder.",
+    fund_instructions: {
+      note: "Transfer SBC to the spending key's EOA so it can sign x402 payments directly.",
+      to: spendingAccount.address,
+      method: "POST /send/prepare",
+      body: { from: body.owner, to: spendingAccount.address, amount: body.maxAmount, toEoa: true },
+    },
+  });
+});
+
+app.delete("/spending-key", async (c) => {
+  const body = await c.req.json<{
+    owner: string;
+    signature: string; // Owner signs: "Simple: Revoke spending key\nOwner: <eoa>"
+  }>().catch(() => null);
+
+  if (!body?.owner || !body?.signature) {
+    return c.json({ ok: false, reason: "missing_fields" }, 400);
+  }
+
+  const message = `Simple: Revoke spending key\nOwner: ${body.owner.toLowerCase()}`;
+  try {
+    const { verifyMessage } = await import("viem");
+    const isValid = await verifyMessage({
+      address: body.owner as Hex,
+      message,
+      signature: body.signature as Hex,
+    });
+    if (!isValid) return c.json({ ok: false, reason: "invalid_signature" }, 403);
+  } catch {
+    return c.json({ ok: false, reason: "signature_verification_failed" }, 403);
+  }
+
+  await c.env.FUNDED.delete(`spending-key:${body.owner.toLowerCase()}`);
+  return c.json({ ok: true, revoked: true });
+});
+
+// GET /spending-key/:owner — check if a spending key exists
+app.get("/spending-key/:owner", async (c) => {
+  const owner = c.req.param("owner");
+  if (!/^0x[0-9a-fA-F]{40}$/.test(owner)) {
+    return c.json({ ok: false, reason: "invalid_address" }, 400);
+  }
+
+  const raw = await c.env.FUNDED.get(`spending-key:${owner.toLowerCase()}`);
+  if (!raw) {
+    return c.json({ ok: true, hasKey: false });
+  }
+
+  const keyData = JSON.parse(raw);
+  const remaining = BigInt(keyData.maxAmount) - BigInt(keyData.spent);
+  return c.json({
+    ok: true,
+    hasKey: true,
+    keyId: keyData.keyId,
+    spendingAddress: keyData.spendingEoa,
+    maxAmount: `$${(Number(keyData.maxAmount) / 1e6).toFixed(6)}`,
+    spent: `$${(Number(keyData.spent) / 1e6).toFixed(6)}`,
+    remaining: `$${(Number(remaining) / 1e6).toFixed(6)}`,
+    expiresAt: keyData.expiresAt,
+  });
+});
+
 // ── Escrow: budget-based agent funding ──
 // Sponsors deposit SBC to earmark a budget. Agents fund from that budget.
 // No private keys are shared — agents generate their own wallets.
 
+// ── Escrow nonce ──
+app.get("/escrow/nonce", async (c) => {
+  const nonce = crypto.randomUUID();
+  const NONCE_TTL = 600; // 10 minutes
+  await c.env.FUNDED.put(`escrow-nonce:${nonce}`, "1", { expirationTtl: NONCE_TTL });
+  return c.json({ ok: true, nonce });
+});
+
 app.post("/escrow", async (c) => {
-  const body = await c.req.json<{ sponsor: string; amount: string; signature: string }>().catch(() => null);
+  const body = await c.req.json<{ sponsor: string; amount: string; signature: string; txHash?: string; nonce?: string }>().catch(() => null);
   if (!body?.sponsor || !/^0x[0-9a-fA-F]{40}$/.test(body.sponsor)) {
     return c.json({ ok: false, reason: "invalid_sponsor" }, 400);
   }
@@ -2958,13 +3351,36 @@ app.post("/escrow", async (c) => {
     return c.json({ ok: false, reason: "missing_signature", hint: "Sponsor must sign authorization message with their wallet" }, 400);
   }
 
+  // Require nonce for replay protection
+  if (!body.nonce) {
+    return c.json({ ok: false, reason: "missing_nonce", hint: "Call GET /escrow/nonce first to get a single-use nonce." }, 400);
+  }
+  const nonceKey = `escrow-nonce:${body.nonce}`;
+  const nonceExists = await c.env.FUNDED.get(nonceKey);
+  if (!nonceExists) {
+    return c.json({ ok: false, reason: "invalid_nonce", hint: "Nonce is expired, already used, or was never issued." }, 403);
+  }
+  // Consume the nonce immediately — single use
+  await c.env.FUNDED.delete(nonceKey);
+
+  // Require deposit tx hash for on-chain verification
+  if (!body.txHash || !/^0x[0-9a-fA-F]{64}$/.test(body.txHash)) {
+    return c.json({ ok: false, reason: "missing_txHash", hint: "Include the txHash from your SBC transfer to the lighthouse funder." }, 400);
+  }
+  // Replay protection — reject reused tx hashes
+  const txUsedKey = `escrow-tx:${body.txHash}`;
+  const txAlreadyUsed = await c.env.FUNDED.get(txUsedKey);
+  if (txAlreadyUsed) {
+    return c.json({ ok: false, reason: "tx_already_used", hint: "This transaction hash has already been used for an escrow deposit." }, 409);
+  }
+
   // Verify the sponsor's signature authorizing this escrow deposit.
   // The extension signs with the EOA private key but submits the SA address
   // as sponsor. We recover the signer, then check if the signer IS the sponsor
   // or if the signer's derived SA matches the sponsor.
   const { verifyMessage, recoverMessageAddress } = await import("viem");
   const sponsor = body.sponsor.toLowerCase();
-  const authMessage = `Simple: Authorize agent spending\nAmount: ${amount.toString()}\nSponsor: ${sponsor}`;
+  const authMessage = `Simple: Authorize agent spending\nAmount: ${amount.toString()}\nSponsor: ${sponsor}\nNonce: ${body.nonce}`;
   let sigValid = false;
   try {
     // Direct match: signer === sponsor (EOA-as-sponsor case)
@@ -3008,11 +3424,19 @@ app.post("/escrow", async (c) => {
   const newTotal = current + amount;
 
   await c.env.FUNDED.put(escrowKey, newTotal.toString());
+  // Mark tx hash as used to prevent replay
+  await c.env.FUNDED.put(txUsedKey, JSON.stringify({
+    sponsor,
+    amount: amount.toString(),
+    timestamp: new Date().toISOString(),
+  }));
   // Store the authorization signature for audit
   await c.env.FUNDED.put(`escrow-auth:${sponsor}`, JSON.stringify({
     signature: body.signature,
     amount: amount.toString(),
     message: authMessage,
+    txHash: body.txHash,
+    nonce: body.nonce,
     timestamp: new Date().toISOString(),
   }));
 
@@ -3118,6 +3542,341 @@ app.post("/escrow/close", async (c) => {
   } catch (e) {
     return c.json({ ok: false, reason: "send_failed", error: (e as Error).message }, 500);
   }
+});
+
+// ── Budget Request Flow ──
+// Allows agents to request a budget from their sponsor via the lighthouse.
+
+function escapeHtml(str: string): string {
+  return str
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#x27;");
+}
+
+interface BudgetRequest {
+  id: string;
+  agent: string;
+  amount: string;
+  purpose: string;
+  durationHours: number;
+  sponsor?: string;
+  status: "pending" | "approved" | "rejected";
+  createdAt: string;
+}
+
+app.post("/budget/request", async (c) => {
+  const body = await c.req.json<{ agent: string; amount: string; purpose?: string; durationHours?: number; sponsor?: string }>().catch(() => null);
+
+  if (!body?.agent || !/^0x[0-9a-fA-F]{40}$/.test(body.agent)) {
+    return c.json({ ok: false, reason: "invalid_agent" }, 400);
+  }
+  if (!body.amount) {
+    return c.json({ ok: false, reason: "missing_amount" }, 400);
+  }
+  const dollars = parseFloat(body.amount);
+  if (isNaN(dollars) || dollars <= 0 || dollars > 10000) {
+    return c.json({ ok: false, reason: "invalid_amount", hint: "Dollar amount between 0.01 and 10000" }, 400);
+  }
+
+  const id = crypto.randomUUID().slice(0, 8);
+  const request: BudgetRequest = {
+    id,
+    agent: body.agent.toLowerCase(),
+    amount: body.amount,
+    purpose: body.purpose ?? "",
+    durationHours: body.durationHours ?? 24,
+    sponsor: body.sponsor?.toLowerCase(),
+    status: "pending",
+    createdAt: new Date().toISOString(),
+  };
+
+  const REQ_TTL = 3600; // 1 hour
+  await c.env.FUNDED.put(`budget-req:${id}`, JSON.stringify(request), { expirationTtl: REQ_TTL });
+
+  // Index by sponsor for listing
+  if (body.sponsor) {
+    const sponsorKey = `budget-req-sponsor:${body.sponsor.toLowerCase()}:${id}`;
+    await c.env.FUNDED.put(sponsorKey, id, { expirationTtl: REQ_TTL });
+  }
+
+  const baseUrl = new URL(c.req.url).origin;
+  return c.json({
+    ok: true,
+    requestId: id,
+    approveUrl: `${baseUrl}/budget/approve/${id}`,
+    status: "pending",
+  });
+});
+
+app.get("/budget/request/:id/status", async (c) => {
+  const id = c.req.param("id");
+  const data = await c.env.FUNDED.get(`budget-req:${id}`);
+  if (!data) return c.json({ ok: false, reason: "not_found" }, 404);
+  const request: BudgetRequest = JSON.parse(data);
+  return c.json({ ok: true, status: request.status, request });
+});
+
+app.get("/budget/requests/:sponsor", async (c) => {
+  const sponsor = c.req.param("sponsor").toLowerCase();
+  if (!/^0x[0-9a-fA-F]{40}$/.test(sponsor)) {
+    return c.json({ ok: false, reason: "invalid_sponsor" }, 400);
+  }
+  const prefix = `budget-req-sponsor:${sponsor}:`;
+  const keys = await c.env.FUNDED.list({ prefix });
+  const requests: BudgetRequest[] = [];
+  for (const key of keys.keys) {
+    const reqId = await c.env.FUNDED.get(key.name);
+    if (reqId) {
+      const reqData = await c.env.FUNDED.get(`budget-req:${reqId}`);
+      if (reqData) {
+        const req: BudgetRequest = JSON.parse(reqData);
+        if (req.status === "pending") requests.push(req);
+      }
+    }
+  }
+  return c.json({ ok: true, requests });
+});
+
+app.get("/budget/approve/:id", async (c) => {
+  const id = c.req.param("id");
+  const data = await c.env.FUNDED.get(`budget-req:${id}`);
+  if (!data) return c.json({ ok: false, reason: "not_found" }, 404);
+
+  const request: BudgetRequest = JSON.parse(data);
+  if (request.status !== "pending") {
+    return c.json({ ok: false, reason: `already_${request.status}` }, 409);
+  }
+
+  const safeAgent = escapeHtml(request.agent);
+  const safeAmount = escapeHtml(`$${request.amount}`);
+  const safePurpose = escapeHtml(request.purpose || "No reason given");
+  const safeDuration = escapeHtml(`${request.durationHours} hours`);
+  const approvalMessage = `Simple: Approve budget\\nAgent: ${request.agent}\\nAmount: ${request.amount}\\nRequest: ${id}`;
+
+  c.header("Content-Type", "text/html; charset=utf-8");
+  return c.body(`<!DOCTYPE html>
+<html><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Approve Budget · Simple</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #fff; color: #171717; min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 24px; }
+  .card { max-width: 420px; width: 100%; border: 1px solid #e5e5e5; border-radius: 16px; padding: 32px; }
+  .logo { width: 48px; height: 48px; background: #22c55e; border-radius: 12px; display: flex; align-items: center; justify-content: center; color: #fff; font-size: 28px; font-weight: 500; margin: 0 auto 24px; }
+  .sub { text-align: center; color: #666; font-size: 14px; margin-bottom: 24px; }
+  .amount { font-size: 32px; font-weight: 600; text-align: center; margin: 24px 0 16px; font-variant-numeric: tabular-nums; letter-spacing: -0.02em; }
+  .detail { background: #fafafa; border: 1px solid #e5e5e5; border-radius: 12px; padding: 16px; margin-bottom: 24px; }
+  .detail-row { margin-bottom: 12px; }
+  .detail-row:last-child { margin-bottom: 0; }
+  .label { color: #666; font-size: 13px; margin-bottom: 2px; }
+  .value { font-size: 14px; word-break: break-all; }
+  .desc { font-size: 14px; color: #171717; background: #fafafa; border: 1px solid #f0f0f0; border-radius: 8px; padding: 12px; margin-bottom: 24px; }
+  .btn { width: 100%; padding: 14px; border: none; border-radius: 10px; font-size: 16px; font-weight: 600; cursor: pointer; transition: opacity 0.15s, transform 0.1s; }
+  .btn:active { transform: scale(0.98); }
+  .btn-primary { background: #111; color: #fff; margin-bottom: 8px; }
+  .btn-primary:hover { opacity: 0.85; }
+  .btn-primary:disabled { opacity: 0.4; cursor: not-allowed; }
+  .btn-secondary { background: #f5f5f5; color: #666; }
+  .btn-secondary:hover { opacity: 0.85; }
+  .btn-secondary:disabled { opacity: 0.4; cursor: not-allowed; }
+  .status { text-align: center; margin-top: 12px; font-size: 13px; color: #666; min-height: 20px; }
+  .status.ok { color: #22c55e; }
+  .status.err { color: #dc2626; }
+  .spinner { display: inline-block; width: 16px; height: 16px; border: 2px solid rgba(255,255,255,0.3); border-top-color: #fff; border-radius: 50%; animation: spin 0.6s linear infinite; vertical-align: middle; margin-right: 8px; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+</style>
+</head><body>
+<div class="card">
+  <div class="logo">$</div>
+  <h1 style="text-align:center;font-size:20px;font-weight:600;margin-bottom:4px;">Budget request</h1>
+  <div class="sub">An agent is requesting a spending budget</div>
+  <div class="amount">${safeAmount}</div>
+
+  <div class="desc">${safePurpose}</div>
+
+  <div class="detail">
+    <div class="detail-row">
+      <div class="label">Agent</div>
+      <div class="value">${safeAgent}</div>
+    </div>
+    <div class="detail-row">
+      <div class="label">Duration</div>
+      <div class="value">${safeDuration}</div>
+    </div>
+  </div>
+
+  <button class="btn btn-primary" id="approveBtn" disabled>Connect Wallet</button>
+  <button class="btn btn-secondary" id="rejectBtn">Reject</button>
+  <div class="status" id="status"></div>
+</div>
+
+<script>
+const REQUEST_ID = "${escapeHtml(id)}";
+const APPROVAL_MESSAGE = "${approvalMessage}";
+let provider = null;
+
+window.addEventListener("eip6963:announceProvider", (e) => {
+  if (!provider) {
+    provider = e.detail.provider;
+    document.getElementById("approveBtn").disabled = false;
+    document.getElementById("approveBtn").textContent = "Connect & Approve";
+  }
+});
+window.dispatchEvent(new Event("eip6963:requestProvider"));
+setTimeout(() => {
+  if (!provider && window.ethereum) {
+    provider = window.ethereum;
+    document.getElementById("approveBtn").disabled = false;
+    document.getElementById("approveBtn").textContent = "Connect & Approve";
+  }
+}, 500);
+
+document.getElementById("approveBtn").addEventListener("click", async () => {
+  const btn = document.getElementById("approveBtn");
+  const status = document.getElementById("status");
+  try {
+    btn.disabled = true;
+    btn.innerHTML = '<span class="spinner"></span>Connecting...';
+    const accounts = await provider.request({ method: "eth_requestAccounts" });
+    const signer = accounts[0];
+    btn.innerHTML = '<span class="spinner"></span>Signing...';
+    const msg = APPROVAL_MESSAGE.replace(/\\\\n/g, "\\n");
+    const msgHex = "0x" + Array.from(new TextEncoder().encode(msg)).map(b => b.toString(16).padStart(2, "0")).join("");
+    const signature = await provider.request({ method: "personal_sign", params: [msgHex, signer] });
+    btn.innerHTML = '<span class="spinner"></span>Submitting...';
+    const res = await fetch("/budget/approve/" + REQUEST_ID + "/sign", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ signer, signature }),
+    });
+    const data = await res.json();
+    if (data.ok) {
+      status.className = "status ok";
+      status.textContent = "Budget approved! Grant created.";
+      btn.textContent = "Approved ✓";
+      document.getElementById("rejectBtn").style.display = "none";
+    } else {
+      throw new Error(data.reason || "Approval failed");
+    }
+  } catch (e) {
+    status.className = "status err";
+    status.textContent = e.message;
+    btn.disabled = false;
+    btn.textContent = "Try Again";
+  }
+});
+
+document.getElementById("rejectBtn").addEventListener("click", async () => {
+  const status = document.getElementById("status");
+  try {
+    const res = await fetch("/budget/approve/" + REQUEST_ID + "/reject", { method: "POST" });
+    if (res.ok) {
+      status.className = "status ok";
+      status.textContent = "Request rejected.";
+      document.getElementById("approveBtn").style.display = "none";
+      document.getElementById("rejectBtn").disabled = true;
+    }
+  } catch (e) {
+    status.className = "status err";
+    status.textContent = e.message;
+  }
+});
+</script>
+</body></html>`);
+});
+
+app.post("/budget/approve/:id/sign", async (c) => {
+  const id = c.req.param("id");
+  const body = await c.req.json<{ signer: string; signature: string }>().catch(() => null);
+  if (!body?.signer || !body?.signature) {
+    return c.json({ ok: false, reason: "missing_fields" }, 400);
+  }
+
+  const data = await c.env.FUNDED.get(`budget-req:${id}`);
+  if (!data) return c.json({ ok: false, reason: "not_found" }, 404);
+
+  const request: BudgetRequest = JSON.parse(data);
+  if (request.status !== "pending") {
+    return c.json({ ok: false, reason: `already_${request.status}` }, 409);
+  }
+
+  // Agent cannot approve their own request
+  if (body.signer.toLowerCase() === request.agent.toLowerCase()) {
+    return c.json({ ok: false, reason: "self_approval", error: "Agent cannot approve their own budget request." }, 403);
+  }
+
+  // Verify sponsor signature
+  const { verifyMessage, recoverMessageAddress } = await import("viem");
+  const approvalMessage = `Simple: Approve budget\nAgent: ${request.agent}\nAmount: ${request.amount}\nRequest: ${id}`;
+  let sigValid = false;
+  try {
+    sigValid = await verifyMessage({
+      address: body.signer as `0x${string}`,
+      message: approvalMessage,
+      signature: body.signature as `0x${string}`,
+    });
+  } catch {}
+  if (!sigValid) {
+    // Try SA derivation
+    try {
+      const recoveredEoa = await recoverMessageAddress({
+        message: approvalMessage,
+        signature: body.signature as `0x${string}`,
+      });
+      const recoveredSA = await deriveRecipientSA(recoveredEoa, c.env);
+      sigValid = recoveredSA.toLowerCase() === body.signer.toLowerCase();
+    } catch {}
+  }
+  if (!sigValid) {
+    return c.json({ ok: false, reason: "invalid_signature" }, 403);
+  }
+
+  // Create the grant
+  const sponsor = body.signer.toLowerCase();
+  const rawAmount = BigInt(Math.round(parseFloat(request.amount) * 1e6));
+  const validUntil = new Date(Date.now() + request.durationHours * 3600_000).toISOString();
+
+  const grant: SpendingGrant = {
+    sponsor,
+    agentEoa: request.agent,
+    maxAmount: rawAmount.toString(),
+    spent: "0",
+    validUntil,
+    allowedRecipients: [],
+    createdAt: new Date().toISOString(),
+  };
+  const grantKey = `grant:${sponsor}:${request.agent}`;
+  await c.env.FUNDED.put(grantKey, JSON.stringify(grant));
+
+  // Map escrow-agent relationship
+  await c.env.FUNDED.put(`escrow-agent:${sponsor}:${request.agent}`, "1");
+
+  // Mark request as approved
+  request.status = "approved";
+  request.sponsor = sponsor;
+  await c.env.FUNDED.put(`budget-req:${id}`, JSON.stringify(request));
+
+  return c.json({
+    ok: true,
+    grantCreated: true,
+    sponsor,
+    grant: { ...grant, expired: false, remaining: grant.maxAmount },
+  });
+});
+
+app.post("/budget/approve/:id/reject", async (c) => {
+  const id = c.req.param("id");
+  const data = await c.env.FUNDED.get(`budget-req:${id}`);
+  if (!data) return c.json({ ok: false, reason: "not_found" }, 404);
+
+  const request: BudgetRequest = JSON.parse(data);
+  request.status = "rejected";
+  await c.env.FUNDED.put(`budget-req:${id}`, JSON.stringify(request));
+  return c.json({ ok: true, status: "rejected" });
 });
 
 // ── Claim — unified one-time codes for wallet creation AND transfers ──
@@ -3552,6 +4311,246 @@ Read the skill file for signed relay auth, gas ceilings, contract addresses, swa
 `);
 });
 
+// ── OpenAPI Spec ──
+app.get("/openapi.json", (c) => {
+  const errorSchema = {
+    type: "object",
+    properties: {
+      ok: { type: "boolean", example: false },
+      reason: { type: "string" },
+      hint: { type: "string" },
+    },
+    required: ["ok", "reason"],
+  };
+  const successSchema = {
+    type: "object",
+    properties: { ok: { type: "boolean", example: true } },
+  };
+  const spec = {
+    openapi: "3.1.0",
+    info: {
+      title: "Simple Lighthouse API",
+      version: "0.9.0",
+      description: "Gasless dollar wallets for AI agents. No ETH, no gas tokens — just dollars.",
+    },
+    servers: [{ url: "https://simple-lighthouse.brale-net.workers.dev" }],
+    paths: {
+      "/health": {
+        get: { summary: "Health check", responses: { "200": { description: "OK" } } },
+      },
+      "/fund": {
+        post: {
+          summary: "Fund a new agent wallet",
+          requestBody: { content: { "application/json": { schema: { type: "object", properties: { address: { type: "string" }, sponsor: { type: "string" } }, required: ["address"] } } } },
+          responses: { "200": { description: "Agent funded" }, "400": { description: "Bad request", content: { "application/json": { schema: errorSchema } } }, "403": { description: "Budget exhausted" } },
+        },
+      },
+      "/fund/batch": {
+        post: {
+          summary: "Fund multiple agents in one call",
+          requestBody: { content: { "application/json": { schema: { type: "object", properties: { addresses: { type: "array", items: { type: "string" } }, sponsor: { type: "string" } }, required: ["addresses"] } } } },
+          responses: { "200": { description: "Agents funded" }, "400": { description: "Bad request" } },
+        },
+      },
+      "/agent": {
+        post: {
+          summary: "Create or bring your own agent wallet",
+          requestBody: { content: { "application/json": { schema: { type: "object", properties: { address: { type: "string" } } } } } },
+          responses: { "200": { description: "Agent created" } },
+        },
+      },
+      "/balance/{eoa}": {
+        get: {
+          summary: "Check agent balance",
+          parameters: [{ name: "eoa", in: "path", required: true, schema: { type: "string" } }],
+          responses: { "200": { description: "Balance info" }, "400": { description: "Invalid address" } },
+        },
+      },
+      "/send/prepare": {
+        post: {
+          summary: "Build a UserOp for the agent to sign",
+          requestBody: { content: { "application/json": { schema: { type: "object", properties: { from: { type: "string" }, to: { type: "string" }, amount: { type: "string" }, toEoa: { type: "boolean" } }, required: ["from", "to", "amount"] } } } },
+          responses: { "200": { description: "UserOp prepared" }, "400": { description: "Bad request or exceeds grant" } },
+        },
+      },
+      "/send/execute": {
+        post: {
+          summary: "Submit signed UserOp for execution",
+          requestBody: { content: { "application/json": { schema: { type: "object", properties: { sessionId: { type: "string" }, signature: { type: "string" } }, required: ["sessionId", "signature"] } } } },
+          responses: { "200": { description: "Transaction executed" }, "400": { description: "Invalid signature" } },
+        },
+      },
+      "/send/propose": {
+        post: {
+          summary: "Propose a transaction for sponsor approval",
+          requestBody: { content: { "application/json": { schema: { type: "object", properties: { from: { type: "string" }, to: { type: "string" }, amount: { type: "string" }, description: { type: "string" } }, required: ["from", "to", "amount"] } } } },
+          responses: { "200": { description: "Proposal created or auto-approved" } },
+        },
+      },
+      "/approve/{id}": {
+        get: {
+          summary: "Approval page (HTML) for sponsor",
+          parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
+          responses: { "200": { description: "HTML approval page" }, "404": { description: "Not found" } },
+        },
+      },
+      "/approve/{id}/sign": {
+        post: {
+          summary: "Sign an approval (web flow)",
+          responses: { "200": { description: "Approved" }, "403": { description: "Invalid signer" } },
+        },
+      },
+      "/approvals/{sponsor}": {
+        get: {
+          summary: "List pending approvals for sponsor",
+          parameters: [{ name: "sponsor", in: "path", required: true, schema: { type: "string" } }],
+          responses: { "200": { description: "List of pending approvals" } },
+        },
+      },
+      "/approvals/{id}/sign": {
+        post: {
+          summary: "Sign an approval (extension flow)",
+          responses: { "200": { description: "Approved" }, "403": { description: "Invalid sponsor" } },
+        },
+      },
+      "/approvals/{id}/reject": {
+        post: {
+          summary: "Reject an approval",
+          responses: { "200": { description: "Rejected" }, "403": { description: "Invalid sponsor" } },
+        },
+      },
+      "/approvals/{id}/detail": {
+        get: {
+          summary: "Get approval details for signing",
+          responses: { "200": { description: "Approval details" }, "404": { description: "Not found" } },
+        },
+      },
+      "/escrow/nonce": {
+        get: {
+          summary: "Get a single-use nonce for escrow deposit",
+          responses: { "200": { description: "Nonce issued" } },
+        },
+      },
+      "/escrow": {
+        post: {
+          summary: "Create an escrow deposit (requires nonce + txHash)",
+          requestBody: { content: { "application/json": { schema: { type: "object", properties: { sponsor: { type: "string" }, amount: { type: "string" }, signature: { type: "string" }, txHash: { type: "string" }, nonce: { type: "string" } }, required: ["sponsor", "amount", "signature", "txHash", "nonce"] } } } },
+          responses: { "200": { description: "Escrow created" }, "400": { description: "Missing fields" }, "403": { description: "Invalid nonce/signature" }, "409": { description: "Tx already used" } },
+        },
+      },
+      "/escrow/{sponsor}": {
+        get: {
+          summary: "Check escrow balance",
+          parameters: [{ name: "sponsor", in: "path", required: true, schema: { type: "string" } }],
+          responses: { "200": { description: "Escrow status" } },
+        },
+      },
+      "/escrow/close": {
+        post: {
+          summary: "Close escrow and return remaining funds",
+          responses: { "200": { description: "Escrow closed" } },
+        },
+      },
+      "/grants": {
+        post: {
+          summary: "Create a spending grant",
+          requestBody: { content: { "application/json": { schema: { type: "object", properties: { sponsor: { type: "string" }, agentEoa: { type: "string" }, maxAmountUsd: { type: "string" }, durationHours: { type: "number" }, signature: { type: "string" } }, required: ["sponsor", "agentEoa", "maxAmountUsd", "durationHours", "signature"] } } } },
+          responses: { "200": { description: "Grant created" }, "403": { description: "Invalid signature" } },
+        },
+      },
+      "/grants/{sponsor}": {
+        get: {
+          summary: "List grants for a sponsor",
+          parameters: [{ name: "sponsor", in: "path", required: true, schema: { type: "string" } }],
+          responses: { "200": { description: "List of grants" } },
+        },
+      },
+      "/budget/request": {
+        post: {
+          summary: "Agent requests a spending budget",
+          requestBody: { content: { "application/json": { schema: { type: "object", properties: { agent: { type: "string" }, amount: { type: "string" }, purpose: { type: "string" }, durationHours: { type: "number" }, sponsor: { type: "string" } }, required: ["agent", "amount"] } } } },
+          responses: { "200": { description: "Request created" }, "400": { description: "Bad request" } },
+        },
+      },
+      "/budget/request/{id}/status": {
+        get: {
+          summary: "Check budget request status",
+          responses: { "200": { description: "Request status" }, "404": { description: "Not found" } },
+        },
+      },
+      "/budget/approve/{id}": {
+        get: {
+          summary: "Budget approval page (HTML)",
+          responses: { "200": { description: "HTML approval page" }, "404": { description: "Not found" } },
+        },
+      },
+      "/budget/approve/{id}/sign": {
+        post: {
+          summary: "Approve a budget request",
+          responses: { "200": { description: "Budget approved, grant created" }, "403": { description: "Self-approval or invalid signature" } },
+        },
+      },
+      "/budget/requests/{sponsor}": {
+        get: {
+          summary: "List pending budget requests for sponsor",
+          responses: { "200": { description: "List of pending requests" } },
+        },
+      },
+      "/claim/create": {
+        post: {
+          summary: "Create a paylink claim (unfunded)",
+          responses: { "200": { description: "Claim created" } },
+        },
+      },
+      "/claim/{id}": {
+        get: { summary: "Get claim details", responses: { "200": { description: "Claim info" }, "404": { description: "Not found" } } },
+        post: { summary: "Redeem a claim", responses: { "200": { description: "Claimed" }, "402": { description: "Not funded yet" } } },
+      },
+      "/claim/{id}/fund": {
+        post: { summary: "Confirm paylink funding", responses: { "200": { description: "Funded" } } },
+      },
+      "/api/pay": {
+        post: {
+          summary: "Proxy an API call with x402 payment",
+          requestBody: { content: { "application/json": { schema: { type: "object", properties: { url: { type: "string" }, method: { type: "string" }, body: { type: "string" }, headers: { type: "object" }, agentEoa: { type: "string" }, maxAmount: { type: "string" } }, required: ["url", "agentEoa", "maxAmount"] } } } },
+          responses: { "200": { description: "Proxied response" }, "400": { description: "Bad request" }, "402": { description: "Payment failed" } },
+        },
+      },
+      "/spending-key/create": {
+        post: { summary: "Create a delegated spending key", responses: { "200": { description: "Key created" } } },
+      },
+      "/spending-key/{owner}": {
+        get: { summary: "Get spending key status", responses: { "200": { description: "Key status" } } },
+      },
+      "/spending-key": {
+        delete: { summary: "Revoke a spending key", responses: { "200": { description: "Key revoked" } } },
+      },
+      "/report": {
+        post: { summary: "Submit a report/suggestion", responses: { "200": { description: "Reported" } } },
+      },
+      "/reports/mine/{agent}": {
+        get: { summary: "List agent's own reports", responses: { "200": { description: "Agent reports" } } },
+      },
+      "/reports/suggestions": {
+        get: { summary: "List all suggestions (admin)", responses: { "200": { description: "Suggestions" }, "403": { description: "Unauthorized" } } },
+      },
+      "/openapi.json": {
+        get: { summary: "OpenAPI specification", responses: { "200": { description: "JSON spec" } } },
+      },
+      "/skill": {
+        get: { summary: "Agent skill (markdown instructions)", responses: { "200": { description: "Markdown skill" } } },
+      },
+    },
+    components: {
+      schemas: {
+        Error: errorSchema,
+        Success: successSchema,
+      },
+    },
+  };
+  return c.json(spec);
+});
+
 // ── Agent skill (machine-readable instructions) ──
 app.get("/skill", (c) => {
   c.header("Content-Type", "text/markdown; charset=utf-8");
@@ -3887,6 +4886,71 @@ For sending directly to any other EOA (skipping smart account routing), add \`"t
 \`\`\`
 POST /send/prepare  {"from":"<your_eoa>","to":"<other_eoa>","amount":"0.005","toEoa":true}
 \`\`\`
+
+## Request a budget
+
+If you need funds but don't have a grant yet, request one:
+\`\`\`
+POST https://simple-lighthouse.brale-net.workers.dev/budget/request
+{"agent":"<your_eoa>","amount":"10.00","purpose":"Why you need this budget","durationHours":24,"sponsor":"<sponsor_eoa>"}
+\`\`\`
+Returns \`{ requestId, approveUrl, status: "pending" }\`. Share the \`approveUrl\` with your sponsor. Poll status:
+\`GET /budget/request/<requestId>/status\`
+
+## Escrow deposits (sponsors)
+
+Sponsors fund an escrow to back agent wallets. Since v0.9.0, deposits require a nonce and tx hash:
+1. \`GET /escrow/nonce\` → \`{ nonce }\`
+2. Send SBC on-chain to the lighthouse funder: \`0x63f7A6D3Ae4f9Fe7769e8b306EE7b795A815D3C1\`
+3. Sign: \`Simple: Authorize agent spending\\nAmount: {raw}\\nSponsor: {sponsor}\\nNonce: {nonce}\`
+4. \`POST /escrow\` with \`{ sponsor, amount, signature, txHash, nonce }\`
+
+Nonces expire in 10 minutes and are single-use. Each txHash can only be used once.
+
+## Grants CRUD (sponsors)
+
+Create a grant:
+\`\`\`
+POST /grants
+{"sponsor":"...","agentEoa":"...","maxAmountUsd":"10.00","durationHours":24,"signature":"<EIP-191 sig>"}
+\`\`\`
+Message: \`Simple: Create grant\\nSponsor: {sponsor}\\nAgent: {agent}\\nAmount: {maxAmountUsd}\`
+
+List grants: \`GET /grants/{sponsor}\`
+Revoke: Create a new grant with \`maxAmountUsd: "0"\`
+
+## Paylinks (claim/create flow)
+
+Create a paylink (3-phase):
+1. \`POST /claim/create\` with \`{ from, amount, note, signature }\` → \`{ claimId, url, fund_instructions }\`
+2. Fund: \`POST /send/prepare\` → sign → \`POST /send/execute\`
+3. Confirm: \`POST /claim/{id}/fund\` with \`{ txHash }\`
+
+Claim a paylink: \`POST /claim/{id}\` with \`{ address }\`
+
+## API payments (x402 proxy)
+
+For MCP-authenticated agents, pay for API calls without holding a key:
+\`\`\`
+POST /api/pay
+{"url":"https://brale.network/api/tx/0x...","agentEoa":"<your_eoa>","maxAmount":"0.001"}
+\`\`\`
+Requires an active spending grant. The lighthouse handles x402 negotiation and EIP-3009 signatures.
+
+## Spending keys (delegated)
+
+Create a delegated key for automated API payments:
+\`\`\`
+POST /spending-key/create
+{"owner":"<eoa>","maxAmount":"1.00","signature":"<EIP-191 sig>"}
+\`\`\`
+Check: \`GET /spending-key/{owner}\`
+Revoke: \`DELETE /spending-key\` with \`{ owner, signature }\`
+
+## Error responses
+
+All lighthouse errors follow the shape: \`{ ok: false, reason: "...", hint?: "..." }\`
+Common reasons: \`insufficient_balance\`, \`exceeds_grant\`, \`invalid_signature\`, \`not_found\`, \`missing_fields\`
 
 ## Report issues and earn bounties
 

@@ -169,6 +169,83 @@ export function registerSendTools(
   );
 
   server.registerTool(
+    "pay_api",
+    {
+      description:
+        "Call a paid API endpoint. The lighthouse makes the request and auto-pays any x402/MPP payment challenge, debiting your spending grant. Returns the API response. Max $1.00 per call.",
+      inputSchema: {
+        url: z.string().describe("The HTTPS URL to call."),
+        method: z.enum(["GET", "POST", "PUT", "DELETE"]).optional().describe("HTTP method (default GET)."),
+        headers: z.record(z.string(), z.string()).optional().describe("Additional request headers."),
+        body: z.string().optional().describe("Request body (for POST/PUT)."),
+        maxAmount: z.string().optional().describe('Max payment for this call in dollars (default "0.01", max "1.00").'),
+      },
+    },
+    async ({ url, method, headers, body: reqBody, maxAmount }) => {
+      const res = await env.LIGHTHOUSE_SERVICE.fetch(
+        new Request("https://lighthouse/api/pay", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            url,
+            from: props.eoa,
+            method: method ?? "GET",
+            headers,
+            body: reqBody,
+            maxAmount: maxAmount ?? "0.01",
+          }),
+        }),
+      );
+      const data = await res.json();
+      return { content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }] };
+    },
+  );
+
+  server.registerTool(
+    "create_spending_key",
+    {
+      description:
+        "Create a delegated spending key for x402 API payments. The key is stored securely in the lighthouse and signs payments on your behalf, up to the limit you set. Requires your wallet signature.",
+      inputSchema: {
+        maxAmount: z.string().describe('Max total spend in dollars (e.g. "5.00", max $100).'),
+        durationHours: z.number().optional().describe("How long the key is valid (default 24 hours)."),
+        signature: z.string().describe('Sign: "Simple: Create spending key\\nOwner: <your_eoa>\\nMax: $<amount>"'),
+      },
+    },
+    async ({ maxAmount, durationHours, signature }) => {
+      const res = await env.LIGHTHOUSE_SERVICE.fetch(
+        new Request("https://lighthouse/spending-key/create", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            owner: props.eoa,
+            maxAmount,
+            durationHours,
+            signature,
+          }),
+        }),
+      );
+      const data = await res.json();
+      return { content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }] };
+    },
+  );
+
+  server.registerTool(
+    "check_spending_key",
+    {
+      description: "Check if you have an active spending key and its remaining balance.",
+      inputSchema: {},
+    },
+    async () => {
+      const res = await env.LIGHTHOUSE_SERVICE.fetch(
+        new Request(`https://lighthouse/spending-key/${props.eoa}`),
+      );
+      const data = await res.json();
+      return { content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }] };
+    },
+  );
+
+  server.registerTool(
     "create_receive_code",
     {
       description:
@@ -352,6 +429,57 @@ export function registerSendTools(
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: "{}",
+        }),
+      );
+      const data = await res.json();
+      return { content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }] };
+    },
+  );
+
+  server.registerTool(
+    "request_budget",
+    {
+      description:
+        "Request a spending budget from the sponsor. Creates a pending budget request that the sponsor can approve via a web link or the extension. The agent address is automatically set.",
+      inputSchema: {
+        amount: z.string().describe("Dollar amount to request, e.g. '10.00'."),
+        purpose: z.string().optional().describe("Why the agent needs this budget."),
+        durationHours: z.number().optional().describe("Grant duration in hours (default: 24)."),
+        sponsor: z.string().optional().describe("Sponsor address (if known)."),
+      },
+    },
+    async ({ amount, purpose, durationHours, sponsor }) => {
+      const res = await env.LIGHTHOUSE_SERVICE.fetch(
+        new Request("https://lighthouse/budget/request", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            agent: props.eoa,
+            amount,
+            purpose,
+            durationHours,
+            sponsor,
+          }),
+        }),
+      );
+      const data = await res.json();
+      return { content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }] };
+    },
+  );
+
+  server.registerTool(
+    "check_budget_request",
+    {
+      description:
+        "Check the status of a budget request. Poll this after request_budget to see if the sponsor has approved.",
+      inputSchema: {
+        requestId: z.string().describe("Request ID from request_budget response."),
+      },
+    },
+    async ({ requestId }) => {
+      const res = await env.LIGHTHOUSE_SERVICE.fetch(
+        new Request(`https://lighthouse/budget/request/${requestId}/status`, {
+          method: "GET",
         }),
       );
       const data = await res.json();

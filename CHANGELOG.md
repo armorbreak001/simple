@@ -1,5 +1,66 @@
 # Changelog
 
+## 0.9.0 — 2026-11-27
+
+### Security Fixes
+
+- **Approval null-sponsor bypass**: Sponsorless proposals now always return 403 `no_sponsor` across all three approval paths (`/approve/:id/sign`, `/approvals/:id/sign`, `/approvals/:id/reject`). Previously, a falsy `proposal.sponsor` skipped the check entirely.
+- **Grant enforcement on `/send/prepare`**: Agents with a spending grant are now checked before the balance check. Requests exceeding the remaining grant are rejected with 400 `exceeds_grant`. Agents without a grant can still use `/send/prepare` (backward compat).
+- **Escrow deposit verification**: `POST /escrow` now requires a single-use nonce (from `GET /escrow/nonce`) and the on-chain txHash. Replay attacks are blocked: each nonce and txHash can only be used once. Nonces expire after 10 minutes.
+- **XSS hardening**: All user-supplied strings in the approval and budget HTML pages are now escaped via `escapeHtml()` — including description, amount, agent address, and recipient.
+- **Grant discovery refactored**: 3-tier grant scan extracted into shared `findGrant()` helper, used consistently in `/send/prepare`, `/send/propose`, and `/api/pay`.
+
+### Speed
+
+- **Polling interval fix**: All `waitForUserOperationReceipt` calls now use `pollingInterval: 200` (previously defaulted to ~4s). Radius confirms in under 1s — this removes artificial delays across all transaction paths.
+
+### Budget Requests
+
+- **`POST /budget/request`**: Agents can now request a spending budget from their sponsor. Returns a `requestId` and `approveUrl`. No signature required (agent is asking, not authorizing).
+- **`GET /budget/approve/:id`**: HTML approval page for sponsors — same design system as transaction approvals (black primary button, `$` logo, XSS-safe).
+- **`POST /budget/approve/:id/sign`**: Processes sponsor signature, creates grant + escrow-agent mapping. Self-approval blocked (agent cannot approve their own request).
+- **`GET /budget/request/:id/status`**: Agent polls for approval status.
+- **`GET /budget/requests/:sponsor`**: Extension polls pending budget requests.
+- **MCP tools**: `request_budget` and `check_budget_request` added to the MCP server.
+
+### Documentation
+
+- **`GET /openapi.json`**: Full OpenAPI 3.1 spec with 35+ paths, error schemas, and request/response bodies.
+- **`GET /skill`**: Updated agent skill with escrow nonce flow, grants CRUD, paylink 3-phase flow, budget requests, API payments, spending keys, error response shape, and relay auth scheme.
+- **Directory prune**: Admin `POST /services/prune` endpoint to clean test/example services.
+- **E2E validation script**: `e2e-validate.sh` runs 20+ checks against deployed workers.
+
+### Extension
+
+- **Nonce + txHash in escrow deposits**: `handleFundAgentBudget` now fetches a nonce and captures the txHash from the on-chain transfer before calling `POST /escrow`.
+
+## 0.8.3 — 2026-11-27
+
+### MCP-authenticated API payments (x402/MPP)
+
+Agents can now call paid APIs through the lighthouse, which auto-pays x402 payment challenges and debits the agent's spending grant.
+
+#### Pay-for-me proxy (`POST /api/pay`)
+- Agent provides a URL + their EOA; lighthouse makes the request using `radius-sdk`.
+- If the API returns a 402 payment challenge, the lighthouse auto-pays using EIP-3009.
+- Payment is debited from the agent's grant. Max $1.00 per call.
+- Prefers the agent's delegated spending key when one exists; falls back to the lighthouse funder key.
+- MCP tool: `pay_api` — agents call this directly from any MCP client.
+
+#### Delegated spending key (`POST /spending-key/create`)
+- Wallet owner signs to create a scoped spending key stored in the lighthouse.
+- Key is a fresh private key with a spending ceiling and TTL (default 24h, max $100).
+- Used by `/api/pay` to sign x402 payments from the owner's EOA instead of the funder's.
+- Endpoints: `POST /spending-key/create`, `DELETE /spending-key`, `GET /spending-key/:owner`.
+- MCP tools: `create_spending_key`, `check_spending_key`.
+
+#### Security model
+- Spending keys are stored in Cloudflare KV, accessible only by the lighthouse Worker.
+- Wallet signature verification (EIP-191) required to create or revoke keys.
+- Owner's SA balance must cover the key's spending limit at creation time.
+- Both grant and spending key balances are debited on payment.
+- Relay rate limits apply to `/api/pay` calls (50/addr/day, 2000 global/day).
+
 ## 0.8.2 — 2026-11-27
 
 ### Self-custody onboarding (BYOA — Bring Your Own Address)

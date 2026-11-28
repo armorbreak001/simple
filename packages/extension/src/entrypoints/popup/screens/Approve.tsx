@@ -91,14 +91,23 @@ export function Approve({ onDone }: { onDone: () => void }) {
   if (approval.method === "personal_sign") {
     const message = approval.params.message as string;
     let displayMessage = message;
+    let isRawHash = false;
     try {
       if (message.startsWith("0x")) {
-        // Try to decode hex to UTF-8
         const bytes = [];
         for (let i = 2; i < message.length; i += 2) {
           bytes.push(parseInt(message.slice(i, i + 2), 16));
         }
-        displayMessage = new TextDecoder().decode(new Uint8Array(bytes));
+        const decoded = new TextDecoder().decode(new Uint8Array(bytes));
+        // Check if decoded text is mostly printable (not a raw hash)
+        const printable = decoded.replace(/[^\x20-\x7E\n\r\t]/g, "");
+        if (printable.length >= decoded.length * 0.8) {
+          displayMessage = decoded;
+        } else {
+          // Raw binary (e.g. UserOp hash) — show hex with label
+          displayMessage = message;
+          isRawHash = true;
+        }
       }
     } catch { /* keep hex */ }
 
@@ -112,8 +121,13 @@ export function Approve({ onDone }: { onDone: () => void }) {
           <p className="text-sm text-text-secondary mb-4">
             <span className="font-medium text-text-primary">{originDisplay}</span> wants you to sign:
           </p>
+          {isRawHash && (
+            <p className="text-xs text-text-secondary mb-2">
+              Transaction hash (UserOp)
+            </p>
+          )}
           <div className="w-full bg-surface border border-border rounded-xl p-4 mb-6 max-h-48 overflow-y-auto">
-            <p className="text-sm font-mono text-text-primary break-all whitespace-pre-wrap">
+            <p className={`text-sm font-mono text-text-primary break-all ${isRawHash ? "" : "whitespace-pre-wrap"}`}>
               {displayMessage.slice(0, 500)}
               {displayMessage.length > 500 && "…"}
             </p>

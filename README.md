@@ -54,9 +54,9 @@ Then load in Chrome:
 
 ## Status
 
-**v0.8.2 — Self-custody onboarding, gasless EOA consolidation, relay rate limiting.**
+**v0.9.0 — Field report fixes: 3 security holes closed, speed fix, budget requests, full OpenAPI spec.**
 
-Agents can now bring their own address (BYOA) — `POST /agent {address: "0x..."}` funds it without generating a server-side key. Gasless EOA→SA consolidation via EIP-3009 is exposed as a 3-step lighthouse API. The relay/paymaster is now rate-limited per address (50 UserOps/day) and globally (2000/day) to prevent gas budget abuse. Five security vulnerabilities closed in v0.8.0, paylink pre-funding in v0.8.1.
+Closes all 15 items from the November 27 field report. Security: approval null-sponsor bypass fixed, grant enforcement on `/send/prepare`, escrow deposit now requires nonce + txHash for replay protection, XSS hardening on all HTML pages. Speed: `pollingInterval: 200` on all receipt polling. New: `POST /budget/request` lets agents request budgets from sponsors (MCP: `request_budget`). Docs: `GET /openapi.json`, updated `/skill`, E2E validation script. 66 unit tests, 21 extension tests, 0 regressions. Previous: x402 payments (v0.8.3), BYOA (v0.8.2), paylink pre-funding (v0.8.1), five security fixes (v0.8.0).
 
 - **Faucet protected** — rate-limited per IP and globally, drip amount locked at $0.01
 - **Grants work end-to-end** — create → propose (auto-approved) → execute → spend tracked → over-grant → approval flow
