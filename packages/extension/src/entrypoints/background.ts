@@ -65,6 +65,11 @@ globalThis.fetch = createSignedFetch(RELAY_URL, _originalFetch);
 export default defineBackground(() => {
   console.log("[Simple] Background service worker started");
 
+  // ── Side panel: open on toolbar click instead of popup (#54) ──
+  // Disable the default popup so clicks go through chrome.action.onClicked
+  chrome.sidePanel?.setOptions?.({ enabled: true }).catch(() => {});
+  chrome.sidePanel?.setPanelBehavior?.({ openPanelOnActionClick: true }).catch(() => {});
+
   // Activity fetches go directly to Brale (CORS: Access-Control-Allow-Origin: *)
 
   // Set session storage access level on install
@@ -994,17 +999,31 @@ async function requestApproval(method: string, params: unknown, origin: string):
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     pendingApproval = { id, method, params, origin, resolve, reject };
 
-    // Open the popup for user approval
-    chrome.action.openPopup().catch(() => {
-      // If openPopup fails (e.g., user has popup pinned), try a window
-      chrome.windows.create({
-        url: chrome.runtime.getURL("popup.html?approve=1"),
-        type: "popup",
-        width: 400,
-        height: 600,
-        focused: true,
+    // Notify any open side panel / popup about the new approval
+    chrome.runtime.sendMessage({ type: "APPROVAL_PENDING" }).catch(() => {});
+
+    // Open side panel for user approval, fall back to popup window (#54)
+    const openPanel = async () => {
+      try {
+        // Get the active tab to open the side panel in its window
+        const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+        if (tab?.id && chrome.sidePanel?.open) {
+          await chrome.sidePanel.open({ tabId: tab.id });
+          return;
+        }
+      } catch {}
+      // Fallback: try popup, then window
+      chrome.action.openPopup().catch(() => {
+        chrome.windows.create({
+          url: chrome.runtime.getURL("popup.html?approve=1"),
+          type: "popup",
+          width: 400,
+          height: 600,
+          focused: true,
+        });
       });
-    });
+    };
+    openPanel();
   });
 }
 

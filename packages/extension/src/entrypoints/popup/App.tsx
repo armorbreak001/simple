@@ -66,6 +66,15 @@ export function App() {
         window.close();
       }
     });
+
+    // Side panel stays mounted — listen for new approvals arriving (#54)
+    const listener = (msg: Record<string, unknown>) => {
+      if (msg.type === "APPROVAL_PENDING") {
+        setScreen("approve");
+      }
+    };
+    chrome.runtime.onMessage.addListener(listener);
+    return () => chrome.runtime.onMessage.removeListener(listener);
   }, []);
 
   useEffect(() => {

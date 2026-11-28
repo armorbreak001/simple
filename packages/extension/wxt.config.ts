@@ -3,10 +3,22 @@ import { defineConfig } from "wxt";
 export default defineConfig({
   srcDir: "src",
   modules: ["@wxt-dev/module-react"],
+  transformManifest(manifest) {
+    // Side panel replaces popup for toolbar clicks (#54).
+    // WXT auto-sets default_popup from the popup entrypoint — remove it
+    // so setPanelBehavior({ openPanelOnActionClick: true }) works.
+    // The popup.html still exists for fallback approval windows.
+    if (manifest.action) {
+      delete (manifest.action as Record<string, unknown>).default_popup;
+    }
+  },
   manifest: {
     name: "Simple",
     description: "A friendly dollar wallet",
-    permissions: ["storage", "alarms"],
+    permissions: ["storage", "alarms", "sidePanel"],
+    side_panel: {
+      default_path: "sidepanel.html",
+    },
     host_permissions: [
       "https://brale.network/*",
       "https://simple-relay.brale-net.workers.dev/*",
@@ -17,7 +29,8 @@ export default defineConfig({
       "https://swap.stablecoin.xyz/*",
     ],
     action: {
-      default_popup: "popup.html",
+      // No default_popup — side panel opens on click via setPanelBehavior (#54)
+      // Popup entrypoint kept as fallback for approval windows
       default_icon: {
         "16": "icon/16.png",
         "32": "icon/32.png",
