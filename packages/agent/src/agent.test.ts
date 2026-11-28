@@ -1,0 +1,281 @@
+/**
+ * @simple/agent package tests.
+ *
+ * Tests the core primitives: constants, types, wallet generation,
+ * signed relay fetch, receipt polling, and exports.
+ */
+import { describe, it, expect, vi, beforeEach } from "vitest";
+
+// Mock viem
+vi.mock("viem", () => ({
+  createPublicClient: () => ({
+    readContract: () =>
+      Promise.resolve("0xMockSmartAccountAddress000000000000000000"),
+    getGasPrice: () => Promise.resolve(1000000n),
+  }),
+  http: () => ({}),
+  parseAbi: () => [],
+  defineChain: (c: unknown) => c,
+  encodeFunctionData: () => "0xmockdata",
+  erc20Abi: [],
+  keccak256: (x: string) => `0x${"ab".repeat(32)}`,
+  toHex: (x: unknown) =>
+    typeof x === "bigint"
+      ? `0x${x.toString(16)}`
+      : typeof x === "number"
+        ? `0x${x.toString(16)}`
+        : `0x${Buffer.from(String(x)).toString("hex")}`,
+}));
+
+vi.mock("viem/accounts", () => ({
+  generatePrivateKey: () =>
+    "0xdeadbeef0123456789abcdef0123456789abcdef0123456789abcdef01234567",
+  privateKeyToAccount: () => ({
+    address:
+      "0xAgentEoaAddress0000000000000000000000000" as const,
+    signMessage: () => Promise.resolve("0xmocksig"),
+    signTypedData: () => Promise.resolve("0x" + "ab".repeat(32) + "cd".repeat(32) + "1b"),
+  }),
+}));
+
+vi.mock("permissionless/accounts", () => ({
+  toSimpleSmartAccount: () =>
+    Promise.resolve({ address: "0xMockSA", type: "simple" }),
+}));
+
+vi.mock("viem/account-abstraction", () => ({
+  createBundlerClient: () => ({
+    sendUserOperation: () => Promise.resolve("0xMockOpHash"),
+    request: () => Promise.resolve({ success: true, receipt: { transactionHash: "0xMockTxHash" } }),
+  }),
+  createPaymasterClient: () => ({}),
+}));
+
+// Mock fetch for receipt polling tests
+const mockFetch = vi.fn();
+
+describe("@simple/agent constants", () => {
+  it("exports all required constants", async () => {
+    const c = await import("./constants");
+    expect(c.CHAIN_ID).toBe(723487);
+    expect(c.SBC).toMatch(/^0x[0-9a-fA-F]{40}$/);
+    expect(c.ENTRY_POINT).toMatch(/^0x[0-9a-fA-F]{40}$/);
+    expect(c.FACTORY).toMatch(/^0x[0-9a-fA-F]{40}$/);
+    expect(c.RADIUS_RPC).toContain("radiustech.xyz");
+    expect(c.RELAY_URL).toContain("simple-relay");
+    expect(c.LIGHTHOUSE_URL).toContain("simple-lighthouse");
+    expect(c.DIRECTORY_URL).toContain("simple-directory");
+    expect(c.GAS_CEILINGS.preVerificationGas).toBe(25_000n);
+    expect(c.GAS_CEILINGS.verificationGasLimit).toBe(240_000n);
+    expect(c.GAS_CEILINGS.callGasLimit).toBe(150_000n);
+    expect(c.RADIUS_CHAIN.id).toBe(723487);
+  });
+});
+
+describe("@simple/agent types", () => {
+  it("AgentCredentials shape is importable", async () => {
+    const { generateWallet } = await import("./wallet");
+    const creds = await generateWallet();
+    expect(creds.privateKey).toMatch(/^0x/);
+    expect(creds.eoa).toMatch(/^0x/);
+    expect(creds.smartAccount).toBeDefined();
+    expect(creds.chain.id).toBe(723487);
+    expect(creds.relay).toContain("simple-relay");
+    expect(creds.sbc).toMatch(/^0x/);
+    expect(creds.entryPoint).toMatch(/^0x/);
+    expect(creds.factory).toMatch(/^0x/);
+    expect(creds.directory).toContain("simple-directory");
+    expect(creds.lighthouse).toContain("simple-lighthouse");
+  });
+});
+
+describe("@simple/agent wallet", () => {
+  it("generateWallet returns credentials without filesystem access", async () => {
+    const { generateWallet } = await import("./wallet");
+    const creds = await generateWallet();
+    expect(creds.privateKey).toBeDefined();
+    expect(creds.eoa).toBeDefined();
+    expect(creds.smartAccount).toBeDefined();
+  });
+
+  it("walletFromKey restores from an existing key", async () => {
+    const { walletFromKey } = await import("./wallet");
+    const key = "0xdeadbeef0123456789abcdef0123456789abcdef0123456789abcdef01234567" as `0x${string}`;
+    const creds = await walletFromKey(key);
+    expect(creds.privateKey).toBe(key);
+    expect(creds.eoa).toBeDefined();
+    expect(creds.smartAccount).toBeDefined();
+  });
+
+  it("deriveSmartAccount returns a hex address", async () => {
+    const { deriveSmartAccount } = await import("./wallet");
+    const sa = await deriveSmartAccount("0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" as `0x${string}`);
+    expect(sa).toBeDefined();
+    expect(typeof sa).toBe("string");
+  });
+});
+
+describe("@simple/agent relay", () => {
+  it("createSignedFetch adds auth headers to relay requests", async () => {
+    let capturedHeaders: Record<string, string> = {};
+    const capturingFetch = vi.fn().mockImplementation(async (_input: unknown, init?: RequestInit) => {
+      const h = new Headers(init?.headers);
+      capturedHeaders = {
+        address: h.get("X-Simple-Address") ?? "",
+        timestamp: h.get("X-Simple-Timestamp") ?? "",
+        signature: h.get("X-Simple-Signature") ?? "",
+      };
+      return new Response(JSON.stringify({ jsonrpc: "2.0", result: "0x1" }));
+    });
+
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = capturingFetch;
+
+    try {
+      const { createSignedFetch } = await import("./relay");
+      const RELAY = "https://simple-relay.brale-net.workers.dev/rpc/radius";
+      const KEY = "0xdeadbeef0123456789abcdef0123456789abcdef0123456789abcdef01234567" as `0x${string}`;
+      const SA = "0x1234567890123456789012345678901234567890" as `0x${string}`;
+
+      const sf = createSignedFetch(RELAY, KEY, SA);
+      await sf(RELAY, { method: "POST", body: '{"jsonrpc":"2.0"}' });
+
+      expect(capturedHeaders.address).toBe(SA);
+      expect(capturedHeaders.timestamp).toMatch(/^\d+$/);
+      expect(capturedHeaders.signature.length).toBeGreaterThan(0);
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
+
+  it("passes through non-relay URLs without auth headers", async () => {
+    let capturedHeaders: Record<string, string | null> = {};
+    const capturingFetch = vi.fn().mockImplementation(async (_input: unknown, init?: RequestInit) => {
+      const h = new Headers(init?.headers);
+      capturedHeaders = {
+        address: h.get("X-Simple-Address"),
+        timestamp: h.get("X-Simple-Timestamp"),
+        signature: h.get("X-Simple-Signature"),
+      };
+      return new Response("ok");
+    });
+
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = capturingFetch;
+
+    try {
+      const { createSignedFetch } = await import("./relay");
+      const RELAY = "https://simple-relay.brale-net.workers.dev/rpc/radius";
+      const KEY = "0xdeadbeef0123456789abcdef0123456789abcdef0123456789abcdef01234567" as `0x${string}`;
+      const SA = "0x1234567890123456789012345678901234567890" as `0x${string}`;
+
+      const sf = createSignedFetch(RELAY, KEY, SA);
+      await sf("https://rpc.radiustech.xyz", { method: "POST", body: "{}" });
+
+      expect(capturedHeaders.address).toBeNull();
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
+});
+
+describe("@simple/agent receipts", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("waitForReceipt returns success on confirmed receipt", async () => {
+    const fakeFetch = vi.fn().mockResolvedValue({
+      json: () =>
+        Promise.resolve({
+          result: { success: true, receipt: { transactionHash: "0xabc" } },
+        }),
+    });
+
+    const { waitForReceipt } = await import("./receipts");
+    const result = await waitForReceipt(
+      fakeFetch as unknown as typeof fetch,
+      "https://relay.test/rpc",
+      "0xophash",
+      5000,
+      100,
+    );
+
+    expect(result.success).toBe(true);
+    expect(result.txHash).toBe("0xabc");
+  });
+
+  it("waitForReceipt returns failure on reverted receipt", async () => {
+    const fakeFetch = vi.fn().mockResolvedValue({
+      json: () =>
+        Promise.resolve({
+          result: { success: false, receipt: { transactionHash: "0xdef" } },
+        }),
+    });
+
+    const { waitForReceipt } = await import("./receipts");
+    const result = await waitForReceipt(
+      fakeFetch as unknown as typeof fetch,
+      "https://relay.test/rpc",
+      "0xophash",
+      5000,
+      100,
+    );
+
+    expect(result.success).toBe(false);
+  });
+
+  it("waitForReceipt times out after deadline", async () => {
+    const fakeFetch = vi.fn().mockResolvedValue({
+      json: () => Promise.resolve({ result: null }),
+    });
+
+    const { waitForReceipt } = await import("./receipts");
+    const result = await waitForReceipt(
+      fakeFetch as unknown as typeof fetch,
+      "https://relay.test/rpc",
+      "0xophash",
+      300,
+      100,
+    );
+
+    expect(result.success).toBe(false);
+    expect(result.txHash).toBeUndefined();
+  });
+});
+
+describe("@simple/agent index exports", () => {
+  it("re-exports all public API", async () => {
+    const pkg = await import("./index");
+
+    // Wallet
+    expect(typeof pkg.generateWallet).toBe("function");
+    expect(typeof pkg.walletFromKey).toBe("function");
+    expect(typeof pkg.deriveSmartAccount).toBe("function");
+
+    // Relay
+    expect(typeof pkg.createSignedFetch).toBe("function");
+
+    // Send
+    expect(typeof pkg.sendSbc).toBe("function");
+    expect(typeof pkg.sendBatch).toBe("function");
+
+    // Receipts
+    expect(typeof pkg.waitForReceipt).toBe("function");
+
+    // Sweep
+    expect(typeof pkg.sweepEoaToSa).toBe("function");
+
+    // Constants
+    expect(pkg.CHAIN_ID).toBe(723487);
+    expect(pkg.SBC).toMatch(/^0x/);
+    expect(pkg.ENTRY_POINT).toMatch(/^0x/);
+    expect(pkg.FACTORY).toMatch(/^0x/);
+    expect(pkg.RADIUS_RPC).toBeDefined();
+    expect(pkg.RELAY_URL).toBeDefined();
+    expect(pkg.LIGHTHOUSE_URL).toBeDefined();
+    expect(pkg.DIRECTORY_URL).toBeDefined();
+    expect(pkg.GAS_CEILINGS).toBeDefined();
+    expect(pkg.RADIUS_CHAIN).toBeDefined();
+  });
+});

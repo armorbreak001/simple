@@ -1,21 +1,23 @@
 /**
  * Agent wallet lifecycle — generate, store, and load.
  *
+ * The core wallet generation is now in @simple/agent.
+ * This module wraps it with filesystem persistence for CLI scripts.
+ *
  * Private keys NEVER leave this module as strings.
  * They're written to the agent's persistent store with 0600 permissions
- * and loaded back when needed. No key is ever printed or logged.
+ * and loaded back when needed.
  *
  * Store layout:
  *   {storePath}/wallet.json — encrypted credentials
  *   {storePath}/wallet-address.txt — public SA address (safe to share)
  */
-import { createPublicClient, http, parseAbi, type Hex } from "viem";
-import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { readFileSync, writeFileSync, existsSync, chmodSync } from "node:fs";
+import { generateWallet as generateAgentWallet } from "../../packages/agent/src/wallet.js";
+import type { AgentCredentials as PkgCredentials } from "../../packages/agent/src/types.js";
+import type { Hex } from "viem";
 
-const RADIUS_RPC = "https://rpc.radiustech.xyz";
-const FACTORY = "0x7d8fB3E53d345601a02C3214e314f28668510b03" as const;
-
+/** Legacy credential shape (kept for backward compat with existing wallet.json files) */
 export interface AgentCredentials {
   privateKey: Hex;
   eoa: Hex;
@@ -35,32 +37,19 @@ export interface AgentCredentials {
  * Returns credentials but does NOT persist them. Call saveWallet() to persist.
  */
 export async function generateWallet(sponsor?: string): Promise<AgentCredentials> {
-  const privateKey = generatePrivateKey();
-  const account = privateKeyToAccount(privateKey);
-  const eoa = account.address as Hex;
-
-  const client = createPublicClient({ transport: http(RADIUS_RPC) });
-  const radius = (await client.readContract({
-    address: FACTORY,
-    abi: parseAbi([
-      "function getAddress(address owner, uint256 salt) view returns (address)",
-    ]),
-    functionName: "getAddress",
-    args: [eoa, 0n],
-  })) as Hex;
-
+  const creds = await generateAgentWallet();
   return {
-    privateKey,
-    eoa,
-    radius,
+    privateKey: creds.privateKey,
+    eoa: creds.eoa,
+    radius: creds.smartAccount,
     sponsor,
-    chain: { id: 723487, rpc: RADIUS_RPC },
-    relay: "https://simple-relay.brale-net.workers.dev/rpc/radius",
-    sbc: "0x33ad9e4BD16B69B5BFdED37D8B5D9fF9aba014Fb",
-    entryPoint: "0xfA15FF1e8e3a66737fb161e4f9Fa8935daD7B04F",
-    factory: FACTORY,
-    directory: "https://simple-directory.brale-net.workers.dev",
-    lighthouse: "https://simple-lighthouse.brale-net.workers.dev",
+    chain: creds.chain,
+    relay: creds.relay,
+    sbc: creds.sbc,
+    entryPoint: creds.entryPoint,
+    factory: creds.factory,
+    directory: creds.directory,
+    lighthouse: creds.lighthouse,
   };
 }
 
