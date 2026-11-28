@@ -37,9 +37,18 @@ importers:
       '@simple/agent':
         specifier: workspace:*
         version: link:../agent
+      '@x402/core':
+        specifier: ^2.32.0
+        version: 2.32.0
+      '@x402/evm':
+        specifier: ^2.32.0
+        version: 2.32.0(bufferutil@4.2.0)(typescript@7.0.2)(utf-8-validate@6.1.0)
       permissionless:
         specifier: ^0.3.7
         version: 0.3.7(viem@2.58.7(bufferutil@4.2.0)(typescript@7.0.2)(utf-8-validate@6.1.0)(zod@4.6.7))
+      radius-sdk:
+        specifier: ^0.8.0
+        version: 0.8.0(@x402/core@2.32.0)(@x402/evm@2.32.0(bufferutil@4.2.0)(typescript@7.0.2)(utf-8-validate@6.1.0))(hono@4.13.21)(viem@2.58.7(bufferutil@4.2.0)(typescript@7.0.2)(utf-8-validate@6.1.0)(zod@4.6.7))
       viem:
         specifier: ^2.55.0
         version: 2.58.7(bufferutil@4.2.0)(typescript@7.0.2)(utf-8-validate@6.1.0)(zod@4.6.7)
@@ -9577,7 +9586,6 @@ snapshots:
       - mppx
       - typescript
       - utf-8-validate
-    optional: true
 
   '@zxcvbn-ts/core@4.3.0':
     dependencies:
