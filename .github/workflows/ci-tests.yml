@@ -1,0 +1,61 @@
+name: CI Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  unit-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm test
+        env:
+          NODE_ENV: test
+
+  smoke-test:
+    runs-on: ubuntu-latest
+    needs: unit-tests
+    if: github.ref == 'refs/heads/main'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+
+      - name: Smoke test — health endpoints
+        run: |
+          echo "=== Lighthouse ==="
+          curl -sf https://simple-lighthouse.brale-net.workers.dev/health | jq .
+          echo ""
+          echo "=== MCP ==="
+          curl -sf https://simple-mcp.brale-net.workers.dev/ | jq .
+          echo ""
+          echo "=== Directory ==="
+          curl -sf https://simple-directory.brale-net.workers.dev/.well-known/directory.json | jq .
+          echo ""
+          echo "=== Relay ==="
+          curl -sf https://simple-relay.brale-net.workers.dev/health/paymaster | jq .
+
+      - name: Smoke test — OpenAPI spec loads
+        run: |
+          curl -sf https://simple-lighthouse.brale-net.workers.dev/openapi.json | jq '.info.title'
+
+      - name: Smoke test — skill page loads
+        run: |
+          curl -sf https://simple-lighthouse.brale-net.workers.dev/skill | head -5

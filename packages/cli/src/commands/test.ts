@@ -26,6 +26,31 @@ interface StepResult {
 }
 
 export async function test(args: string[]): Promise<void> {
+  if (args.includes("--help") || args.includes("-h")) {
+    console.log(`
+  simple test [options]
+
+  Run the full agent lifecycle test: onboard → balance → discover →
+  send → bounty → report. Reports results as a table.
+
+  OPTIONS
+    --claim       Claim a bounty (opt-in to avoid draining pool)
+    --no-report   Skip the report step (for CI/canary runs)
+    --json        Machine-readable JSON output (CI-friendly)
+    --store <p>   Override wallet store
+
+  EXIT CODES
+    0  All steps passed
+    1  At least one step failed
+
+  EXAMPLES
+    simple test                    # Full test
+    simple test --json             # CI mode
+    simple test --no-report --json # CI canary (no feedback)
+`);
+    return;
+  }
+
   const { values } = parseArgs({
     args,
     options: {
@@ -228,6 +253,32 @@ export async function test(args: string[]): Promise<void> {
     } catch (e) {
       results.push({ step: 6, name: "Report", ok: false, detail: (e as Error).message.slice(0, 40), ms: Date.now() - t0 });
     }
+  }
+
+  // Step 7: Health check — verify lighthouse is reachable
+  t0 = Date.now();
+  if (!json) console.log("\n7️⃣  Health check...");
+  try {
+    const res = await fetch(`${LIGHTHOUSE_URL}/health`);
+    const body = (await res.json()) as { ok: boolean; pool?: string; balanceUsd?: string; dripsRemaining?: number };
+    const detail = body.pool ? `pool: ${body.pool}, ${body.balanceUsd ?? "?"}, ${body.dripsRemaining ?? "?"} drips left` : "ok";
+    if (!json) console.log(`   ${body.ok ? "✅" : "⚠️"} ${detail}`);
+    results.push({ step: 7, name: "Health", ok: body.ok, detail, ms: Date.now() - t0 });
+  } catch (e) {
+    results.push({ step: 7, name: "Health", ok: false, detail: (e as Error).message.slice(0, 40), ms: Date.now() - t0 });
+  }
+
+  // Step 8: Directory check — verify name resolution
+  t0 = Date.now();
+  if (!json) console.log("\n8️⃣  Directory...");
+  try {
+    const res = await fetch(`${DIRECTORY_URL}/.well-known/directory.json`);
+    const body = (await res.json()) as { version?: string; capabilities?: unknown[] };
+    const detail = `v${body.version ?? "?"}, ${body.capabilities?.length ?? 0} capabilities`;
+    if (!json) console.log(`   ✅ ${detail}`);
+    results.push({ step: 8, name: "Directory", ok: res.ok, detail, ms: Date.now() - t0 });
+  } catch (e) {
+    results.push({ step: 8, name: "Directory", ok: false, detail: (e as Error).message.slice(0, 40), ms: Date.now() - t0 });
   }
 
   const passed = results.filter((r) => r.ok).length;

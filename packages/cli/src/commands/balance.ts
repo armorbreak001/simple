@@ -7,6 +7,19 @@ import { resolveStore, loadCredentials } from "../store.js";
 import { fail, succeed } from "../output.js";
 
 export async function balance(args: string[]): Promise<void> {
+  if (args.includes("--help") || args.includes("-h")) {
+    console.log(`
+  simple balance [options]
+
+  Check your SA + EOA balance on Radius.
+
+  OPTIONS
+    --json          Machine-readable JSON output
+    --store <path>  Override wallet store
+`);
+    return;
+  }
+
   const { values } = parseArgs({
     args,
     options: { store: { type: "string" }, json: { type: "boolean" } },
