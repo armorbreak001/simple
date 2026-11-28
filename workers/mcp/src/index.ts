@@ -6,8 +6,12 @@
  * - Send money, prepare/execute UserOps, submit reports (mcp:send)
  * - Manage escrow, grants, onboard agents, approve reports (mcp:admin)
  *
- * Authentication via OAuth 2.1 — user connects their Simple wallet in the
- * auth server consent page. Token carries wallet address to every tool call.
+ * Authentication:
+ * 1. OAuth 2.1 — browser wallet signs consent page (extension flow)
+ * 2. Bearer signature — agent signs a challenge, no browser needed (CLI/AI flow)
+ *    POST /auth/challenge → { challenge }
+ *    POST /auth/token     → { walletAddress, signature } → { token }
+ *    Then: Authorization: Bearer <token>
  */
 import {
   OAuthResourceServer,
@@ -20,6 +24,7 @@ import {
   type McpRequestContext,
 } from "@modelcontextprotocol/server";
 
+import { verifyMessage } from "viem";
 import type { AuthProps, Env } from "./types.js";
 import { registerReadTools } from "./tools/read.js";
 import { registerSendTools } from "./tools/send.js";
@@ -90,7 +95,98 @@ const oauthServer = new OAuthResourceServer<Env, AuthProps>({
   },
 });
 
-// Wrap the OAuth server to also serve the bare well-known path
+// ── Signature-based auth for headless agents (no browser needed) ──
+// Challenge is a random nonce; agent signs it to prove wallet ownership.
+// Token is a simple HMAC(secret, walletAddress:timestamp) — stateless.
+
+const CHALLENGE_TTL_MS = 5 * 60 * 1000; // 5 min
+const TOKEN_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
+
+/** Pending challenges: nonce → { walletAddress (optional), expiresAt } */
+const challenges = new Map<string, { expiresAt: number }>();
+
+function randomHex(bytes: number): string {
+  const buf = new Uint8Array(bytes);
+  crypto.getRandomValues(buf);
+  return Array.from(buf).map(b => b.toString(16).padStart(2, "0")).join("");
+}
+
+async function hmacSign(secret: string, data: string): Promise<string> {
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const sig = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(data));
+  return Array.from(new Uint8Array(sig)).map(b => b.toString(16).padStart(2, "0")).join("");
+}
+
+async function createBearerToken(env: Env, walletAddress: string): Promise<string> {
+  const ts = Date.now().toString();
+  const secret = env.MCP_INTERNAL_SECRET || "simple-mcp-token-secret";
+  const mac = await hmacSign(secret, `${walletAddress.toLowerCase()}:${ts}`);
+  return btoa(JSON.stringify({ w: walletAddress.toLowerCase(), t: ts, m: mac }));
+}
+
+async function validateBearerToken(env: Env, token: string): Promise<AuthProps | null> {
+  try {
+    const { w, t, m } = JSON.parse(atob(token));
+    const ts = parseInt(t, 10);
+    if (Date.now() - ts > TOKEN_TTL_MS) return null;
+    const secret = env.MCP_INTERNAL_SECRET || "simple-mcp-token-secret";
+    const expected = await hmacSign(secret, `${w}:${t}`);
+    if (m !== expected) return null;
+    return { walletAddress: w, eoa: w };
+  } catch {
+    return null;
+  }
+}
+
+async function handleChallenge(): Promise<Response> {
+  const nonce = randomHex(32);
+  challenges.set(nonce, { expiresAt: Date.now() + CHALLENGE_TTL_MS });
+  // Garbage-collect old challenges
+  for (const [k, v] of challenges) {
+    if (v.expiresAt < Date.now()) challenges.delete(k);
+  }
+  return Response.json({ challenge: nonce, message: `Simple: MCP auth\nChallenge: ${nonce}`, expiresIn: CHALLENGE_TTL_MS / 1000 });
+}
+
+async function handleToken(request: Request, env: Env): Promise<Response> {
+  const body = await request.json() as { walletAddress?: string; signature?: string; challenge?: string };
+  if (!body.walletAddress || !body.signature || !body.challenge) {
+    return Response.json({ error: "missing walletAddress, signature, or challenge" }, { status: 400 });
+  }
+  if (!/^0x[0-9a-fA-F]{40}$/.test(body.walletAddress)) {
+    return Response.json({ error: "invalid wallet address" }, { status: 400 });
+  }
+
+  const entry = challenges.get(body.challenge);
+  if (!entry || entry.expiresAt < Date.now()) {
+    return Response.json({ error: "challenge expired or unknown — request a new one" }, { status: 400 });
+  }
+  challenges.delete(body.challenge);
+
+  const message = `Simple: MCP auth\nChallenge: ${body.challenge}`;
+  try {
+    const valid = await verifyMessage({
+      address: body.walletAddress as `0x${string}`,
+      message,
+      signature: body.signature as `0x${string}`,
+    });
+    if (!valid) return Response.json({ error: "invalid signature" }, { status: 403 });
+  } catch (e) {
+    return Response.json({ error: `signature verification failed: ${(e as Error).message}` }, { status: 400 });
+  }
+
+  const token = await createBearerToken(env, body.walletAddress);
+  return Response.json({ token, expiresIn: TOKEN_TTL_MS / 1000 });
+}
+
+// Wrap the OAuth server to also serve the bare well-known path,
+// signature-based auth endpoints, and bearer token validation
 // (some MCP clients try /.well-known/oauth-protected-resource without the
 // path suffix, per RFC 9728 §3.1 fallback)
 export default {
@@ -99,17 +195,49 @@ export default {
 
     // Root health/discovery endpoint (#13)
     if (url.pathname === "/" || url.pathname === "/health") {
-      return new Response(JSON.stringify({
+      return Response.json({
         name: "simple-wallet-mcp",
-        version: "0.9.0",
+        version: "0.9.1",
         status: "ok",
         mcp_endpoint: "/mcp",
         auth: "https://auth.superdupersimple.com",
+        auth_headless: { challenge: "/auth/challenge", token: "/auth/token" },
         docs: "https://api.superdupersimple.com/skill",
         capabilities: ["mcp:read", "mcp:send", "mcp:admin"],
-      }), {
-        headers: { "Content-Type": "application/json" },
       });
+    }
+
+    // ── Signature-based auth endpoints ──
+    if (url.pathname === "/auth/challenge" && request.method === "POST") {
+      return handleChallenge();
+    }
+    if (url.pathname === "/auth/token" && request.method === "POST") {
+      return handleToken(request, env);
+    }
+
+    // ── Bearer token auth bypass for /mcp ──
+    // If the request has a Bearer token that's not an OAuth token (base64 JSON),
+    // validate it as a signature-issued token and serve MCP directly.
+    if (url.pathname === "/mcp" || url.pathname.startsWith("/mcp/")) {
+      const authHeader = request.headers.get("Authorization") || "";
+      if (authHeader.startsWith("Bearer ")) {
+        const token = authHeader.slice(7);
+        // Signature tokens are base64-encoded JSON; OAuth tokens are opaque strings
+        const props = await validateBearerToken(env, token);
+        if (props) {
+          const allScopes = ["mcp:read", "mcp:send", "mcp:admin"];
+          const factory = createServerFactory(props, env, allScopes);
+          const handler = createMcpHandler(factory);
+          return handler.fetch(request, {
+            authInfo: {
+              token,
+              scopes: allScopes,
+              clientId: "simple-wallet-headless",
+              extra: { walletAddress: props.walletAddress, eoa: props.eoa },
+            },
+          });
+        }
+      }
     }
 
     if (url.pathname === "/.well-known/oauth-protected-resource") {
