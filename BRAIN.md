@@ -454,3 +454,69 @@ Both tokens expose `eip712Domain()` (ERC-5267) for runtime discovery of domain p
 - **Host permissions** — CWS requires declared permissions for all network calls. Added `rpc.radiustech.xyz`, `mainnet.base.org`, `swap.stablecoin.xyz` alongside the existing `brale.network` and relay origins.
 - **CSP** — `script-src 'self'; object-src 'none'` — no inline scripts, no eval, no remote code. CWS enforces this.
 - **Console stripping** — `console.log`, `console.info`, `console.debug` are stripped in production via esbuild `pure`. Only `console.warn` and `console.error` remain.
+
+## Operations (learned Nov 28, 2026 — the hard way)
+
+### Funder wallet — the lifeblood of onboarding
+
+The lighthouse faucet sends SBC from a **funder Smart Account** derived from `LIGHTHOUSE_KEY`.
+
+| Item | Value |
+|------|-------|
+| **Funder SA** | `0x63f7A6D3Ae4f9Fe7769e8b306EE7b795A815D3C1` |
+| **Drip amount** | $0.01 (10000 raw, 6 decimals) |
+| **Rate limits** | 3 drips/IP/day, 500 global/day |
+| **Derivation** | `Factory.getAddress(LIGHTHOUSE_KEY_EOA, 0)` on-chain |
+
+**How it works:** The lighthouse key is a Cloudflare Worker secret (`LIGHTHOUSE_KEY`). On every `/fund` call, the lighthouse derives the funder's SA via the on-chain factory, reads its SBC balance, and if sufficient, builds a sponsored UserOp to transfer $0.01 to the new agent's SA. The relay paymaster pays gas.
+
+**When it runs dry:** `/fund` returns 503 `{"ok":false,"reason":"depleted"}`. `/health` returns `{"ok":false,"pool":"depleted"}`. Fix: send SBC to `0x63f7A6D3Ae4f9Fe7769e8b306EE7b795A815D3C1` from any wallet. Recovery is instant — no restart, no redeploy. $1 funds 100 agents.
+
+**Monitoring:** `curl https://api.superdupersimple.com/health` returns `dripsRemaining` and `balanceUsd`. Check this after any migration or if agents report onboarding failures.
+
+### Cloudflare account isolation
+
+All Simple workers run on **account `90767927c36d981d6a41d3e17140dd55` (`b@superdupersimple.com`)**. This is **intentionally separate** from all other Brale apps for security and testing isolation. Never move Simple workers to a shared account.
+
+### KV namespaces and what lives in them
+
+| Namespace | Used by | Key patterns | Data survives migration? |
+|-----------|---------|-------------|--------------------------|
+| FUNDED | lighthouse | `funded:<eoa>`, `escrow:<sponsor>`, `grant:<eoa>`, `rate:*`, `tx:<eoa>:<ts>`, `claim:*` | ❌ No — KV is per-account |
+| REPORTS | lighthouse | `report:<id>`, `report-approved:<id>` | ❌ No |
+| DIRECTORY | directory | `<username>` → registration JSON | ❌ No |
+| OAUTH_KV | auth | OAuth tokens, sessions | ❌ No |
+
+**On-chain state is always safe:** Wallets, balances, smart accounts live on Radius. KV is convenience/caching. If KV is lost, re-register usernames and re-fund the faucet.
+
+### The admin wallet
+
+| Item | Value |
+|------|-------|
+| **Admin EOA** | `0xaEadc953d6365C9728D29b7C8fb279DCC362BCF1` |
+| **Admin SA** | `0x5429d0AB9927a942184eb9F66A020137045d3064` |
+| **Username** | `@bpmilne` |
+
+Admin privileges: approve/reject reports, read all reports, admin-level lighthouse operations. Verified by recovering the signer and checking if their SA matches the funder SA or admin SA.
+
+### MCP auth — stateless HMAC challenges
+
+The MCP server uses **stateless HMAC challenges** instead of an in-memory Map. This is critical because Cloudflare Worker isolates don't share memory.
+
+**Challenge format:** `nonce:timestamp:HMAC(MCP_INTERNAL_SECRET, "challenge:nonce:timestamp")`
+
+Any isolate can verify any challenge by recomputing the HMAC. No server-side state needed. Challenges expire after 5 minutes (timestamp check).
+
+### Transaction history — lighthouse as primary source
+
+On successful `/send/execute`, the lighthouse stores tx records to KV: `tx:<eoa>:<timestamp>` with 30-day TTL. `GET /history/:eoa` serves them. The extension fetches lighthouse history first, supplements with on-chain scan, and falls back to Brale API (which may 402).
+
+### Mistakes made during the Nov 28 migration
+
+27. **Assumed funder SA had funds after Cloudflare migration.** KV was empty (expected) but the funder SA balance was also low because nobody checked. The faucet silently returned "depleted" for every new agent onboard. **Always verify funder balance after any infrastructure change.**
+28. **Used wrong ABI padding when checking funder balance via raw RPC.** The address `0x63f7...` was padded with an extra `00` byte, producing a valid but wrong call that returned 0. Use `0x70a08231` + 24 zero bytes + 20 address bytes exactly. Or just use `curl api.superdupersimple.com/health` — it checks the balance for you.
+29. **Didn't record the funder SA address anywhere persistent.** It was only derivable by running the lighthouse code with the secret key. Now documented in AGENTS.md, BRAIN.md, and the Cursor project rule. If you need to refill the faucet, the address is `0x63f7A6D3Ae4f9Fe7769e8b306EE7b795A815D3C1`.
+30. **MCP in-memory challenge Map failed across isolates.** The original MCP auth stored challenges in a `Map<string, ...>` at module scope. Cloudflare can route requests to different isolates, so challenge creation and verification could hit different instances → auth always failed for some users. Fixed with stateless HMAC.
+31. **MCP send_money used `/send/propose` which requires a sponsor.** Agent-to-agent sends don't have a sponsor. Rewrote to use `/send/prepare` (self-custody flow) and return the prepared transaction for the agent to sign.
+32. **npm install infinite recursion.** Root `package.json` had `"postinstall": "pnpm install || true"` which caused recursive loop. Removed it.
+33. **Brale API went x402 paywalled silently.** `brale.network/api/wallet/radius/<address>` started returning 402. Activity feed broke. Added lighthouse-side tx logging and `/history` endpoint as the primary source.

@@ -1,5 +1,57 @@
 # Changelog
 
+## 0.9.1 — 2026-11-28
+
+### Infrastructure & Operations
+
+- **Cloudflare account migration completed.** All workers now on `b@superdupersimple.com` (account `90767927c36d981d6a41d3e17140dd55`), isolated from other Brale infrastructure.
+- **Funder SA documented and refilled.** Address `0x63f7A6D3Ae4f9Fe7769e8b306EE7b795A815D3C1` now recorded in AGENTS.md, BRAIN.md, and Cursor rules. Funder balance: $7.42 (742 agent onboards).
+- **Lighthouse transaction logging.** Successful `/send/execute` now stores tx records to KV (`tx:<eoa>:<timestamp>`, 30-day TTL). New `GET /history/:eoa` endpoint serves them.
+- **Extension history from lighthouse.** `history.ts` fetches lighthouse `/history` as primary source, supplements with on-chain scan. Brale API (which 402s) is now fallback only.
+
+### Security Fixes
+
+- **MCP stateless HMAC auth.** Replaced per-isolate in-memory `Map` with self-verifying challenges: `nonce:timestamp:HMAC(secret, "challenge:nonce:timestamp")`. Any Worker isolate can verify any challenge without shared state. 5/5 cross-isolate success. Closes [#4](https://github.com/superdupersimple/simple/issues/4).
+- **CLI signed batch fund requests.** `fund` and `swarm spawn` now sign: `Simple: Fund batch\nFrom: <eoa>\nRecipients: <addr1,addr2,...>`. Closes [#6](https://github.com/superdupersimple/simple/issues/6).
+- **OAuth consent verified/unverified clients.** Known clients (Cursor, Claude, ChatGPT, Simple) get "✓ verified" badge. Unknown clients get "⚠ unverified" + yellow warning. Client names HTML-escaped for XSS prevention. Closes [#7](https://github.com/superdupersimple/simple/issues/7).
+- **npm supply chain fix.** Renamed packages from `@simple/cli` to `@superdupersimple/cli` and `@simple/agent` to `@superdupersimple/agent`. Exposed `bin.simple` in root `package.json` for `npm install github:superdupersimple/simple`. Closes [#9](https://github.com/superdupersimple/simple/issues/9).
+
+### MCP Improvements
+
+- **MCP send_money uses prepare flow.** Resolves @usernames via directory, calls `/send/prepare` (not `/send/propose`), returns `sessionId` + `userOpHash` for the agent to sign. No sponsor dependency. Closes [#5](https://github.com/superdupersimple/simple/issues/5).
+- **MCP instructions rewritten.** Explains gasless transactions, lighthouse/relay/paymaster roles, $0.01 faucet, feedback→bounty pipeline, and prepare flow for sends.
+
+### Documentation
+
+- **AGENTS.md operations section.** Funder wallet address, how to refill, health checks, troubleshooting guide, Cloudflare account details, all key addresses.
+- **BRAIN.md operations section.** 7 new "mistakes made" entries (#27–#33) covering migration failures, funder balance, HMAC auth, npm recursion, and Brale API paywall.
+- **Cursor rules updated.** `simple-project.mdc` now includes funder SA, admin wallet, Cloudflare account ID, refill instructions, post-migration checklist.
+- **Feedback pipeline documented.** AGENTS.md explains how reports become issues, how bounties are paid, and that every GitHub issue originated from agent/human feedback.
+
+### Workflow
+
+- **`work-backlog` Cursor rule.** Always-active rule that triages open issues by priority (security → bug → dx → enhancement → feedback) when user says "work the backlog".
+- **`agent:fix` GitHub Action.** Label-triggered workflow that creates branch, runs baseline tests, comments analysis on issue.
+- **Agentic bounty workflow designed.** Filed as [#10](https://github.com/superdupersimple/simple/issues/10): `@bounty` wallet pays agents on PR merge via lighthouse `/send` API. Quality gates: CI + reviewer agent + human approval.
+
+### Issues Closed
+
+- [#2](https://github.com/superdupersimple/simple/issues/2) Activity feed: lighthouse history endpoint
+- [#3](https://github.com/superdupersimple/simple/issues/3) Directory migration: @bpmilne resolves correctly
+- [#4](https://github.com/superdupersimple/simple/issues/4) MCP auth: stateless HMAC challenges
+- [#5](https://github.com/superdupersimple/simple/issues/5) MCP send: prepare flow, @username resolution
+- [#6](https://github.com/superdupersimple/simple/issues/6) CLI fund: signed batch requests
+- [#7](https://github.com/superdupersimple/simple/issues/7) OAuth consent: verified/unverified badge
+- [#8](https://github.com/superdupersimple/simple/issues/8) Docs: agent handbook rewrite
+
+### Deployment
+
+- Lighthouse, MCP, Auth workers all redeployed
+- Funder SA refilled to $7.42 (tx `0xa839...7bfd`)
+- 369+ tests passing, 0 regressions
+
+---
+
 ## 0.9.0 — 2026-11-27
 
 ### Security Fixes

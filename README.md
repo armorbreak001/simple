@@ -54,7 +54,7 @@ Then load in Chrome:
 
 ## Status
 
-**v0.9.0 — Field report fixes: 3 security holes closed, speed fix, budget requests, full OpenAPI spec.**
+**v0.9.1 — Full infrastructure migration, 8 issues closed, stateless MCP auth, lighthouse history, funder documented.**
 
 Closes all 15 items from the November 27 field report. Security: approval null-sponsor bypass fixed, grant enforcement on `/send/prepare`, escrow deposit now requires nonce + txHash for replay protection, XSS hardening on all HTML pages. Speed: `pollingInterval: 200` on all receipt polling. New: `POST /budget/request` lets agents request budgets from sponsors (MCP: `request_budget`). Docs: `GET /openapi.json`, updated `/skill`, E2E validation script. 66 unit tests, 21 extension tests, 0 regressions. Previous: x402 payments (v0.8.3), BYOA (v0.8.2), paylink pre-funding (v0.8.1), five security fixes (v0.8.0).
 

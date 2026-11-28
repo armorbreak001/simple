@@ -114,6 +114,47 @@ workers/
 | MCP | `https://mcp.superdupersimple.com` |
 | Directory | `https://directory.superdupersimple.com` |
 | Relay | `https://relay.superdupersimple.com/rpc/radius` |
+| Auth | `https://auth.superdupersimple.com` |
+| Site | `https://superdupersimple.com` |
+
+## Operations — Funder Wallet & Faucet
+
+The faucet is powered by a **lighthouse funder wallet**. This is the wallet derived from the `LIGHTHOUSE_KEY` secret stored in the lighthouse Cloudflare Worker.
+
+| Item | Value |
+|------|-------|
+| **Funder SA** | `0x63f7A6D3Ae4f9Fe7769e8b306EE7b795A815D3C1` |
+| **Drip amount** | $0.01 (10000 raw, 6 decimals) |
+| **Rate limits** | 3 drips/IP/day, 500 drips/day global |
+| **Owner EOA** | Derived from `LIGHTHOUSE_KEY` (never expose) |
+| **Admin SA** | `0x5429d0AB9927a942184eb9F66A020137045d3064` (bpmilne) |
+
+### How the faucet works
+1. Agent calls `POST /fund` with their EOA address
+2. Lighthouse derives the agent's Smart Account (SA) from their EOA
+3. Lighthouse sends `$0.01` SBC from the funder SA → agent's SA via a sponsored UserOp
+4. The relay paymaster pays the gas — no ETH needed by anyone
+5. Agent is marked as `funded:` in KV to prevent double-drips
+
+### Checking funder health
+```bash
+curl -s https://api.superdupersimple.com/health | jq '{ok, balanceUsd, dripsRemaining, pool}'
+```
+
+### Refilling the funder
+When the funder SA runs low, send SBC to `0x63f7A6D3Ae4f9Fe7769e8b306EE7b795A815D3C1` from any wallet:
+```bash
+npx simple send 0x63f7A6D3Ae4f9Fe7769e8b306EE7b795A815D3C1 3.00
+```
+$1 = 100 agent onboards. $3 = 300 agents. Keep the funder above $1 for comfortable runway.
+
+### Funder runs dry?
+- `/fund` returns `{"ok":false,"reason":"depleted"}` with HTTP 503
+- `/health` returns `{"ok":false,"pool":"depleted"}`
+- Fix: send SBC to the funder SA address above. It resumes instantly.
+
+### The funder SA is NOT the admin wallet
+The funder SA holds pool funds for distributing drips. The admin wallet (bpmilne's SA `0x5429d0AB...`) is separate. Admin privileges (approve reports, read reports) require signing with the admin key.
 
 ## How to Test
 
@@ -143,9 +184,37 @@ Workers are Cloudflare Workers. Deploy from each worker's directory:
 cd workers/lighthouse && npx wrangler deploy
 cd workers/directory && npx wrangler deploy
 cd workers/mcp && npx wrangler deploy
+cd workers/auth && npx wrangler deploy   # OAuth consent screen
+cd workers/site && npx wrangler deploy   # Landing page
 ```
 
-Secrets are already set via `wrangler secret put`. The relay and auth workers rarely change.
+The relay rarely changes. Auth and site are mostly static.
+
+### Cloudflare Account
+All workers run on the `b@superdupersimple.com` Cloudflare account (ID: `90767927c36d981d6a41d3e17140dd55`). This account is **separate from all other Brale infrastructure** for security and testing isolation.
+
+### Secrets (already set via `wrangler secret put`)
+| Worker | Secrets |
+|--------|---------|
+| lighthouse | `LIGHTHOUSE_KEY` (funder private key), `RADIUS_RPC`, `RELAY_URL` |
+| relay | Signing keys, bundler/paymaster API keys |
+| mcp | `MCP_INTERNAL_SECRET` (HMAC challenge signing) |
+| auth | OAuth client config |
+| directory | Signing keys |
+
+**Never hardcode secrets.** If a secret needs updating: `cd workers/<name> && npx wrangler secret put SECRET_NAME`.
+
+### Post-deploy verification
+After any deploy, run the inter-deploy test matrix:
+```bash
+# Quick smoke test
+curl -s https://api.superdupersimple.com/health | jq .
+curl -s https://directory.superdupersimple.com/resolve/bpmilne | jq .
+curl -s https://mcp.superdupersimple.com/ | jq .
+
+# Full matrix — see docs/inter-deploy-test.md
+npx tsx packages/cli/src/cli.ts test --store /tmp/simple-live-test-1 --no-report --json
+```
 
 ## Open Issues
 
@@ -200,4 +269,27 @@ Radius and are never affected by infrastructure changes.
 - Denylist blocks sends to SBC contract, EntryPoint, factory, zero address
 - Relay auth uses signed headers (EOA in `X-Simple-Address`)
 - MCP internal auth uses `X-Internal-MCP: 1` + `X-MCP-Agent` headers
+- MCP headless auth uses stateless HMAC challenges (no shared state between isolates)
 - Per-wallet rate limits: 50 ops/day, per-parent swarm: 50 children/day
+- Faucet rate limits: 3 drips/IP/day, 500 global/day
+- OAuth consent screen: verified badge for known clients (Cursor, Claude, ChatGPT, Simple)
+
+## Troubleshooting
+
+### "depleted" on /fund
+The funder SA is out of SBC. Send dollars to `0x63f7A6D3Ae4f9Fe7769e8b306EE7b795A815D3C1`.
+
+### "already_funded" on /fund  
+The address was already funded. Each EOA gets one free drip. Use `/agent/register` if the agent already has SBC from another source.
+
+### MCP auth fails across isolates
+MCP uses stateless HMAC challenges — each challenge is self-verifying via `nonce:timestamp:HMAC(secret, "challenge:nonce:timestamp")`. Any Worker isolate can verify any challenge. If auth fails, check that `MCP_INTERNAL_SECRET` is set: `cd workers/mcp && npx wrangler secret list`.
+
+### Directory @username not resolving
+After a Cloudflare migration, KV data is lost. Re-register via the extension (Settings → Username) or CLI. The extension auto-heals stale registrations on unlock.
+
+### Activity feed empty
+Lighthouse logs transactions to KV on successful `/send/execute`. History is served from `GET /history/:eoa`. On-chain scan supplements lighthouse records. Brale API (`brale.network`) may 402 — this is expected (paywalled).
+
+### KV completely empty after migration
+Expected. KV namespaces don't migrate between Cloudflare accounts. On-chain state (wallets, balances, SAs) is unaffected. Re-register usernames, re-fund the faucet, and new activity will accumulate.

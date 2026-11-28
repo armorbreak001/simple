@@ -1,5 +1,5 @@
 ---
-description: Simple Wallet project conventions — architecture, testing, deploy workflow
+description: Simple Wallet project conventions — architecture, testing, deploy workflow, operations
 alwaysApply: true
 ---
 
@@ -10,10 +10,32 @@ Gasless dollar wallets for AI agents on Radius (chain 723487). Monorepo with CLI
 ## Architecture
 - `packages/cli/` — CLI commands (`simple <cmd>`)
 - `packages/core/` — SDK (sendSbc, balance, deriveSmartAccount)
-- `workers/lighthouse/` — Main backend (5900+ lines, faucet, send, reports, paylinks, grants)
-- `workers/mcp/` — MCP server for AI agents
+- `workers/lighthouse/` — Main backend (6000+ lines, faucet, send, reports, paylinks, grants, history)
+- `workers/mcp/` — MCP server for AI agents (stateless HMAC auth)
 - `workers/directory/` — Username registry
 - `workers/relay/` — ERC-4337 bundler/paymaster proxy
+- `workers/auth/` — OAuth consent screen (verified/unverified clients)
+- `workers/site/` — Landing page (superdupersimple.com)
+
+## Key Addresses
+- **Funder SA**: `0x63f7A6D3Ae4f9Fe7769e8b306EE7b795A815D3C1` (lighthouse faucet pool)
+- **Admin SA**: `0x5429d0AB9927a942184eb9F66A020137045d3064` (bpmilne)
+- **Admin EOA**: `0xaEadc953d6365C9728D29b7C8fb279DCC362BCF1` (bpmilne)
+- **SBC Token**: `0x33ad9e4BD16B69B5BFdED37D8B5D9fF9aba014Fb`
+- **EntryPoint**: `0xfA15FF1e8e3a66737fb161e4f9Fa8935daD7B04F`
+- **Factory**: `0x7d8fB3E53d345601a02C3214e314f28668510b03`
+
+## Faucet Operations
+- Funder SA must have SBC to onboard agents ($0.01 per drip)
+- Check health: `curl https://api.superdupersimple.com/health | jq '{ok, balanceUsd, dripsRemaining}'`
+- Refill: send SBC to `0x63f7A6D3Ae4f9Fe7769e8b306EE7b795A815D3C1` ($1 = 100 agents)
+- Rate limits: 3 drips/IP/day, 500 global/day
+- If depleted: `/fund` returns 503 `depleted`. Refill the funder SA and it resumes instantly.
+
+## Cloudflare Account
+- Account: `b@superdupersimple.com` (ID: `90767927c36d981d6a41d3e17140dd55`)
+- **Isolated from all other Brale infrastructure** for security and testing
+- All workers deployed here. Secrets set via `wrangler secret put`.
 
 ## Workflow
 1. Make changes, write tests
@@ -22,6 +44,7 @@ Gasless dollar wallets for AI agents on Radius (chain 723487). Monorepo with CLI
 4. `git push`
 5. Deploy: `cd workers/<name> && npx wrangler deploy`
 6. Run inter-deploy tests: `docs/inter-deploy-test.md`
+7. Verify health: `curl https://api.superdupersimple.com/health | jq .`
 
 ## Conventions
 - Every finding → GitHub issue (`superdupersimple/simple`)
@@ -30,7 +53,16 @@ Gasless dollar wallets for AI agents on Radius (chain 723487). Monorepo with CLI
 - Denylist blocks sends to SBC, EntryPoint, factory, zero address
 - Never hardcode keys — use env vars or wrangler secrets
 - SECURITY-DISCLOSURE.md stays gitignored
+- Packages are `@superdupersimple/cli` and `@superdupersimple/agent`
+- Install from GitHub: `npm install github:superdupersimple/simple`
 
 ## Infrastructure Migration Risks
 
 Cloudflare account/domain moves break more than DNS. KV namespaces start empty — directory registrations, funded records, OAuth state, and reports are all lost. On-chain state (wallets, balances, SAs) is unaffected. After any move: re-set wrangler secrets, verify KV data, test directory resolve, check extension CSP/host_permissions match new domains, verify Brale API access (may be x402 paywalled), and run the full inter-deploy test matrix. The extension now auto-heals stale directory registrations on unlock. Never register test wallets to production usernames.
+
+**Critical post-migration steps:**
+1. Re-set all wrangler secrets per worker
+2. Send SBC to funder SA `0x63f7A6D3Ae4f9Fe7769e8b306EE7b795A815D3C1` to refill faucet
+3. Re-register @bpmilne in directory (extension does this on unlock)
+4. Verify: `curl api.superdupersimple.com/health`, `curl directory.superdupersimple.com/resolve/bpmilne`
+5. Run full inter-deploy test: `docs/inter-deploy-test.md`
