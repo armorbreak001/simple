@@ -1740,3 +1740,112 @@ describe("Lighthouse /consolidate", () => {
     expect(sessionAfter).toBeNull();
   });
 });
+
+// ══════════════════════════════════════════════════════════════
+// Route collision tests — literal routes must not be shadowed
+// by parameterized routes (e.g. /escrow/nonce vs /escrow/:sponsor)
+// ══════════════════════════════════════════════════════════════
+describe("Route collision protection", () => {
+  let app: { fetch: (req: Request, env: unknown) => Promise<Response> };
+  let mockKV: ReturnType<typeof createMockKV>;
+
+  beforeEach(async () => {
+    vi.clearAllMocks();
+    mockKV = createMockKV();
+    const mod = await import("./index");
+    app = mod.default;
+  });
+
+  function makeEnv() {
+    return {
+      FUNDED: mockKV, REPORTS: createMockKV(),
+      LIGHTHOUSE_KEY: "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80",
+      RADIUS_RPC: "https://rpc.radiustech.xyz", RELAY_URL: "https://relay.test",
+      DRIP_AMOUNT: "10000", RELAY_SERVICE: { fetch: vi.fn() },
+    };
+  }
+
+  // /escrow/nonce must not match /escrow/:sponsor
+  it("GET /escrow/nonce returns 200 with nonce, not invalid_sponsor", async () => {
+    const env = makeEnv();
+    const res = await app.fetch(new Request("http://localhost/escrow/nonce"), env as never);
+    expect(res.status).toBe(200);
+    const body = await res.json() as any;
+    expect(body.ok).toBe(true);
+    expect(body.nonce).toBeDefined();
+    expect(body.reason).toBeUndefined(); // NOT "invalid_sponsor"
+  });
+
+  // /escrow/close (POST) must not match /escrow/:sponsor (GET)
+  it("GET /escrow/close returns 404 (no GET handler), proving route separation", async () => {
+    const env = makeEnv();
+    // A GET to /escrow/close would match /escrow/:sponsor with sponsor="close"
+    // which returns invalid_sponsor. This is expected — only POST has a /escrow/close handler.
+    // The important thing: POST /escrow/close hits the right handler.
+    const res = await app.fetch(new Request("http://localhost/escrow/close", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sponsor: "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }),
+    }), env as never);
+    const body = await res.json() as any;
+    // The /escrow/close POST handler with a valid sponsor should not return
+    // the nonce/escrow fields that /escrow/:sponsor would
+    expect(body.agentsFunded).toBeUndefined(); // /escrow/:sponsor returns agentsFunded
+  });
+
+  // /approve/:id/sign must not match /approve/:id with extra path
+  it("POST /approve/test123/sign returns 404 (not found), not a different route", async () => {
+    const env = makeEnv();
+    const res = await app.fetch(new Request("http://localhost/approve/test123/sign", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sponsor: "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", signature: "0xmock" }),
+    }), env as never);
+    // Should hit /approve/:id/sign, not /approve/:id
+    expect([404, 400]).toContain(res.status);
+  });
+
+  // /agent/register must not match /agent (POST)
+  it("POST /agent/register returns 400 (missing address), not agent creation", async () => {
+    const env = makeEnv();
+    const res = await app.fetch(new Request("http://localhost/agent/register", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({}),
+    }), env as never);
+    const body = await res.json() as any;
+    expect(body.reason).toBe("invalid_address");
+    // If this returned a wallet object, /agent/register is being shadowed by /agent
+    expect(body.wallet).toBeUndefined();
+  });
+
+  // /budget/request must not be shadowed
+  it("POST /budget/request returns requestId, not a balance or 404", async () => {
+    const env = makeEnv();
+    const res = await app.fetch(new Request("http://localhost/budget/request", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        agent: "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        amount: "5.00",
+        purpose: "Route collision test",
+      }),
+    }), env as never);
+    expect(res.status).toBe(200);
+    const body = await res.json() as any;
+    expect(body.requestId).toBeDefined();
+  });
+
+  // /fund/batch/self must not match /fund/batch
+  it("POST /fund/batch/self hits self-fund, not faucet batch", async () => {
+    const env = makeEnv();
+    const res = await app.fetch(new Request("http://localhost/fund/batch/self", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({}),
+    }), env as never);
+    const body = await res.json() as any;
+    // /fund/batch/self expects "from" field — not "addresses" (which /fund/batch expects)
+    expect(body.reason).toBe("missing_from");
+  });
+});

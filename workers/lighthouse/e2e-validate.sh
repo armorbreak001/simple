@@ -118,6 +118,39 @@ STATUS=$(curl -s -o /dev/null -w "%{http_code}" "$BASE/budget/approve/nonexisten
 check "GET /budget/approve/nonexistent" "404" "$STATUS"
 
 # -- Speed: informational timing --
+# -- Route collision checks (the escrow/nonce bug class) --
+echo "[Route collisions: literal vs parameterized]"
+BODY=$(curl -s "$BASE/escrow/nonce")
+check_contains "GET /escrow/nonce is not shadowed by /escrow/:sponsor" '"nonce"' "$BODY"
+# Verify the nonce response does NOT contain invalid_sponsor
+if echo "$BODY" | grep -q "invalid_sponsor"; then
+  echo "  ✗ /escrow/nonce is SHADOWED by /escrow/:sponsor — DEPLOY BUG"
+  FAIL=$((FAIL + 1))
+else
+  echo "  ✓ /escrow/nonce not shadowed"
+  PASS=$((PASS + 1))
+fi
+
+STATUS=$(curl -s -o /dev/null -w "%{http_code}" -X POST "$BASE/agent/register" \
+  -H "Content-Type: application/json" -d '{}')
+check "POST /agent/register not shadowed by /agent" "400" "$STATUS"
+
+BODY=$(curl -s -X POST "$BASE/fund/batch/self" \
+  -H "Content-Type: application/json" -d '{}')
+check_contains "POST /fund/batch/self not shadowed by /fund/batch" '"missing_from"' "$BODY"
+
+# -- Skill + OpenAPI completeness --
+echo "[Documentation completeness]"
+SKILL=$(curl -s "$BASE/skill")
+check_contains "/skill has relay auth section" "X-Simple-Signature" "$SKILL"
+check_contains "/skill has register endpoint" "/agent/register" "$SKILL"
+check_contains "/skill has budget request section" "budget/request" "$SKILL"
+
+OPENAPI=$(curl -s "$BASE/openapi.json")
+check_contains "OpenAPI has /agent/register" '"/agent/register"' "$OPENAPI"
+check_contains "OpenAPI has /fund/batch/self" '"/fund/batch/self"' "$OPENAPI"
+check_contains "OpenAPI has relay server" 'simple-relay' "$OPENAPI"
+
 echo ""
 echo "[Speed: informational]"
 TIME_MS=$(curl -s -o /dev/null -w "%{time_total}" "$BASE/health" | awk '{printf "%.0f", $1*1000}')
