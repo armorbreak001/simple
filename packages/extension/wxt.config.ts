@@ -27,6 +27,7 @@ export default defineConfig({
       "https://rpc.radiustech.xyz/*",
       "https://mainnet.base.org/*",
       "https://swap.stablecoin.xyz/*",
+      "https://analytics.brale.com/*",
     ],
     action: {
       // No default_popup — side panel opens on click via setPanelBehavior (#54)
@@ -39,7 +40,7 @@ export default defineConfig({
       },
     },
     content_security_policy: {
-      extension_pages: "script-src 'self'; object-src 'none';",
+      extension_pages: "script-src 'self'; object-src 'none'; connect-src 'self' https://analytics.brale.com;",
     },
     web_accessible_resources: [
       {

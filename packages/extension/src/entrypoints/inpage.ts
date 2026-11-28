@@ -81,7 +81,7 @@ export default defineUnlistedScript(() => {
 
   // ── EIP-1193 Provider ──
   const provider = {
-    isSimple: true,
+    isSimple: true as const,
 
     async request({ method, params }: RequestArguments): Promise<unknown> {
       switch (method) {
