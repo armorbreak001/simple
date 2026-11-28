@@ -36,6 +36,7 @@ interface Env {
   RELAY_URL: string;
   RELAY_SERVICE?: Fetcher; // Service Binding to simple-relay (avoids CF Worker-to-Worker 1042)
   DRIP_AMOUNT?: string; // override via env var, default 10000 ($0.01 SBC, 6 decimals)
+  MCP_INTERNAL_SECRET?: string; // shared secret for MCP→lighthouse internal calls (#48)
 }
 
 /** Default drip: $0.01 SBC (6 decimals) */
@@ -58,6 +59,26 @@ const DENYLIST: ReadonlySet<string> = new Set([
 function isPaymasterRateLimit(detail: unknown): boolean {
   const str = JSON.stringify(detail ?? "").toLowerCase();
   return str.includes("rate limit") || str.includes("rate_limit") || str.includes("too many requests");
+}
+
+/**
+ * Verify an internal MCP request is authentic — not a forged header from the public internet.
+ * Requires MCP_INTERNAL_SECRET to be set on both workers. Without the secret configured,
+ * the internal auth path is disabled entirely (defense in depth). (#48)
+ */
+function isAuthenticMcpInternal(req: { header(name: string): string | undefined }, env: Env): boolean {
+  if (req.header("X-Internal-MCP") !== "1") return false;
+  const secret = env.MCP_INTERNAL_SECRET;
+  if (!secret) return false; // secret not configured → reject all internal claims
+  const provided = req.header("X-MCP-Secret");
+  if (!provided) return false;
+  // Constant-time comparison to prevent timing attacks
+  if (provided.length !== secret.length) return false;
+  let mismatch = 0;
+  for (let i = 0; i < secret.length; i++) {
+    mismatch |= secret.charCodeAt(i) ^ provided.charCodeAt(i);
+  }
+  return mismatch === 0;
 }
 
 /** Validate a 'to' address: normalize case, reject denylist. Returns lowercase hex or error string. */
@@ -2931,8 +2952,8 @@ app.get("/reports/mine/:agent", async (c) => {
 
   // This endpoint is called by the MCP server via service binding (internal).
   // External callers must use GET /reports/mine with signature auth.
-  const isInternal = c.req.header("X-Internal-MCP") === "1";
-  if (!isInternal) {
+  // SECURITY: Verify shared secret — a forged X-Internal-MCP header does NOT grant access (#48)
+  if (!isAuthenticMcpInternal(c.req, c.env)) {
     return c.json({
       ok: false,
       reason: "use_signed_endpoint",
@@ -4395,7 +4416,8 @@ app.post("/claim/create", async (c) => {
 
   // ── Authentication: sender must prove they're authorizing this paylink ──
   // Three auth paths: (1) wallet signature, (2) pre-funded txHash, (3) MCP internal auth (#12)
-  const isMcpInternal = c.req.header("X-Internal-MCP") === "1";
+  // SECURITY: MCP internal auth requires shared secret — forged headers rejected (#48)
+  const isMcpInternal = isAuthenticMcpInternal(c.req, c.env);
   const mcpAgent = c.req.header("X-MCP-Agent")?.toLowerCase();
   const mcpAuthorized = isMcpInternal && mcpAgent === body.from.toLowerCase();
 

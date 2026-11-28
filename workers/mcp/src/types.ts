@@ -13,4 +13,18 @@ export interface Env {
   DIRECTORY_URL: string;
   LIGHTHOUSE_SERVICE: Fetcher;
   DIRECTORY_SERVICE?: Fetcher;
+  MCP_INTERNAL_SECRET?: string; // shared secret for authenticated internal calls to lighthouse (#48)
+}
+
+/**
+ * Build headers for authenticated internal MCP→lighthouse calls.
+ * Includes the shared secret so the lighthouse can distinguish real
+ * service-binding calls from forged public requests. (#48)
+ */
+export function internalMcpHeaders(env: Env, extra?: Record<string, string>): Record<string, string> {
+  const headers: Record<string, string> = { "X-Internal-MCP": "1" };
+  if (env.MCP_INTERNAL_SECRET) {
+    headers["X-MCP-Secret"] = env.MCP_INTERNAL_SECRET;
+  }
+  return extra ? { ...headers, ...extra } : headers;
 }

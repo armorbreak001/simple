@@ -533,7 +533,7 @@ describe("Lighthouse /report", () => {
   });
 
   it("stores a suggestion and retrieves it via /reports/mine (MCP internal)", async () => {
-    const env = makeEnv();
+    const env = { ...makeEnv(), MCP_INTERNAL_SECRET: "test-secret-48" };
     const agent = "0x1234567890abcdef1234567890abcdef12345678";
     // Submit a suggestion
     const postReq = new Request("http://localhost/report", {
@@ -544,9 +544,9 @@ describe("Lighthouse /report", () => {
     const postRes = await app.fetch(postReq, env as never);
     expect(postRes.status).toBe(200);
 
-    // Retrieve via /reports/mine/:agent (MCP internal)
+    // Retrieve via /reports/mine/:agent (authenticated MCP internal)
     const getReq = new Request(`http://localhost/reports/mine/${agent}`, {
-      headers: { "X-Internal-MCP": "1" },
+      headers: { "X-Internal-MCP": "1", "X-MCP-Secret": "test-secret-48" },
     });
     const getRes = await app.fetch(getReq, env as never);
     expect(getRes.status).toBe(200);
@@ -554,6 +554,27 @@ describe("Lighthouse /report", () => {
     expect(body.ok).toBe(true);
     expect(body.total).toBe(1);
     expect(body.reports[0].message).toBe("add batch sends");
+  });
+
+  it("rejects /reports/mine with forged X-Internal-MCP header (no secret) (#48)", async () => {
+    const env = { ...makeEnv(), MCP_INTERNAL_SECRET: "real-secret" };
+    const agent = "0x1234567890abcdef1234567890abcdef12345678";
+    // Try with just the header, no secret
+    const req = new Request(`http://localhost/reports/mine/${agent}`, {
+      headers: { "X-Internal-MCP": "1" },
+    });
+    const res = await app.fetch(req, env as never);
+    expect(res.status).toBe(403);
+  });
+
+  it("rejects /reports/mine with wrong secret (#48)", async () => {
+    const env = { ...makeEnv(), MCP_INTERNAL_SECRET: "real-secret" };
+    const agent = "0x1234567890abcdef1234567890abcdef12345678";
+    const req = new Request(`http://localhost/reports/mine/${agent}`, {
+      headers: { "X-Internal-MCP": "1", "X-MCP-Secret": "wrong-secret" },
+    });
+    const res = await app.fetch(req, env as never);
+    expect(res.status).toBe(403);
   });
 
   // ── Pay-for-me proxy tests ──

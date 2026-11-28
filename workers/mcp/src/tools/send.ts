@@ -5,7 +5,7 @@
  */
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
-import type { AuthProps, Env } from "../types.js";
+import { type AuthProps, type Env, internalMcpHeaders } from "../types.js";
 
 export function registerSendTools(
   server: McpServer,
@@ -303,8 +303,7 @@ export function registerSendTools(
       // instead of requiring the agent to sign (which keyless MCP agents can't do)
       const headers: Record<string, string> = { "Content-Type": "application/json" };
       if (!signature) {
-        headers["X-Internal-MCP"] = "1";
-        headers["X-MCP-Agent"] = sender;
+        Object.assign(headers, internalMcpHeaders(env, { "X-MCP-Agent": sender }));
       }
 
       const res = await env.LIGHTHOUSE_SERVICE.fetch(

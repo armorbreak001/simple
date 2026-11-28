@@ -39,6 +39,7 @@ function createMockEnv(
     LIGHTHOUSE_URL: "https://simple-lighthouse.brale-net.workers.dev",
     DIRECTORY_URL: "https://simple-directory.brale-net.workers.dev",
     LIGHTHOUSE_SERVICE: createMockLighthouseService(lighthouseResponses) as unknown as Fetcher,
+    MCP_INTERNAL_SECRET: "test-mcp-secret",
   };
 }
 
@@ -824,7 +825,7 @@ describe("pay_api tool", () => {
 // create_receive_code — MCP internal auth for keyless agents (#12)
 // ══════════════════════════════════════════════════════════════
 describe("create_receive_code tool", () => {
-  it("calls lighthouse with X-Internal-MCP header when no signature provided (#12)", async () => {
+  it("calls lighthouse with authenticated X-Internal-MCP + X-MCP-Secret headers (#12, #48)", async () => {
     const env = createMockEnv({
       "POST /claim/create": { ok: true, claimId: "PAY-test", claimUrl: "https://simple.example.com/claim/PAY-test" },
     });
@@ -842,12 +843,13 @@ describe("create_receive_code tool", () => {
       },
     });
 
-    // Should call lighthouse with internal MCP auth headers
+    // Should call lighthouse with authenticated internal MCP headers
     const service = env.LIGHTHOUSE_SERVICE as unknown as { fetch: ReturnType<typeof vi.fn> };
     expect(service.fetch).toHaveBeenCalledOnce();
     const calledReq = service.fetch.mock.calls[0][0] as Request;
     expect(new URL(calledReq.url).pathname).toBe("/claim/create");
     expect(calledReq.headers.get("X-Internal-MCP")).toBe("1");
+    expect(calledReq.headers.get("X-MCP-Secret")).toBe("test-mcp-secret");
     expect(calledReq.headers.get("X-MCP-Agent")).toBe(DEFAULT_PROPS.eoa);
     const body = await calledReq.clone().json();
     expect(body.from).toBe(DEFAULT_PROPS.eoa);

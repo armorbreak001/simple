@@ -5,7 +5,7 @@
  */
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
-import type { AuthProps, Env } from "../types.js";
+import { type AuthProps, type Env, internalMcpHeaders } from "../types.js";
 
 /** Fetch from directory — uses service binding if available, falls back to external URL */
 function directoryFetch(env: Env, path: string, init?: RequestInit): Promise<Response> {
@@ -101,7 +101,7 @@ export function registerReadTools(
     async ({ limit }) => {
       const url = `https://lighthouse/reports/mine/${props.eoa}${limit ? `?limit=${limit}` : ""}`;
       const res = await env.LIGHTHOUSE_SERVICE.fetch(
-        new Request(url, { headers: { "X-Internal-MCP": "1" } }),
+        new Request(url, { headers: internalMcpHeaders(env) }),
       );
       const data = await res.json();
       return { content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }] };
@@ -214,7 +214,7 @@ export function registerReadTools(
     async () => {
       const url = `https://lighthouse/reports/mine/${props.eoa}`;
       const res = await env.LIGHTHOUSE_SERVICE.fetch(
-        new Request(url, { headers: { "X-Internal-MCP": "1" } }),
+        new Request(url, { headers: internalMcpHeaders(env) }),
       );
       const data = (await res.json()) as { ok: boolean; reports?: Array<{ type: string; [k: string]: unknown }> };
       // Filter to suggestions only
