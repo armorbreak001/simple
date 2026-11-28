@@ -233,7 +233,23 @@ app.get("/health", async (c) => {
     const balance = await getSbcBalance(funderSA, c.env.RADIUS_RPC);
     const dripAmount = getDripAmount(c.env);
     const canFund = balance >= dripAmount;
-    return c.json({ ok: canFund, funderSA, balance: balance.toString(), dripAmount: dripAmount.toString() });
+    const dripsRemaining = canFund ? Number(balance / dripAmount) : 0;
+
+    // Pool status for #15 — agents can check before attempting onboard
+    const today = new Date().toISOString().slice(0, 10);
+    const globalKey = `faucet-global:${today}`;
+    const globalCount = parseInt(await c.env.FUNDED.get(globalKey) ?? "0", 10);
+
+    return c.json({
+      ok: canFund,
+      funderSA,
+      balance: balance.toString(),
+      balanceUsd: `$${(Number(balance) / 1e6).toFixed(2)}`,
+      dripAmount: dripAmount.toString(),
+      dripsRemaining,
+      pool: canFund ? "available" : "depleted",
+      dailyUsage: { used: globalCount, limit: FAUCET_GLOBAL_LIMIT, remaining: FAUCET_GLOBAL_LIMIT - globalCount },
+    });
   } catch (e) {
     return c.json({ ok: false, error: (e as Error).message }, 500);
   }
@@ -4988,8 +5004,9 @@ app.get("/openapi.json", (c) => {
       "/api/pay": {
         post: {
           summary: "Proxy an API call with x402 payment",
-          requestBody: { content: { "application/json": { schema: { type: "object", properties: { url: { type: "string" }, method: { type: "string" }, body: { type: "string" }, headers: { type: "object" }, agentEoa: { type: "string" }, maxAmount: { type: "string" } }, required: ["url", "agentEoa", "maxAmount"] } } } },
-          responses: { "200": { description: "Proxied response" }, "400": { description: "Bad request" }, "402": { description: "Payment failed" } },
+          description: "Requires an active grant AND a spending key. The lighthouse handles x402 negotiation.",
+          requestBody: { content: { "application/json": { schema: { type: "object", properties: { url: { type: "string", description: "HTTPS URL to call" }, from: { type: "string", description: "Agent EOA (must have grant + spending key)" }, method: { type: "string", enum: ["GET", "POST", "PUT", "DELETE"], default: "GET" }, body: { type: "string" }, headers: { type: "object", additionalProperties: { type: "string" } }, maxAmount: { type: "string", description: "Max payment in dollars (default 0.01, max 1.00)" } }, required: ["url", "from"] } } } },
+          responses: { "200": { description: "Proxied response" }, "400": { description: "Bad request" }, "403": { description: "No grant or spending key" }, "429": { description: "Rate limited" } },
         },
       },
       "/spending-key/create": {
