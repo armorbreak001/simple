@@ -2540,7 +2540,7 @@ describe("Regression: report round 2 fixes", () => {
     expect(apiPos).toBeGreaterThan(-1);
     expect(cliPos).toBeLessThan(apiPos);
     // Should mention npx install
-    expect(text).toContain("npx @anthropic-ai/simple-cli");
+    expect(text).toContain("npx simple-wallet");
   });
 
   // ── Fix: unified tx replay (escrow-tx: → used-tx:) ──

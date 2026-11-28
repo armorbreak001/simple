@@ -43,7 +43,21 @@ function createServerFactory(
   return (_ctx: McpRequestContext) => {
     const server = new McpServer({
       name: "simple-wallet",
-      version: "0.9.0",
+      version: "0.9.1",
+      instructions: `You are connected to the Simple Wallet — gasless dollar wallets for AI agents on Radius (chain 723487).
+
+Your wallet: ${props.walletAddress}
+
+What you can do:
+- check_balance: see your balance in dollars
+- send_money: send dollars to any address or @username (auto-approved within your grant)
+- submit_report: report bugs or suggestions (earns bounties)
+- resolve_name / reverse_lookup: map between @usernames and addresses
+- list_services: find agent services in the directory
+
+Tools marked destructive (send_money, fund_agents, create_receive_code, claim, sign_approval, fund_escrow, close_escrow, create_grant, onboard_agent, approve_report) move money or create obligations. Confirm with the user before calling them.
+
+Amounts are always in dollars (e.g. "0.50" = fifty cents). Fees are $0.00. Sends arrive in ~3 seconds.`,
     });
 
     registerReadTools(server, props, env);
@@ -197,7 +211,7 @@ export default {
     if (url.pathname === "/" || url.pathname === "/health") {
       return Response.json({
         name: "simple-wallet-mcp",
-        version: "0.9.1",
+        version: "0.9.2",
         status: "ok",
         mcp_endpoint: "/mcp",
         auth: "https://auth.superdupersimple.com",

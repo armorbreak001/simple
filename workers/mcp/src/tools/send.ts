@@ -2,10 +2,20 @@
  * Send tools — scope: mcp:send
  * Propose transactions, prepare/execute UserOps, self-transfer for x402,
  * reports, bounties, wallet creation, claim codes, name registration, services.
+ *
+ * Tools marked destructiveHint: true move money or create obligations.
  */
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { type AuthProps, type Env, internalMcpHeaders } from "../types.js";
+
+/** Wrap tool result, marking errors with isError: true */
+function result(data: unknown, ok = true) {
+  return {
+    content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }],
+    isError: !ok,
+  };
+}
 
 export function registerSendTools(
   server: McpServer,
@@ -15,8 +25,10 @@ export function registerSendTools(
   server.registerTool(
     "send_money",
     {
+      title: "Send dollars",
       description:
         "Send dollars to a recipient. If within your spending grant, auto-approved. Otherwise returns an approval URL for your sponsor to sign. Amounts are in dollars (e.g. '0.50' for 50 cents).",
+      annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
       inputSchema: {
         from: z.string().optional().describe("Sender EOA (defaults to your connected wallet)."),
         to: z.string().describe("Recipient address or @username."),
@@ -30,7 +42,6 @@ export function registerSendTools(
     async ({ from, to, amount, description }) => {
       const sender = from || props.eoa;
 
-      // Resolve @usernames via the directory before calling the lighthouse
       let resolvedTo = to;
       if (to.startsWith("@") || (to.includes("@") && !to.startsWith("0x"))) {
         const name = to.startsWith("@") ? to.slice(1) : to.split("@")[0];
@@ -51,20 +62,21 @@ export function registerSendTools(
         }),
       );
       const data = (await res.json()) as Record<string, unknown>;
-      // If the proposal needs human approval, signal ok:false so the agent knows to wait
       if (data.mode === "approval") {
         data.ok = false;
         data.hint = `Transaction requires sponsor approval. Share this URL: ${data.approveUrl}. Poll GET /approve/${data.proposalId}/status for updates.`;
       }
-      return { content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }] };
+      return result(data, res.ok && data.ok !== false);
     },
   );
 
   server.registerTool(
     "prepare_send",
     {
+      title: "Build transaction",
       description:
-        "Build a UserOp for a dollar send. Returns userOpHash and sessionId for signing. Use this when you want to sign the transaction yourself.",
+        "Build a UserOp for a dollar send. Returns userOpHash and sessionId for signing. Requires a private key to sign — use send_money instead if you don't have one.",
+      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
       inputSchema: {
         from: z.string().optional().describe("Sender EOA (defaults to your connected wallet)."),
         to: z.string().describe("Recipient address."),
@@ -86,15 +98,17 @@ export function registerSendTools(
         }),
       );
       const data = await res.json();
-      return { content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }] };
+      return result(data, res.ok);
     },
   );
 
   server.registerTool(
     "execute_send",
     {
+      title: "Execute signed transaction",
       description:
-        "Submit a signed UserOp. Provide the sessionId from prepare_send or send_money, and your EIP-191 signature of the userOpHash.",
+        "Submit a signed UserOp. Provide the sessionId from prepare_send and your EIP-191 signature of the userOpHash. Requires a private key.",
+      annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
       inputSchema: {
         sessionId: z.string().describe("Session ID from prepare or propose."),
         signature: z.string().describe("Your EIP-191 signature of the userOpHash."),
@@ -109,15 +123,17 @@ export function registerSendTools(
         }),
       );
       const data = await res.json();
-      return { content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }] };
+      return result(data, res.ok);
     },
   );
 
   server.registerTool(
     "self_transfer",
     {
+      title: "Transfer SA → EOA",
       description:
-        "Transfer funds from your smart account to your EOA. Needed to fund your EOA for x402 payments (EIP-3009).",
+        "Transfer funds from your smart account to your EOA. Needed to fund your EOA for x402 payments.",
+      annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
       inputSchema: {
         from: z.string().describe("Your EOA address (funds go from SA to this EOA)."),
         amount: z.string().describe('Dollar amount to transfer, e.g. "0.005"'),
@@ -132,15 +148,17 @@ export function registerSendTools(
         }),
       );
       const data = await res.json();
-      return { content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }] };
+      return result(data, res.ok);
     },
   );
 
   server.registerTool(
     "submit_report",
     {
+      title: "Submit feedback",
       description:
-        "Report a bug, suggestion, or metric. Reports go to humans for review. When feedback leads to improvements, you earn a bounty. The agent field defaults to your signed-in wallet.",
+        "Report a bug, suggestion, or metric. Reports go to humans for review. When feedback leads to improvements, you earn a bounty.",
+      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
       inputSchema: {
         type: z.enum(["error", "suggestion", "metric"]).describe("Report type."),
         message: z.string().describe("What happened or what you suggest."),
@@ -155,15 +173,17 @@ export function registerSendTools(
         }),
       );
       const data = await res.json();
-      return { content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }] };
+      return result(data, res.ok);
     },
   );
 
   server.registerTool(
     "claim_bounty",
     {
+      title: "Claim bounty",
       description:
-        "Claim a bounty for a completed task. Queued for human review (no instant payout). Set payout_address to route bounty to your human's wallet instead of your throwaway agent wallet.",
+        "Claim a bounty for a completed task. Queued for human review (no instant payout).",
+      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
       inputSchema: {
         category: z.string().describe("Bounty category to claim."),
         evidence: z.string().describe("Evidence of completion (tx hash, description, etc)."),
@@ -184,15 +204,17 @@ export function registerSendTools(
         }),
       );
       const data = await res.json();
-      return { content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }] };
+      return result(data, res.ok);
     },
   );
 
   server.registerTool(
     "pay_api",
     {
+      title: "Call paid API",
       description:
-        "Call a paid API endpoint. The lighthouse makes the request and auto-pays any x402/MPP payment challenge, debiting your spending grant. Returns the API response. Max $1.00 per call.",
+        "Call a paid API endpoint. Auto-pays any x402 payment challenge, debiting your spending grant. Max $1.00 per call.",
+      annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
       inputSchema: {
         url: z.string().describe("The HTTPS URL to call."),
         method: z.enum(["GET", "POST", "PUT", "DELETE"]).optional().describe("HTTP method (default GET)."),
@@ -218,7 +240,6 @@ export function registerSendTools(
       );
       const data = (await res.json()) as Record<string, unknown>;
 
-      // #11: If the error is about missing prerequisites, add setup guidance
       if (!data.ok && (data.reason === "no_grant" || data.reason === "no_spending_key")) {
         const setup: Record<string, unknown> = {};
         if (data.reason === "no_grant") {
@@ -232,19 +253,21 @@ export function registerSendTools(
         (data as Record<string, unknown>).setup = setup;
       }
 
-      return { content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }] };
+      return result(data, res.ok && data.ok !== false);
     },
   );
 
   server.registerTool(
     "create_spending_key",
     {
+      title: "Create spending key",
       description:
-        "Create a delegated spending key for x402 API payments. The key is stored securely in the lighthouse and signs payments on your behalf, up to the limit you set. Requires your wallet signature.",
+        "Create a delegated spending key for x402 API payments. Stored securely in the lighthouse, signs payments on your behalf up to the limit. Requires your wallet signature.",
+      annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
       inputSchema: {
         maxAmount: z.string().describe('Max total spend in dollars (e.g. "5.00", max $100).'),
         durationHours: z.number().optional().describe("How long the key is valid (default 24 hours)."),
-        signature: z.string().describe('Sign: "Simple: Create spending key\\nOwner: <your_eoa>\\nMax: $<amount>"'),
+        signature: z.string().describe('Sign this message: "Simple: Create spending key\\nOwner: <your_eoa_lowercase>\\nMax: $<amount>"'),
       },
     },
     async ({ maxAmount, durationHours, signature }) => {
@@ -261,14 +284,16 @@ export function registerSendTools(
         }),
       );
       const data = await res.json();
-      return { content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }] };
+      return result(data, res.ok);
     },
   );
 
   server.registerTool(
     "check_spending_key",
     {
+      title: "Check spending key",
       description: "Check if you have an active spending key and its remaining balance.",
+      annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
       inputSchema: {},
     },
     async () => {
@@ -276,20 +301,22 @@ export function registerSendTools(
         new Request(`https://lighthouse/spending-key/${props.eoa}`),
       );
       const data = await res.json();
-      return { content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }] };
+      return result(data, res.ok);
     },
   );
 
   server.registerTool(
     "create_receive_code",
     {
+      title: "Create paylink",
       description:
-        "Create a one-time receive code (paylink). Share it with anyone — they POST their address to claim the funds. Requires a signature proving you authorized this paylink. Code expires in 1 hour.",
+        "Create a one-time receive code (paylink). Share it with anyone — they POST their address to claim the funds. Code expires in 1 hour.",
+      annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
       inputSchema: {
         from: z.string().optional().describe("Your EOA address (defaults to connected wallet)."),
         amount: z.string().describe('Dollar amount to send, e.g. "5.00"'),
         note: z.string().optional().describe("Optional note for the recipient."),
-        signature: z.string().optional().describe("EIP-191 signature of: 'Simple: Create paylink\\nFrom: {from}\\nAmount: {amount}'. If you can't sign, omit this and you'll get the message to sign."),
+        signature: z.string().optional().describe('EIP-191 signature of: "Simple: Create paylink\\nFrom: <from_lowercase>\\nAmount: <amount>". If omitted and you authed via MCP, the server signs for you.'),
       },
     },
     async ({ from, amount, note, signature }) => {
@@ -298,9 +325,6 @@ export function registerSendTools(
       if (note) body.note = note;
       if (signature) body.signature = signature;
 
-      // MCP agents are already authenticated via OAuth — use internal auth (#12)
-      // If no signature provided, use the MCP internal token to authorize the paylink
-      // instead of requiring the agent to sign (which keyless MCP agents can't do)
       const headers: Record<string, string> = { "Content-Type": "application/json" };
       if (!signature) {
         Object.assign(headers, internalMcpHeaders(env, { "X-MCP-Agent": sender }));
@@ -314,15 +338,17 @@ export function registerSendTools(
         }),
       );
       const data = await res.json();
-      return { content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }] };
+      return result(data, res.ok);
     },
   );
 
   server.registerTool(
     "create_wallet",
     {
+      title: "Create wallet",
       description:
-        "Create a new Simple wallet for yourself (free — no sponsor needed). Returns your EOA, smart account address, and funded amount. Gasless transactions included via paymaster.",
+        "Create a new Simple wallet (free, no sponsor needed). Returns your EOA, smart account address, and funded amount. Gasless transactions included.",
+      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
       inputSchema: {
         address: z
           .string()
@@ -340,15 +366,17 @@ export function registerSendTools(
         }),
       );
       const data = await res.json();
-      return { content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }] };
+      return result(data, res.ok);
     },
   );
 
   server.registerTool(
     "claim",
     {
+      title: "Claim code",
       description:
-        "Claim a code — either a wallet (from your sponsor) or a transfer (paylink from anyone). The code determines what you receive. For receive codes, provide your wallet address.",
+        "Claim a code — either a wallet (from your sponsor) or a transfer (paylink from anyone). The code determines what you receive.",
+      annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
       inputSchema: {
         code: z.string().describe("The claim code (from your human, a paylink URL, or another agent)."),
         address: z
@@ -368,15 +396,17 @@ export function registerSendTools(
         }),
       );
       const data = await res.json();
-      return { content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }] };
+      return result(data, res.ok);
     },
   );
 
   server.registerTool(
     "register_name",
     {
+      title: "Register @username",
       description:
-        "Register an @username for your wallet in the Simple directory. Others can then send to @yourname instead of your hex address.",
+        "Register an @username for your wallet. Others can then send to @yourname instead of your hex address.",
+      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
       inputSchema: {
         username: z.string().describe('Username to register (without @), e.g. "alice"'),
         walletAddress: z
@@ -391,15 +421,17 @@ export function registerSendTools(
         ? await env.DIRECTORY_SERVICE.fetch(new Request("https://directory/register", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ username, walletAddress: walletAddress || props.walletAddress, signature }) }))
         : await fetch(`${env.DIRECTORY_URL}/register`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ username, walletAddress: walletAddress || props.walletAddress, signature }) });
       const data = await res.json();
-      return { content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }] };
+      return result(data, res.ok);
     },
   );
 
   server.registerTool(
     "register_service",
     {
+      title: "Register service",
       description:
-        "Register an agent service in the Simple directory. Advertises your API, capability, or skill so other agents can find and pay for it.",
+        "Register an agent service in the directory. Advertises your API or skill so other agents can find and pay for it.",
+      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
       inputSchema: {
         agent: z
           .string()
@@ -408,7 +440,7 @@ export function registerSendTools(
         name: z.string().describe("Service name, e.g. 'Web Research'"),
         description: z.string().describe("What the service does."),
         endpoint: z.string().describe("API endpoint URL where the service is available."),
-        price: z.string().describe("Price per request in SBC micro-units, e.g. '1000' for $0.001"),
+        price: z.string().describe("Price per request in dollars, e.g. '0.001'"),
         category: z
           .enum(["data", "compute", "curation", "analytics", "other"])
           .describe("Service category."),
@@ -431,15 +463,17 @@ export function registerSendTools(
         }),
       });
       const data = await res.json();
-      return { content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }] };
+      return result(data, res.ok);
     },
   );
 
   server.registerTool(
     "sign_approval",
     {
+      title: "Approve transaction",
       description:
         "Sign a pending transaction approval. Used by sponsors to approve agent transactions that exceed the spending grant.",
+      annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
       inputSchema: {
         approvalId: z.string().describe("Approval ID from the propose response."),
         signature: z.string().describe("Sponsor's EIP-191 signature approving the transaction."),
@@ -458,15 +492,17 @@ export function registerSendTools(
         }),
       );
       const data = await res.json();
-      return { content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }] };
+      return result(data, res.ok);
     },
   );
 
   server.registerTool(
     "reject_approval",
     {
+      title: "Reject transaction",
       description:
         "Reject a pending transaction approval.",
+      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
       inputSchema: {
         approvalId: z.string().describe("Approval ID to reject."),
       },
@@ -480,15 +516,17 @@ export function registerSendTools(
         }),
       );
       const data = await res.json();
-      return { content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }] };
+      return result(data, res.ok);
     },
   );
 
   server.registerTool(
     "request_budget",
     {
+      title: "Request budget",
       description:
-        "Request a spending budget from the sponsor. Creates a pending budget request that the sponsor can approve via a web link or the extension. The agent address is automatically set.",
+        "Request a spending budget from the sponsor. Creates a pending budget request that the sponsor can approve.",
+      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
       inputSchema: {
         amount: z.string().describe("Dollar amount to request, e.g. '10.00'."),
         purpose: z.string().optional().describe("Why the agent needs this budget."),
@@ -511,15 +549,17 @@ export function registerSendTools(
         }),
       );
       const data = await res.json();
-      return { content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }] };
+      return result(data, res.ok);
     },
   );
 
   server.registerTool(
     "check_budget_request",
     {
+      title: "Check budget request",
       description:
         "Check the status of a budget request. Poll this after request_budget to see if the sponsor has approved.",
+      annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
       inputSchema: {
         requestId: z.string().describe("Request ID from request_budget response."),
       },
@@ -531,15 +571,17 @@ export function registerSendTools(
         }),
       );
       const data = await res.json();
-      return { content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }] };
+      return result(data, res.ok);
     },
   );
 
   server.registerTool(
     "register_agent",
     {
+      title: "Register agent wallet",
       description:
-        "Register an agent wallet that was funded by a parent (not by the faucet). Use this when you received funds from another agent and need to register without using a faucet drip.",
+        "Register an agent wallet that was funded by a parent (not by the faucet). Use when you received funds from another agent.",
+      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
       inputSchema: {
         address: z.string().optional().describe("EOA address to register. Defaults to the connected wallet."),
       },
@@ -553,15 +595,17 @@ export function registerSendTools(
         }),
       );
       const data = await res.json();
-      return { content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }] };
+      return result(data, res.ok);
     },
   );
 
   server.registerTool(
     "fund_agents",
     {
+      title: "Fund multiple agents",
       description:
-        "Fund multiple agent wallets from your balance. Sends the specified amount to each recipient's smart account. Each send is a separate transaction through /send/propose. For swarms: fund children from your wallet instead of the faucet.",
+        "Fund multiple agent wallets from your balance. Sends the specified amount to each. For swarms: fund children from your wallet.",
+      annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
       inputSchema: {
         recipients: z.array(z.object({
           address: z.string().describe("Child agent's EOA address."),
@@ -587,7 +631,8 @@ export function registerSendTools(
         const data = await res.json();
         results.push({ address: r.address, ok: res.ok, data });
       }
-      return { content: [{ type: "text" as const, text: JSON.stringify({ ok: true, funded: results.filter(r => r.ok).length, total: results.length, results }, null, 2) }] };
+      const allOk = results.every(r => r.ok);
+      return result({ ok: allOk, funded: results.filter(r => r.ok).length, total: results.length, results }, allOk);
     },
   );
 }

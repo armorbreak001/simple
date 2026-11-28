@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>simple — mcp</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Helvetica Neue', sans-serif;
+      background: #000; color: #fff;
+      -webkit-font-smoothing: antialiased;
+      min-height: 100vh; display: flex; flex-direction: column; justify-content: center;
+      padding: 0 32px;
+    }
+    main { max-width: 520px; }
+    h1 { font-size: 15px; font-weight: 400; letter-spacing: 0.02em; color: #8a8a8a; margin-bottom: 32px; }
+    h2 { font-size: 24px; font-weight: 500; letter-spacing: -0.5px; margin-bottom: 12px; }
+    p { color: #999; font-size: 15px; line-height: 1.6; margin-bottom: 24px; }
+    .url-box {
+      background: #111; border: 1px solid #333; border-radius: 8px; padding: 14px 16px;
+      font-family: 'SF Mono', ui-monospace, Menlo, monospace; font-size: 14px; color: #fff;
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      margin-bottom: 32px; cursor: pointer; transition: border-color 0.15s;
+    }
+    .url-box:hover { border-color: #666; }
+    .url-box .copy { color: #8a8a8a; font-size: 12px; white-space: nowrap; }
+    .clients { display: flex; flex-direction: column; gap: 12px; margin-bottom: 32px; }
+    .clients span { font-size: 13px; color: #8a8a8a; margin-bottom: 4px; }
+    .clients div { font-size: 15px; }
+    .clients code {
+      font-family: 'SF Mono', ui-monospace, Menlo, monospace; font-size: 12px;
+      background: #111; padding: 2px 6px; border-radius: 3px;
+    }
+    a { color: #fff; }
+    .dim { color: #8a8a8a; text-decoration: none; }
+    .dim:hover { color: #bbb; }
+    .foot { position: fixed; bottom: 32px; left: 32px; font-size: 12px; }
+    .foot a { color: #8a8a8a; text-decoration: none; }
+    .foot a:hover { color: #bbb; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1><a href="/" class="dim">the simple wallet</a> / mcp</h1>
+    <h2>connect your ai to dollars</h2>
+    <p>the simple mcp server lets claude, cursor, chatgpt, or any mcp client check balances, send money, and manage agent wallets.</p>
+
+    <div class="url-box" onclick="navigator.clipboard.writeText('https://mcp.superdupersimple.com/mcp').then(()=>{this.querySelector('.copy').textContent='copied'})">
+      <span>https://mcp.superdupersimple.com/mcp</span>
+      <span class="copy">copy</span>
+    </div>
+
+    <div class="clients">
+      <span>works in</span>
+      <div><b>cursor</b> — add to <code>.cursor/mcp.json</code></div>
+      <div><b>claude desktop</b> — settings → mcp → add server</div>
+      <div><b>any mcp client</b> — use the url above with oauth or <a href="https://mcp.superdupersimple.com/auth/challenge" class="dim">headless auth</a></div>
+    </div>
+
+    <p><a href="https://api.superdupersimple.com/skill" class="dim">full docs →</a></p>
+  </main>
+
+  <div class="foot">
+    <a href="/">home</a> · <a href="https://github.com/superdupersimple/simple">github</a>
+  </div>
+</body>
+</html>

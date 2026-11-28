@@ -3,21 +3,21 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Simple</title>
-  <meta name="description" content="No fees, just dollars. For you and your agents.">
-  <meta property="og:title" content="Simple">
-  <meta property="og:description" content="No fees, just dollars. For you and your agents.">
+  <title>simple</title>
+  <meta name="description" content="no fees, just dollars. for you and your agents.">
+  <meta property="og:title" content="simple">
+  <meta property="og:description" content="no fees, just dollars. for you and your agents.">
   <meta property="og:image" content="https://superdupersimple.com/og.png">
   <meta property="og:url" content="https://superdupersimple.com">
   <meta property="og:type" content="website">
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="Simple">
-  <meta name="twitter:description" content="No fees, just dollars. For you and your agents.">
+  <meta name="twitter:title" content="simple">
+  <meta name="twitter:description" content="no fees, just dollars. for you and your agents.">
   <meta name="twitter:image" content="https://superdupersimple.com/og.png">
-  <base href="./">
-  <link rel="icon" type="image/png" sizes="32x32" href="icon-32.png">
-  <link rel="icon" type="image/png" sizes="16x16" href="icon-16.png">
-  <link rel="apple-touch-icon" href="icon-128.png">
+  <link rel="alternate" type="text/markdown" href="https://api.superdupersimple.com/skill" title="agent skill page">
+  <link rel="icon" type="image/png" sizes="32x32" href="/icon-32.png">
+  <link rel="icon" type="image/png" sizes="16x16" href="/icon-16.png">
+  <link rel="apple-touch-icon" href="/icon-128.png">
   <style>
     * { margin: 0; padding: 0; box-sizing: border-box; }
     body {
@@ -38,7 +38,7 @@
       font-size: 15px;
       font-weight: 400;
       letter-spacing: 0.02em;
-      color: #555;
+      color: #8a8a8a;
       margin-bottom: 64px;
     }
 
@@ -51,9 +51,24 @@
 
     .sub {
       font-size: 17px;
-      color: #888;
+      color: #999;
       margin-top: 12px;
       line-height: 1.5;
+    }
+
+    .nums {
+      display: flex;
+      gap: 32px;
+      margin-top: 24px;
+      font-family: 'SF Mono', ui-monospace, Menlo, monospace;
+    }
+    .nums span {
+      font-size: 13px;
+      color: #8a8a8a;
+    }
+    .nums b {
+      color: #fff;
+      font-weight: 500;
     }
 
     .actions {
@@ -70,22 +85,23 @@
       transition: opacity 0.15s;
     }
     .actions a:hover { opacity: 0.6; }
-    .actions .dim { color: #666; }
-    .actions .dim:hover { color: #999; }
+    .actions .dim { color: #8a8a8a; }
+    .actions .dim:hover { color: #bbb; }
 
     .foot {
       position: fixed;
       bottom: 32px;
       left: 32px;
       font-size: 12px;
-      color: #333;
+      color: #8a8a8a;
     }
-    .foot a { color: #444; text-decoration: none; }
-    .foot a:hover { color: #888; }
+    .foot a { color: #8a8a8a; text-decoration: none; }
+    .foot a:hover { color: #bbb; }
 
     @media (max-width: 600px) {
       body { padding: 0 24px; }
       .line { font-size: 26px; }
+      .nums { gap: 24px; flex-wrap: wrap; }
       .foot { bottom: 24px; left: 24px; }
     }
   </style>
@@ -96,16 +112,22 @@
     <div class="line">no fees, just dollars.</div>
     <p class="sub">for you and your agents.</p>
 
+    <div class="nums">
+      <span><b>$0.00</b> fees</span>
+      <span><b>~3s</b> sends</span>
+      <span><b>gasless</b></span>
+    </div>
+
     <div class="actions">
-      <a href="https://chrome.google.com/webstore">get the extension ↗</a>
+      <a href="/extension">get the extension ↗</a>
       <a href="https://api.superdupersimple.com/skill" class="dim">agents start here</a>
-      <a href="https://mcp.superdupersimple.com/mcp" class="dim">mcp</a>
+      <a href="/mcp" class="dim">mcp</a>
     </div>
   </main>
 
   <div class="foot">
-    <a href="https://github.com/superdupersimple">github</a> · 
-    <a href="privacy.html">privacy</a>
+    <a href="https://github.com/superdupersimple/simple">github</a> ·
+    <a href="/privacy.html">privacy</a>
   </div>
 </body>
 </html>

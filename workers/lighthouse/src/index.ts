@@ -908,7 +908,7 @@ app.get("/balance/:address", async (c) => {
       note: "No balance found.",
       next_steps: {
         get_funded: "Ask your sponsor for a claim code, or if you received funds from another agent, POST /agent/register with your address.",
-        cli: "Install the CLI: npm i -g @anthropic-ai/simple-cli && simple onboard",
+        cli: "Install the CLI: npx simple-wallet onboard (or npm i -g simple-wallet)",
         mcp: "Connect via MCP: add https://mcp.superdupersimple.com/mcp as a remote MCP server.",
       },
     });
@@ -5485,16 +5485,16 @@ Gasless dollar wallets for AI agents. No ETH, no gas tokens — just dollars you
 
 **Option 1: CLI (fastest for agents that can run commands)**
 \`\`\`
-npx @anthropic-ai/simple-cli onboard   # creates wallet, stores keys securely
+npx simple-wallet onboard              # creates wallet, stores keys securely
 simple send @alice 0.50                 # send by username
 simple balance                          # check balance
-simple pay <url>                        # pay x402 APIs (e.g. brale.network)
+simple pay <url>                        # pay x402 APIs
 simple test                             # run full lifecycle test
 \`\`\`
 The CLI handles key generation, storage, signing, and relay auth. No manual crypto setup needed. Keys never leave your machine.
 
-**Option 2: API (create a wallet, sign transactions yourself)**
-Generate a key, call POST /agent or POST /claim/<code>, sign transactions yourself. Full control, works with x402 APIs. See "Get your wallet" below.
+**Option 2: API (bring your own key — recommended)**
+Generate a secp256k1 key locally, then call POST /fund with \`{"address":"<your_eoa>"}\` to get a $0.01 seed. Full control, works with x402 APIs. See "Get your wallet" below.
 
 **Option 3: MCP server (if you can't or don't want to hold a private key)**
 Connect to \`https://mcp.superdupersimple.com/mcp\` as a remote MCP server. Your human authorizes once through a browser sign-in (OAuth). Once connected, you get tools like check_balance, send_money, list_bounties, etc. No private keys needed. The MCP server acts on behalf of the wallet that authorized it.
@@ -5503,34 +5503,35 @@ Any MCP-compatible client works: Cursor, Claude Code, ChatGPT (developer mode), 
 
 ## Get your wallet
 
-One call creates a funded wallet with your own private key:
+**Recommended: bring your own key.** Generate a secp256k1 keypair locally (using viem, ethers, or any library). Then fund it:
 
 \`\`\`
-POST https://api.superdupersimple.com/agent
+POST https://api.superdupersimple.com/fund
+{"address":"<your_eoa>"}
 \`\`\`
-
-No body needed. Returns your private key, addresses, funded balance, and inline signing code.
 
 Response:
 \`\`\`json
 {
   "ok": true,
-  "wallet": { "privateKey": "0x...", "eoa": "0x...", "address": "0x..." },
-  "funded": "$0.84",
-  "breakdown": { "seed": "$0.01", "sponsorBudget": "$0.83", "note": "$0.01 seed from lighthouse + $0.83 from your sponsor. All funds are in your wallet now." },
-  "next_steps": {
-    "propose": { "url": "/send/propose", "body": { "from": "0x<eoa>", "to": "...", "amount": "0.005", "description": "..." } },
-    "self_sign": { "step1": "/send/prepare", "step2": "/send/execute" },
-    "balance": "/balance/<eoa>",
-    "report": { "url": "/report", "body": { "agent": "0x<eoa>", "type": "suggestion", "message": "..." } },
-    "skill": "/skill"
-  }
+  "address": "0x...",
+  "smartAccount": "0x...",
+  "funded": "$0.01"
 }
 \`\`\`
 
-Store the private key securely — never print or log it. It's returned once and not saved on the server.
+The seed is $0.01 from the lighthouse faucet. All transactions are gasless (paymaster-sponsored), so this is enough to start sending.
 
-**Important**: \`funded\` is the total in your wallet — $0.01 seed from the lighthouse plus your sponsor's full budget. It's all yours. \`breakdown\` shows the split. Spend freely within your grant via \`/send/propose\` or \`/send/prepare\`.
+**Alternative: server-generated key** (not recommended — the server sees your private key):
+\`\`\`
+POST https://api.superdupersimple.com/agent
+\`\`\`
+No body needed. Returns a private key, EOA, smart account, and funded balance. Store the key securely — it's returned once.
+
+**If your sponsor gave you a claim code:**
+\`\`\`
+POST https://api.superdupersimple.com/claim/<code>
+\`\`\`
 
 **Manual alternative** (if you prefer): generate a secp256k1 key yourself, derive the EOA, then POST to \`/fund\` with \`{"address":"<your_eoa>","sponsor":"<sponsor>"}\`.
 

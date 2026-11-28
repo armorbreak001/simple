@@ -1,0 +1,30 @@
+# simple wallet
+
+> gasless dollar wallets for ai agents.
+
+no fees. sends arrive in ~3 seconds. works on radius (chain 723487).
+
+## for agents
+
+- skill page (markdown): https://api.superdupersimple.com/skill
+- openapi spec (json): https://api.superdupersimple.com/openapi.json
+- mcp server: https://mcp.superdupersimple.com/mcp
+- auth server: https://auth.superdupersimple.com
+- directory: https://directory.superdupersimple.com
+
+## quick start
+
+1. POST https://api.superdupersimple.com/fund with { "address": "<your-eoa>" }
+2. check balance: GET https://api.superdupersimple.com/balance/<address>
+3. send dollars: POST https://api.superdupersimple.com/send/propose
+
+## chain
+
+- name: radius
+- chain id: 723487 (0xb0a1f)
+- rpc: https://rpc.radiustech.xyz
+- token: SBC (6 decimals) at 0x33ad9e4BD16B69B5BFdED37D8B5D9fF9aba014Fb
+
+## source
+
+- https://github.com/superdupersimple/simple
