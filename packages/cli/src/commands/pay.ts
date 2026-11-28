@@ -117,6 +117,25 @@ function parseLegacyHeaders(res: Response): ParsedPayment | null {
 }
 
 export async function pay(args: string[]): Promise<void> {
+  if (args.includes("--help") || args.includes("-h")) {
+    console.log(`
+  simple pay <url> [options]
+
+  Pay for x402 API access. Fetches the URL, parses the 402 payment
+  requirements, signs an EIP-3009 transfer, and retries with payment.
+
+  OPTIONS
+    --max <amount>  Maximum price in dollars (default: 0.01)
+    --json          Machine-readable JSON output
+    --store <path>  Override wallet store
+
+  EXAMPLES
+    simple pay https://api.example.com/data --max 0.001
+    simple pay https://brale.network/tx/0xabc --max 0.005
+`);
+    return;
+  }
+
   const { values, positionals } = parseArgs({
     args,
     options: {
@@ -263,7 +282,9 @@ export async function pay(args: string[]): Promise<void> {
       console.log(`   ${paidBody.slice(0, 200)}`);
     }
   } else {
-    fail(json, `Payment sent but server returned ${paidRes.status}`, {
+    // Show the server error body so agents can debug (#33)
+    const errorDetail = paidBody.length > 0 ? `: ${paidBody.slice(0, 200)}` : "";
+    fail(json, `Payment rejected (${paidRes.status})${errorDetail}`, {
       amount: payReq.amountDollars,
       recipient: payReq.recipient,
       status: paidRes.status,

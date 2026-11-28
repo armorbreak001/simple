@@ -15,10 +15,27 @@ import { resolveStore, loadCredentials } from "../store.js";
 import { fail, succeed } from "../output.js";
 import type { Hex } from "viem";
 
-async function resolveRecipient(to: string, json: boolean): Promise<string> {
+const ZERO_ADDRESS = "0x0000000000000000000000000000000000000000";
+
+async function resolveRecipient(to: string, json: boolean, toEoa?: boolean): Promise<string> {
+  // Reject zero address — funds sent here are unrecoverable (#25)
+  if (to.toLowerCase() === ZERO_ADDRESS) {
+    fail(json, "Cannot send to the zero address (0x000...0). Funds would be permanently lost.");
+  }
+
   if (to.startsWith("0x") && to.length === 42) {
+    // Validate hex characters
+    if (!/^0x[0-9a-fA-F]{40}$/.test(to)) {
+      fail(json, `"${to}" is not a valid address (expected 0x + 40 hex characters).`);
+    }
+
+    // --to-eoa: send directly without SA derivation (#31)
+    if (toEoa) {
+      if (!json) console.log(`📍 ${to.slice(0, 12)}... (EOA, no SA derivation)`);
+      return to;
+    }
+
     // Plain address: derive the SA so funds land in the recipient's smart account
-    // (not their EOA, which may not be monitored)
     try {
       const { deriveSmartAccount } = await import("@simple/agent");
       const sa = await deriveSmartAccount(to as Hex);
@@ -27,24 +44,29 @@ async function resolveRecipient(to: string, json: boolean): Promise<string> {
         return sa;
       }
     } catch {
-      // If SA derivation fails (e.g., not a Simple user), send to the address as-is
+      // If SA derivation fails, send to the address as-is
     }
     return to;
   }
 
+  // Not a hex address — treat as a username
   const name = to.startsWith("@") ? to.slice(1) : to;
+
+  // Reject inputs that look like bad hex (0x prefix but wrong length)
+  if (to.startsWith("0x")) {
+    fail(json, `"${to}" is not a valid address (expected 0x + 40 hex characters).`);
+  }
+
   const res = await fetch(`${DIRECTORY_URL}/resolve`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ name }),
   });
 
-  if (!res.ok) fail(json, `Directory: ${res.statusText}`);
+  if (!res.ok) fail(json, `"${to.startsWith("@") ? to : "@" + to}" not found in directory. Use a 0x address or registered @username.`);
   const data = (await res.json()) as { routes: { destination: string }[] };
-  if (!data.routes?.length) fail(json, "No routes for recipient");
+  if (!data.routes?.length) fail(json, `"${to.startsWith("@") ? to : "@" + to}" has no routes in directory.`);
 
-  // Directory returns the EOA. Derive the SA so funds land in the recipient's
-  // smart account (where their balance is tracked).
   const destination = data.routes[0].destination;
   try {
     const { deriveSmartAccount } = await import("@simple/agent");
@@ -123,6 +145,37 @@ async function sendViaLighthouse(
 }
 
 export async function send(args: string[]): Promise<void> {
+  // Per-command help (#27)
+  if (args.includes("--help") || args.includes("-h")) {
+    console.log(`
+  simple send <to> <amount> [options]
+
+  Send SBC to another wallet. Tries direct relay first, falls back to lighthouse.
+
+  ARGUMENTS
+    <to>         Recipient: 0x address, @username, or SA address
+    <amount>     Dollar amount: 0.50, .5, $0.50, 5
+
+  OPTIONS
+    --desc "..."    Attach a description/reason
+    --to-eoa        Send directly to raw address (skip SA derivation)
+    --direct        Force direct relay only (no lighthouse fallback)
+    --json          Machine-readable JSON output
+    --store <path>  Override wallet store
+
+  EXAMPLES
+    simple send @alice 0.50 --desc "data fee"
+    simple send 0x1234...abcd 1.00
+    simple send 0x1234...abcd 0.05 --to-eoa   # Fund an EOA for x402
+`);
+    return;
+  }
+
+  // Catch negative numbers before parseArgs eats them as flags (#21)
+  const json = args.includes("--json");
+  const negArg = args.find(a => /^-\d/.test(a));
+  if (negArg) fail(json, `Invalid amount: "${negArg}". Amounts must be positive (e.g. 0.50 or 5).`);
+
   const { values, positionals } = parseArgs({
     args,
     options: {
@@ -130,30 +183,36 @@ export async function send(args: string[]): Promise<void> {
       desc: { type: "string" },
       json: { type: "boolean" },
       direct: { type: "boolean" },
+      "to-eoa": { type: "boolean" },
     },
     allowPositionals: true,
     strict: false,
   });
-  const json = !!values.json;
   const directOnly = !!values.direct;
+  const toEoa = !!values["to-eoa"];
   const store = (values.store as string | undefined) ?? resolveStore(args);
   const creds = loadCredentials(store);
   if (!creds) fail(json, "No wallet found. Run 'simple onboard' first.");
 
-  if (positionals.length < 2) fail(json, "Usage: simple send <to> <amount> [--desc \"reason\"]");
+  if (positionals.length < 2) fail(json, "Usage: simple send <to> <amount> [--desc \"reason\"] [--to-eoa] [--direct]");
 
-  const [rawTo, amountStr] = positionals;
+  let [rawTo, amountStr] = positionals;
 
-  // Validate amount before making any network calls
-  // Reject strings like "1abc" that parseFloat would silently truncate to 1
-  if (!/^\d+(\.\d+)?$/.test(amountStr)) fail(json, `Invalid amount: "${amountStr}". Must be a number (e.g. 0.50 or 5).`);
+  // Strip leading $ if present (accept "$0.50" as "0.50") (#29)
+  if (amountStr.startsWith("$")) amountStr = amountStr.slice(1);
+
+  // Validate amount locally before any network calls (#22, #29, #30)
+  // Accept: "5", "0.50", ".5", "0.001"  Reject: "1abc", "", "1.2.3", "5e2"
+  if (!/^\d*\.?\d+$/.test(amountStr)) fail(json, `Invalid amount: "${amountStr}". Must be a number (e.g. 0.50, .5, or 5).`);
   const dollars = parseFloat(amountStr);
   if (isNaN(dollars) || dollars <= 0) fail(json, `Invalid amount: "${amountStr}". Must be a positive number.`);
   if (dollars > 100) fail(json, `Amount $${amountStr} exceeds $100 single-send limit.`);
+  // Minimum amount check — 1 raw unit = $0.000001 (#30)
+  if (dollars < 0.000001) fail(json, `Amount $${amountStr} is below the minimum ($0.000001 = 1 raw unit).`);
 
   const description = (values.desc as string | undefined) ?? "";
 
-  const to = await resolveRecipient(rawTo, json);
+  const to = await resolveRecipient(rawTo, json, toEoa);
   if (!json) console.log(`📤 Sending $${amountStr} to ${to.slice(0, 10)}...`);
 
   // Try direct relay path first (fast, 2-3s)

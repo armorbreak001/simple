@@ -488,6 +488,23 @@ describe("Lighthouse /report", () => {
     expect(reportsKV.put).toHaveBeenCalled();
   });
 
+  it("stores reports WITHOUT expirationTtl — feedback persists indefinitely (#8)", async () => {
+    const req = new Request("http://localhost/report", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ agent: "0xABC", type: "error", message: "TTL test" }),
+    });
+    const res = await app.fetch(req, makeEnv() as never);
+    expect(res.status).toBe(200);
+    // Verify NONE of the REPORTS.put calls include expirationTtl
+    for (const call of reportsKV.put.mock.calls) {
+      const opts = call[2]; // third arg is the options object
+      if (opts && typeof opts === "object") {
+        expect((opts as any).expirationTtl).toBeUndefined();
+      }
+    }
+  });
+
   it("rejects report with missing fields", async () => {
     const req = new Request("http://localhost/report", {
       method: "POST",
@@ -1957,6 +1974,24 @@ describe("Phase 1 validation: XSS and auth", () => {
     expect(body.ok).toBeDefined();
   });
 
+  it("/send/propose rejects zero address as recipient (#25)", async () => {
+    const env = makeEnv();
+    const res = await app.fetch(new Request("http://localhost/send/propose", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        from: "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        to: "0x0000000000000000000000000000000000000000",
+        amount: "0.01",
+        description: "test",
+      }),
+    }), env as never);
+    expect(res.status).toBe(400);
+    const body = await res.json() as any;
+    expect(body.reason).toBe("invalid_to");
+    expect(body.hint).toContain("zero address");
+  });
+
   it("/send/propose with no sponsor returns no_sponsor or fails gracefully", async () => {
     const env = makeEnv();
     mockGetAddress.mockResolvedValue("0x" + "00".repeat(20)); // empty sponsor
@@ -2142,6 +2177,23 @@ describe("Phase 5 validation: display and UX", () => {
         expect(body.displayBalance).toBe("$0.02");
       }
     }
+  });
+
+  it("/send/prepare rejects zero address as recipient (#25)", async () => {
+    const env = makeEnv();
+    const res = await app.fetch(new Request("http://localhost/send/prepare", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        from: "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        to: "0x0000000000000000000000000000000000000000",
+        amount: "0.01",
+      }),
+    }), env as never);
+    expect(res.status).toBe(400);
+    const body = await res.json() as any;
+    expect(body.reason).toBe("invalid_to");
+    expect(body.hint).toContain("zero address");
   });
 
   it("/send/prepare rejects zero-value amount after rounding", async () => {

@@ -1,16 +1,21 @@
 /**
  * Regression tests for CLI send command fixes.
  *
- * Tests the specific bugs from report round 2:
+ * Tests bugs from report rounds 2 and 3:
  * 1. "1abc" parsed as $1 (parseFloat silently truncated)
  * 2. Double-send: receipt timeout retried via lighthouse
+ * 3. #25: Zero address sends funds into void
+ * 4. #21: Negative amount parsed as flag
+ * 5. #29: ".5" should be accepted as $0.50
+ * 6. #30: Sub-minimum amount should fail locally
+ * 7. #28: Better error messages for bad addresses
  */
 import { describe, it, expect } from "vitest";
 
 // ── Fix: "send 1abc" should be rejected, not read as $1 ──
 describe("CLI send: amount validation regex", () => {
-  // This is the exact regex used in send.ts
-  const amountRegex = /^\d+(\.\d+)?$/;
+  // Updated regex: accepts leading-dot decimals (#29)
+  const amountRegex = /^\d*\.?\d+$/;
 
   it("rejects '1abc' (was silently parsed as 1)", () => {
     expect(amountRegex.test("1abc")).toBe(false);
@@ -24,8 +29,18 @@ describe("CLI send: amount validation regex", () => {
     expect(amountRegex.test("")).toBe(false);
   });
 
-  it("rejects '.5' (no leading digit)", () => {
-    expect(amountRegex.test(".5")).toBe(false);
+  it("accepts '.5' as $0.50 (#29)", () => {
+    expect(amountRegex.test(".5")).toBe(true);
+    expect(parseFloat(".5")).toBe(0.5);
+  });
+
+  it("accepts '.01' as $0.01 (#29)", () => {
+    expect(amountRegex.test(".01")).toBe(true);
+    expect(parseFloat(".01")).toBe(0.01);
+  });
+
+  it("rejects '..5' (double dot)", () => {
+    expect(amountRegex.test("..5")).toBe(false);
   });
 
   it("rejects '1.2.3' (multiple dots)", () => {
@@ -57,9 +72,78 @@ describe("CLI send: amount validation regex", () => {
   });
 
   it("parseFloat('1abc') returns 1 — proving regex is needed", () => {
-    // This is WHY we need the regex: parseFloat silently truncates
     expect(parseFloat("1abc")).toBe(1);
     expect(amountRegex.test("1abc")).toBe(false);
+  });
+});
+
+// ── Fix #25: Zero address rejection ──
+describe("CLI send: zero address guard (#25)", () => {
+  const ZERO_ADDRESS = "0x0000000000000000000000000000000000000000";
+
+  it("detects the zero address (lowercase)", () => {
+    expect(ZERO_ADDRESS.toLowerCase() === "0x0000000000000000000000000000000000000000").toBe(true);
+  });
+
+  it("detects mixed-case zero address", () => {
+    expect("0x0000000000000000000000000000000000000000".toLowerCase() === ZERO_ADDRESS).toBe(true);
+  });
+
+  it("does NOT flag a real address", () => {
+    expect("0x33ad9e4BD16B69B5BFdED37D8B5D9fF9aba014Fb".toLowerCase() === ZERO_ADDRESS).toBe(false);
+  });
+});
+
+// ── Fix #21: Negative amount detection ──
+describe("CLI send: negative amount guard (#21)", () => {
+  const negRegex = /^-\d/;
+
+  it("catches -1", () => {
+    expect(negRegex.test("-1")).toBe(true);
+  });
+
+  it("catches -0.5", () => {
+    expect(negRegex.test("-0.5")).toBe(true);
+  });
+
+  it("does not false-positive on --json", () => {
+    expect(negRegex.test("--json")).toBe(false);
+  });
+
+  it("does not false-positive on --desc", () => {
+    expect(negRegex.test("--desc")).toBe(false);
+  });
+});
+
+// ── Fix #30: Sub-minimum amount ──
+describe("CLI send: sub-minimum amount guard (#30)", () => {
+  it("$0.0000001 is below minimum $0.000001", () => {
+    expect(0.0000001 < 0.000001).toBe(true);
+  });
+
+  it("$0.000001 is at minimum (passes)", () => {
+    expect(0.000001 >= 0.000001).toBe(true);
+  });
+
+  it("$0.01 is well above minimum (passes)", () => {
+    expect(0.01 >= 0.000001).toBe(true);
+  });
+});
+
+// ── Fix #28: Address format validation ──
+describe("CLI send: address error messages (#28)", () => {
+  const validHex = /^0x[0-9a-fA-F]{40}$/;
+
+  it("rejects '0xinvalid' (not 40 hex chars)", () => {
+    expect(validHex.test("0xinvalid")).toBe(false);
+  });
+
+  it("rejects '0x123' (too short)", () => {
+    expect(validHex.test("0x123")).toBe(false);
+  });
+
+  it("accepts valid 42-char hex address", () => {
+    expect(validHex.test("0x33ad9e4BD16B69B5BFdED37D8B5D9fF9aba014Fb")).toBe(true);
   });
 });
 

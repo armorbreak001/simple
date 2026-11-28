@@ -123,7 +123,8 @@ export async function main() {
 
   const command = positionals[0];
 
-  if (!command || command === "help" || rawArgs.includes("--help") || rawArgs.includes("-h")) {
+  // Show global help only when no command is specified (#27)
+  if (!command || command === "help") {
     printHelp();
     return;
   }

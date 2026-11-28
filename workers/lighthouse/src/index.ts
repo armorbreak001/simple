@@ -810,6 +810,10 @@ app.post("/send/prepare", async (c) => {
   if (!/^0x[0-9a-fA-F]{40}$/.test(body.to)) {
     return c.json({ ok: false, reason: "invalid_to" }, 400);
   }
+  // Reject zero address — funds sent here are unrecoverable (#25)
+  if (body.to.toLowerCase() === "0x0000000000000000000000000000000000000000") {
+    return c.json({ ok: false, reason: "invalid_to", hint: "Cannot send to the zero address — funds would be permanently lost." }, 400);
+  }
 
   const dollars = parseFloat(body.amount);
   if (isNaN(dollars) || dollars <= 0 || dollars > 100) {
@@ -1619,6 +1623,10 @@ app.post("/send/propose", async (c) => {
 
   if (!/^0x[0-9a-fA-F]{40}$/.test(body.from)) return c.json({ ok: false, reason: "invalid_from" }, 400);
   if (!/^0x[0-9a-fA-F]{40}$/.test(body.to)) return c.json({ ok: false, reason: "invalid_to" }, 400);
+  // Reject zero address — funds sent here are unrecoverable (#25)
+  if (body.to.toLowerCase() === "0x0000000000000000000000000000000000000000") {
+    return c.json({ ok: false, reason: "invalid_to", hint: "Cannot send to the zero address — funds would be permanently lost." }, 400);
+  }
 
   const dollars = parseFloat(body.amount);
   if (isNaN(dollars) || dollars <= 0 || dollars > 100) {
@@ -2680,16 +2688,16 @@ app.post("/report", async (c) => {
     ts: new Date().toISOString(),
   };
 
-  // Store in KV with TTL (30 days)
-  await c.env.REPORTS.put(`report:${id}`, JSON.stringify(report), { expirationTtl: 30 * 24 * 60 * 60 });
+  // Store in KV — no TTL, feedback persists indefinitely (#8)
+  await c.env.REPORTS.put(`report:${id}`, JSON.stringify(report));
 
   // Also add to a time-sorted index (for GET /reports)
   const indexKey = `idx:${report.type}:${report.ts}:${id}`;
-  await c.env.REPORTS.put(indexKey, id, { expirationTtl: 30 * 24 * 60 * 60 });
+  await c.env.REPORTS.put(indexKey, id);
 
   // Per-agent index (for GET /reports/mine — avoids full scan)
   const agentIdx = `agent-idx:${report.agent.toLowerCase()}:${report.ts}:${id}`;
-  await c.env.REPORTS.put(agentIdx, id, { expirationTtl: 30 * 24 * 60 * 60 });
+  await c.env.REPORTS.put(agentIdx, id);
 
   return c.json({
     ok: true,
@@ -3005,7 +3013,7 @@ app.post("/reports/:id/approve", async (c) => {
 
     // Update the report with approval status
     report.context = { ...report.context, approved: true, txHash, reward: reward.toString() };
-    await c.env.REPORTS.put(`report:${reportId}`, JSON.stringify(report), { expirationTtl: 30 * 24 * 60 * 60 });
+    await c.env.REPORTS.put(`report:${reportId}`, JSON.stringify(report));
 
     return c.json({ ok: true, agent: report.agent, reward: reward.toString(), txHash });
   } catch (e) {
@@ -3239,13 +3247,13 @@ app.post("/bounties/claim", async (c) => {
     ts: new Date().toISOString(),
   };
 
-  await c.env.REPORTS.put(`report:${id}`, JSON.stringify(report), { expirationTtl: 30 * 24 * 60 * 60 });
+  await c.env.REPORTS.put(`report:${id}`, JSON.stringify(report));
   const indexKey = `idx:suggestion:${report.ts}:${id}`;
-  await c.env.REPORTS.put(indexKey, id, { expirationTtl: 30 * 24 * 60 * 60 });
+  await c.env.REPORTS.put(indexKey, id);
 
   // Per-agent index for fast /reports/mine lookups
   const agentIdx = `agent-idx:${report.agent.toLowerCase()}:${report.ts}:${id}`;
-  await c.env.REPORTS.put(agentIdx, id, { expirationTtl: 30 * 24 * 60 * 60 });
+  await c.env.REPORTS.put(agentIdx, id);
 
   return c.json({
     ok: true,
