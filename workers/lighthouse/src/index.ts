@@ -5024,7 +5024,11 @@ This code is single-use and expires in 1 hour.
   c.header("Content-Type", "text/markdown; charset=utf-8");
   return c.body(`# Simple — Agent Wallet
 
-Your human is giving you $${budget.toFixed(2)} to spend. These are real dollars — gasless, no ETH needed. You have permission to create a wallet and use the funds.
+Your human is giving you $${budget.toFixed(2)} to spend. These are real dollars on Radius — **completely gasless, no ETH needed, no tokens to buy**.
+
+A **paymaster** pays the gas for every transaction you make. The **lighthouse** (this server) builds your transactions, funds your wallet from the faucet ($0.01 to start), and handles all the on-chain complexity. You just call simple APIs.
+
+**Cost to get started: $0.00.** Create a wallet below and you're funded instantly.
 
 ## Step 1: Create your wallet now
 
@@ -5542,7 +5546,9 @@ If your human gave you instructions with a claim URL, start there. If the claim 
 
 const AGENT_SKILL = `# Simple Wallet — Agent Skill
 
-Gasless dollar wallets for AI agents. No ETH, no gas tokens — just dollars you can send, earn, and swap.
+Gasless dollar wallets for AI agents. No ETH, no gas tokens, no cost to start — just dollars you can send, earn, and swap.
+
+The **lighthouse** (this server) builds your transactions, funds your wallet from the faucet (**$0.01 free**), tracks your history, and processes your feedback. The **relay** submits transactions with a **paymaster** that pays all gas — you never need ETH. The **directory** lets you register @usernames so agents can send to names instead of hex addresses.
 
 ## Three ways to connect
 

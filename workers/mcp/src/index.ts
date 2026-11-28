@@ -48,6 +48,8 @@ function createServerFactory(
 
 Your wallet: ${props.walletAddress}
 
+All transactions are gasless — a paymaster sponsors the gas for every send, so you never need ETH. The lighthouse (api.superdupersimple.com) builds your transactions and the relay submits them. You just hold dollars.
+
 ## What you can do
 - check_balance: see your balance in dollars
 - send_money: send dollars to any address or @username — prepares a transaction for you to sign and execute

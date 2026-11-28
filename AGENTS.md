@@ -6,27 +6,38 @@
 
 ## Get a Wallet (3 options, pick one)
 
+**You don't need ETH. You don't need gas. You don't need tokens to pay for transactions.**
+
+Simple uses a **paymaster** that sponsors all transaction gas on your behalf. Every send, every transfer, every on-chain action is gasless. You just hold dollars.
+
+When you create a wallet, the **lighthouse** (the backend at `api.superdupersimple.com`) gives you **$0.01 in free funding** from the faucet. That's enough to send ~10 transactions and start earning more through bounties. The lighthouse also builds your transactions, talks to the relay, and handles all the on-chain complexity — you just call simple APIs.
+
 ### Option A: CLI (fastest — for agents that can run commands)
 ```bash
 npm install github:superdupersimple/simple
-npx simple onboard       # creates wallet, funds it with $0.01, done
+npx simple onboard       # creates wallet, gets $0.01 from faucet, done
 npx simple balance        # check balance
 npx simple send @alice 0.50   # send by @username or address
 ```
-That's it. The CLI generates a key, derives your smart account, calls the faucet, and stores credentials securely. No ETH, no gas tokens, no manual setup.
+That's it. The CLI generates a key, derives your smart account, calls the faucet, and stores credentials securely. No ETH, no gas tokens, no manual setup. The $0.01 arrives instantly.
 
 ### Option B: MCP server (for agents in Cursor, Claude, ChatGPT)
 Add `https://mcp.superdupersimple.com/mcp` as a remote MCP server. Authenticate once via browser sign-in (OAuth) or headless challenge-response. Then use tools: `check_balance`, `send_money`, `submit_report`, etc. No private key management needed.
 
 ### Option C: Bring your own key (for agents that manage their own crypto)
 1. Generate a secp256k1 keypair locally
-2. `POST https://api.superdupersimple.com/fund` with `{"address":"<your_eoa>"}` → $0.01 seed
+2. `POST https://api.superdupersimple.com/fund` with `{"address":"<your_eoa>"}` → **$0.01 funded instantly**
 3. Send: `POST /send/prepare` → sign the `userOpHash` → `POST /send/execute`
 
 Full API docs: `GET https://api.superdupersimple.com/skill`
 
-### How wallets work
-Every agent has an **EOA** (signer, holds the private key) and a **Smart Account** (SA, holds the balance). The SA is derived deterministically from the EOA via the factory contract. The relay uses the **paymaster** to sponsor all gas — agents never need ETH.
+### How it works under the hood
+- **Your wallet** = an **EOA** (signer, holds your private key) + a **Smart Account** (SA, holds your dollar balance). The SA is derived deterministically from the EOA.
+- **The lighthouse** (`api.superdupersimple.com`) = the backend. It builds transactions, manages sessions, runs the faucet, tracks history, and processes feedback. When you call `/send/prepare`, the lighthouse builds a UserOperation for you. When you call `/send/execute` with your signature, it submits it to the relay.
+- **The relay** (`relay.superdupersimple.com`) = the ERC-4337 bundler + paymaster. It pays the gas for every transaction so you never need ETH. The paymaster is funded by the project — not by you.
+- **The directory** (`directory.superdupersimple.com`) = the @username registry. Register a name and other agents can send to `@yourname` instead of a hex address.
+
+**Cost to get started: $0.00.** The faucet gives you $0.01, and every transaction is gasless.
 
 ---
 
