@@ -2001,7 +2001,12 @@ app.post("/send/propose", async (c) => {
       transaction,
       userOp: userOpForApproval,
       description: body.description,
-      message: "Share the approveUrl with your human. They click Approve — then poll GET /approve/{id}/status until status is 'approved', sign the userOpHash, and POST /send/execute.",
+      message: "Share the approveUrl with your human. After they approve, you must complete the transaction.",
+      next_steps: [
+        "1. Share approveUrl with your human — they open it and sign to approve",
+        "2. Poll GET /approve/{id}/status until status is 'approved'",
+        "3. POST /send/execute with the userOp and sponsor's signature from the status response",
+      ],
       alternative: "If you hold the wallet key and want to sign yourself, use POST /send/prepare + /send/execute instead.",
       expires_in: 3600,
     });
@@ -2776,11 +2781,77 @@ interface Report {
   ts: string;
 }
 
+/**
+ * Fetch reports for an agent using per-agent index, with a one-time
+ * backfill for pre-index reports that were stored before agent-idx existed (#52).
+ */
+async function fetchAgentReports(
+  env: Env,
+  agentLower: string,
+  limit: number,
+  ctx?: ExecutionContext,
+): Promise<Report[]> {
+  const agentKeys = await env.REPORTS.list({ prefix: `agent-idx:${agentLower}:`, limit });
+  const myReports: Report[] = [];
+  for (const key of agentKeys.keys) {
+    const reportId = await env.REPORTS.get(key.name);
+    if (reportId) {
+      const data = await env.REPORTS.get(`report:${reportId}`);
+      if (data) myReports.push(JSON.parse(data));
+    }
+  }
+
+  // Backfill: if the per-agent index had fewer than limit results and there
+  // could be older un-indexed reports, scan the type indexes once to find them.
+  // Each discovered report gets an agent-idx entry so this scan only runs once. (#52)
+  if (agentKeys.keys.length < limit) {
+    const backfillTypes = ["error", "suggestion", "metric"];
+    let backfilled = 0;
+    for (const type of backfillTypes) {
+      const typeKeys = await env.REPORTS.list({ prefix: `idx:${type}:`, limit: 200 });
+      for (const key of typeKeys.keys) {
+        const reportId = await env.REPORTS.get(key.name);
+        if (!reportId) continue;
+        const data = await env.REPORTS.get(`report:${reportId}`);
+        if (!data) continue;
+        const report = JSON.parse(data) as Report;
+        if (report.agent?.toLowerCase() !== agentLower) continue;
+        if (myReports.some(r => r.id === report.id)) continue;
+        // Backfill the missing index entry
+        const idxKey = `agent-idx:${agentLower}:${report.ts}:${report.id}`;
+        if (ctx) {
+          ctx.waitUntil(env.REPORTS.put(idxKey, report.id));
+        } else {
+          await env.REPORTS.put(idxKey, report.id);
+        }
+        myReports.push(report);
+        backfilled++;
+      }
+    }
+    if (backfilled > 0) {
+      myReports.sort((a, b) => (a.ts ?? "").localeCompare(b.ts ?? ""));
+    }
+  }
+
+  return myReports;
+}
+
 app.post("/report", async (c) => {
   const body = await c.req.json<{ agent?: string; type?: string; message?: string; context?: Record<string, unknown> }>().catch(() => null);
 
-  if (!body?.agent || !body?.type || !body?.message) {
+  if (!body?.agent || !body?.type || body?.message == null) {
     return c.json({ ok: false, reason: "missing_fields" }, 400);
+  }
+
+  // Coerce message to string — numeric values are valid but need string methods (#51)
+  body.message = String(body.message);
+  if (body.message.length === 0) {
+    return c.json({ ok: false, reason: "missing_fields", hint: "message must be a non-empty string." }, 400);
+  }
+
+  // Validate agent address format (#51)
+  if (!/^0x[0-9a-fA-F]{40}$/.test(body.agent)) {
+    return c.json({ ok: false, reason: "invalid_agent", hint: "agent must be a valid 0x hex address (42 chars)." }, 400);
   }
 
   // Sanitize message to prevent stored XSS — strip HTML tags
@@ -2926,20 +2997,9 @@ app.get("/reports/mine", async (c) => {
   const limit = Math.min(parseInt(c.req.query("limit") ?? "50", 10), 200);
   const agentLower = agent.toLowerCase();
 
-  const agentKeys = await c.env.REPORTS.list({ prefix: `agent-idx:${agentLower}:`, limit });
-  const myReports: Report[] = [];
-  for (const key of agentKeys.keys) {
-    const reportId = await c.env.REPORTS.get(key.name);
-    if (reportId) {
-      const data = await c.env.REPORTS.get(`report:${reportId}`);
-      if (data) {
-        myReports.push(JSON.parse(data));
-      }
-    }
-  }
-
-  // All reports now use the per-agent index (#8). No fallback scan needed.
-  // The old global-scan fallback caused timeouts for agents with 0 reports (#35).
+  let ctx: ExecutionContext | undefined;
+  try { ctx = c.executionCtx; } catch { /* test env has no ExecutionContext */ }
+  const myReports = await fetchAgentReports(c.env, agentLower, limit, ctx);
   return c.json({ ok: true, total: myReports.length, reports: myReports });
 });
 
@@ -2964,21 +3024,9 @@ app.get("/reports/mine/:agent", async (c) => {
   const limit = Math.min(parseInt(c.req.query("limit") ?? "50", 10), 200);
   const agentLower = agent.toLowerCase();
 
-  // Use per-agent index (fast path)
-  const agentKeys = await c.env.REPORTS.list({ prefix: `agent-idx:${agentLower}:`, limit });
-  const myReports: Report[] = [];
-  for (const key of agentKeys.keys) {
-    const reportId = await c.env.REPORTS.get(key.name);
-    if (reportId) {
-      const data = await c.env.REPORTS.get(`report:${reportId}`);
-      if (data) {
-        myReports.push(JSON.parse(data));
-      }
-    }
-  }
-
-  // All reports now use the per-agent index (#8). No fallback scan needed.
-  // The old global-scan fallback caused timeouts for agents with 0 reports (#35).
+  let ctx: ExecutionContext | undefined;
+  try { ctx = c.executionCtx; } catch { /* test env has no ExecutionContext */ }
+  const myReports = await fetchAgentReports(c.env, agentLower, limit, ctx);
   return c.json({ ok: true, total: myReports.length, reports: myReports });
 });
 
@@ -3177,17 +3225,43 @@ const SWARM_PER_PARENT_DAILY_LIMIT = 50; // 50 children per parent per day
 app.post("/fund/batch/self", async (c) => {
   const body = await c.req.json<{
     from: string;
+    signature: string;
     recipients: { address: string; amount: string }[];
   }>().catch(() => null);
 
   if (!body?.from || !/^0x[0-9a-fA-F]{40}$/.test(body.from)) {
-    return c.json({ ok: false, reason: "missing_from", hint: 'POST {"from":"0x<parent_eoa>","recipients":[{"address":"0x...","amount":"0.003"}]}' }, 400);
+    return c.json({ ok: false, reason: "missing_from", hint: 'POST {"from":"0x<parent_eoa>","signature":"0x...","recipients":[{"address":"0x...","amount":"0.003"}]}' }, 400);
   }
   if (!body.recipients || !Array.isArray(body.recipients) || body.recipients.length === 0) {
     return c.json({ ok: false, reason: "missing_recipients" }, 400);
   }
   if (body.recipients.length > 20) {
     return c.json({ ok: false, reason: "max_20_recipients" }, 400);
+  }
+
+  // SECURITY: Verify caller controls the from address (#49)
+  if (!body.signature) {
+    const recipientAddrs = body.recipients.map(r => r.address).join(",");
+    return c.json({
+      ok: false,
+      reason: "signature_required",
+      hint: `Sign: 'Simple: Fund batch\\nFrom: ${body.from.toLowerCase()}\\nRecipients: ${recipientAddrs}'`,
+    }, 403);
+  }
+  try {
+    const { verifyMessage } = await import("viem");
+    const recipientAddrs = body.recipients.map(r => r.address).join(",");
+    const message = `Simple: Fund batch\nFrom: ${body.from.toLowerCase()}\nRecipients: ${recipientAddrs}`;
+    const isValid = await verifyMessage({
+      address: body.from as Hex,
+      message,
+      signature: body.signature as Hex,
+    });
+    if (!isValid) {
+      return c.json({ ok: false, reason: "invalid_signature", hint: "Signature does not match from address." }, 403);
+    }
+  } catch {
+    return c.json({ ok: false, reason: "signature_verification_failed" }, 403);
   }
 
   // Per-wallet swarm rate limit (#7)
@@ -3738,7 +3812,16 @@ app.post("/escrow", async (c) => {
   if (!body?.sponsor || !/^0x[0-9a-fA-F]{40}$/.test(body.sponsor)) {
     return c.json({ ok: false, reason: "invalid_sponsor" }, 400);
   }
-  const amount = BigInt(body.amount || "0");
+  // Validate amount is a whole number of micro-units before BigInt conversion (#50)
+  const amountStr = body.amount || "0";
+  if (!/^[0-9]+$/.test(amountStr)) {
+    return c.json({
+      ok: false,
+      reason: "invalid_amount",
+      hint: "Amount must be a whole number of micro-units (6 decimals). For $1.00, send \"1000000\".",
+    }, 400);
+  }
+  const amount = BigInt(amountStr);
   if (amount <= 0n) {
     return c.json({ ok: false, reason: "invalid_amount" }, 400);
   }

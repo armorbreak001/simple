@@ -478,7 +478,7 @@ describe("Lighthouse /report", () => {
     const req = new Request("http://localhost/report", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ agent: "0xABC", type: "error", message: "transfer reverted" }),
+      body: JSON.stringify({ agent: "0xABCDEF1234567890abcdef1234567890ABCDEF12", type: "error", message: "transfer reverted" }),
     });
     const res = await app.fetch(req, makeEnv() as never);
     expect(res.status).toBe(200);
@@ -492,7 +492,7 @@ describe("Lighthouse /report", () => {
     const req = new Request("http://localhost/report", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ agent: "0xABC", type: "error", message: "TTL test" }),
+      body: JSON.stringify({ agent: "0xABCDEF1234567890abcdef1234567890ABCDEF12", type: "error", message: "TTL test" }),
     });
     const res = await app.fetch(req, makeEnv() as never);
     expect(res.status).toBe(200);
@@ -509,7 +509,7 @@ describe("Lighthouse /report", () => {
     const req = new Request("http://localhost/report", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ agent: "0xABC" }),
+      body: JSON.stringify({ agent: "0xABCDEF1234567890abcdef1234567890ABCDEF12" }),
     });
     const res = await app.fetch(req, makeEnv() as never);
     expect(res.status).toBe(400);
@@ -519,7 +519,7 @@ describe("Lighthouse /report", () => {
     const req = new Request("http://localhost/report", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ agent: "0xABC", type: "invalid", message: "test" }),
+      body: JSON.stringify({ agent: "0xABCDEF1234567890abcdef1234567890ABCDEF12", type: "invalid", message: "test" }),
     });
     const res = await app.fetch(req, makeEnv() as never);
     expect(res.status).toBe(400);
@@ -1784,10 +1784,8 @@ describe("Lighthouse /consolidate", () => {
     expect(body.reason).toBe("missing_from");
   });
 
-  it("/fund/batch/self rejects insufficient balance", async () => {
+  it("/fund/batch/self requires signature (#49)", async () => {
     const env = makeEnv();
-    // Parent SA balance too low
-    mockGetBalance.mockResolvedValueOnce(1000n); // only $0.001
     const req = new Request("http://localhost/fund/batch/self", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -1799,9 +1797,9 @@ describe("Lighthouse /consolidate", () => {
       }),
     });
     const res = await app.fetch(req, env as never);
-    expect(res.status).toBe(400);
+    expect(res.status).toBe(403);
     const body = await res.json() as any;
-    expect(body.reason).toBe("insufficient_balance");
+    expect(body.reason).toBe("signature_required");
   });
 
   it("/fund/batch/self rejects empty recipients", async () => {
@@ -2400,7 +2398,7 @@ describe("Regression: report round 2 fixes", () => {
     const res = await app.fetch(new Request("http://localhost/report", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ agent: "0xABC", type: "canary", message: "test canary" }),
+      body: JSON.stringify({ agent: "0xABCDEF1234567890abcdef1234567890ABCDEF12", type: "canary", message: "test canary" }),
     }), makeEnv() as never);
     expect(res.status).toBe(200);
     const body = await res.json() as { ok: boolean; id: string };
@@ -2412,11 +2410,54 @@ describe("Regression: report round 2 fixes", () => {
     const res = await app.fetch(new Request("http://localhost/report", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ agent: "0xABC", type: "test", message: "test report" }),
+      body: JSON.stringify({ agent: "0xABCDEF1234567890abcdef1234567890ABCDEF12", type: "test", message: "test report" }),
     }), makeEnv() as never);
     expect(res.status).toBe(200);
     const body = await res.json() as { ok: boolean };
     expect(body.ok).toBe(true);
+  });
+
+  // ── #51: /report input validation ──
+  it("/report rejects numeric message without crashing (#51)", async () => {
+    const res = await app.fetch(new Request("http://localhost/report", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ agent: "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", type: "error", message: 42 }),
+    }), makeEnv() as never);
+    expect(res.status).toBe(200); // coerced to string "42"
+  });
+
+  it("/report rejects malformed agent address (#51)", async () => {
+    const res = await app.fetch(new Request("http://localhost/report", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ agent: "badaddr", type: "error", message: "test" }),
+    }), makeEnv() as never);
+    expect(res.status).toBe(400);
+    const body = await res.json() as { reason: string };
+    expect(body.reason).toBe("invalid_agent");
+  });
+
+  // ── #50: Escrow fractional amount ──
+  it("/escrow rejects fractional micro-unit amounts without 500 (#50)", async () => {
+    const env = makeEnv();
+    // Need a nonce
+    await env.FUNDED.put("escrow-nonce:test-nonce", "1");
+    const res = await app.fetch(new Request("http://localhost/escrow", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        sponsor: "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        amount: "0.5",
+        signature: "0x1234",
+        txHash: "0x" + "aa".repeat(32),
+        nonce: "test-nonce",
+      }),
+    }), env as never);
+    expect(res.status).toBe(400);
+    const body = await res.json() as { reason: string; hint?: string };
+    expect(body.reason).toBe("invalid_amount");
+    expect(body.hint).toContain("whole number");
   });
 
   // ── Fix: /balance zero shows next_steps, not rate-limited hints ──
