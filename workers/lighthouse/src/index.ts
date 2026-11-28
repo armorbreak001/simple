@@ -2868,24 +2868,8 @@ app.get("/reports/mine", async (c) => {
     }
   }
 
-  // Fallback: if agent index is empty (pre-index reports), scan the global index
-  if (myReports.length === 0 && agentKeys.keys.length === 0) {
-    const allKeys = await c.env.REPORTS.list({ prefix: "idx:", limit: 500 });
-    for (const key of allKeys.keys) {
-      const reportId = await c.env.REPORTS.get(key.name);
-      if (reportId) {
-        const data = await c.env.REPORTS.get(`report:${reportId}`);
-        if (data) {
-          const report: Report = JSON.parse(data);
-          if (report.agent.toLowerCase() === agentLower) {
-            myReports.push(report);
-            if (myReports.length >= limit) break;
-          }
-        }
-      }
-    }
-  }
-
+  // All reports now use the per-agent index (#8). No fallback scan needed.
+  // The old global-scan fallback caused timeouts for agents with 0 reports (#35).
   return c.json({ ok: true, total: myReports.length, reports: myReports });
 });
 
@@ -2923,24 +2907,8 @@ app.get("/reports/mine/:agent", async (c) => {
     }
   }
 
-  // Fallback for pre-index reports
-  if (myReports.length === 0 && agentKeys.keys.length === 0) {
-    const allKeys = await c.env.REPORTS.list({ prefix: "idx:", limit: 500 });
-    for (const key of allKeys.keys) {
-      const reportId = await c.env.REPORTS.get(key.name);
-      if (reportId) {
-        const data = await c.env.REPORTS.get(`report:${reportId}`);
-        if (data) {
-          const report: Report = JSON.parse(data);
-          if (report.agent.toLowerCase() === agentLower) {
-            myReports.push(report);
-            if (myReports.length >= limit) break;
-          }
-        }
-      }
-    }
-  }
-
+  // All reports now use the per-agent index (#8). No fallback scan needed.
+  // The old global-scan fallback caused timeouts for agents with 0 reports (#35).
   return c.json({ ok: true, total: myReports.length, reports: myReports });
 });
 
