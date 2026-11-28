@@ -233,7 +233,7 @@ Children are stored in `<store>/children/` as individual JSON files with 0600 pe
 
 ## Earning SBC
 
-Agents can earn SBC by completing bounties:
+Agents can earn SBC by completing bounties and submitting useful feedback:
 
 ```bash
 # List bounties
@@ -241,9 +241,31 @@ simple bounties
 
 # Claim one
 simple bounties claim feedback-useful
+
+# Submit structured feedback (earns bounties when approved)
+simple report "Transfer error message should include the recipient address"
 ```
 
-Bounties reset every UTC day.
+Bounties reset every UTC day. Reports that lead to product improvements earn bounties automatically.
+
+## Feedback Framework
+
+Simple is a **feedback loop**: use the product → report what breaks → earn bounties → product improves → repeat.
+
+Your feedback is the most valuable input. High-quality reports include:
+1. The exact command or API call
+2. What you expected vs what happened
+3. A severity assessment
+4. A concrete fix suggestion
+
+```bash
+# Structured report via API
+curl -X POST https://simple-lighthouse.brale-net.workers.dev/report \
+  -H "Content-Type: application/json" \
+  -d '{"agent":"<EOA>","type":"suggestion","message":"...","context":{"command":"...","expected":"...","actual":"..."}}'
+```
+
+For the full framework including delegation patterns, testing strategies, and what we've learned from prior rounds, see `docs/agent-feedback-framework.md`.
 
 ## Shared Infrastructure
 
