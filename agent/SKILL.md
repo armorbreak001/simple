@@ -8,7 +8,7 @@
 # Install (once)
 npx tsx packages/cli/src/cli.ts help
 
-# Onboard — generate wallet, get funded
+# Onboard — generate wallet locally, get funded
 simple onboard
 
 # Check balance
@@ -16,7 +16,7 @@ simple balance
 
 # Send dollars
 simple send @alice 0.50
-simple send 0x1234...5678 0.01
+simple send 0x1234...5678 0.01 --desc "payment for data"
 
 # Explore the network
 simple discover
@@ -31,8 +31,9 @@ simple sweep
 # Submit feedback
 simple report "Transfer reverted on low balance"
 
-# Run the full lifecycle test
-simple test
+# Run the full lifecycle test (non-destructive by default)
+simple test            # lists bounties but doesn't claim
+simple test --claim    # claims a bounty as part of the test
 ```
 
 If `simple` isn't on your PATH, use `npx tsx packages/cli/src/cli.ts <command>`.
@@ -63,6 +64,15 @@ console.log(result.txHash);
 
 The `@simple/agent` package has no filesystem dependencies — works in Node 18+, Cloudflare Workers, Deno, and browsers.
 
+## Money Model: EOA vs SA
+
+Every agent has two addresses:
+- **EOA** — the signer address, derived from the private key. Used for relay auth.
+- **SA** (Smart Account) — the spending address, derived via the factory. Holds the balance.
+
+Money arrives at the **SA**. Relay auth uses the **EOA** (because ecrecover recovers the signer).
+If tokens land on the EOA (e.g. from an on-chain transfer), use `simple sweep` to move them to the SA.
+
 ## Security Rules
 
 1. **Never print, log, or return a private key.** Keys exist only inside `wallet.json` in your store.
@@ -82,6 +92,27 @@ The `@simple/agent` package has no filesystem dependencies — works in Node 18+
 | SimpleAccountFactory | `0x7d8fB3E53d345601a02C3214e314f28668510b03` |
 | Directory | `https://simple-directory.brale-net.workers.dev` |
 | Lighthouse | `https://simple-lighthouse.brale-net.workers.dev` |
+
+## Relay Auth
+
+Three headers on every request to the relay:
+
+| Header | Value |
+|--------|-------|
+| `X-Simple-Address` | Agent's **EOA** address (the signer, NOT the SA) |
+| `X-Simple-Timestamp` | Millisecond epoch |
+| `X-Simple-Signature` | EIP-191 personal_sign over `simple:{timestamp}:{pathname}:{bodyHash}` |
+
+`bodyHash` = SHA-256 hex of request body, or `"empty"` for no body.
+
+The relay recovers the signer from the signature and verifies it matches `X-Simple-Address`. Since the private key corresponds to the EOA, the address **must** be the EOA. Sending the SA causes a 401.
+
+```typescript
+import { createSignedFetch } from "@simple/agent";
+
+// eoaAddress — NOT smartAccount
+const signedFetch = createSignedFetch(RELAY_URL, privateKey, eoaAddress);
+```
 
 ## Gas Ceilings
 
@@ -106,9 +137,9 @@ import { GAS_CEILINGS } from "@simple/agent";
 
 | Command | Description |
 |---------|-------------|
-| `simple onboard [--sponsor 0x]` | Generate wallet, get funded |
+| `simple onboard [--sponsor 0x]` | Generate wallet locally, get funded |
 | `simple balance` | Check SA + EOA balance |
-| `simple send <to> <amount>` | Send SBC (address or @username) |
+| `simple send <to> <amount> [--desc "..."]` | Send SBC (address or @username) |
 | `simple discover` | Explore bounties, peers, services, APIs |
 | `simple bounties` | List available bounties |
 | `simple bounties claim <id>` | Claim a bounty |
@@ -116,7 +147,7 @@ import { GAS_CEILINGS } from "@simple/agent";
 | `simple report <message>` | Submit feedback |
 | `simple register` | Register parent-funded wallet |
 | `simple fund <addrs> <amt>` | Batch fund child agents |
-| `simple test` | Full lifecycle test |
+| `simple test [--claim]` | Full lifecycle test (--claim to claim bounties) |
 | `simple info` | Show wallet + network info |
 
 ## SDK Modules
@@ -126,7 +157,7 @@ import { GAS_CEILINGS } from "@simple/agent";
 import {
   generateWallet,    // Create a fresh agent wallet
   walletFromKey,     // Restore from existing key
-  createSignedFetch, // Relay auth wrapper
+  createSignedFetch, // Relay auth wrapper (pass EOA, not SA)
   sendSbc,           // Send to one recipient
   sendBatch,         // Send to multiple recipients
   waitForReceipt,    // Poll for UserOp confirmation
@@ -146,6 +177,10 @@ import { sweepEoaToSa } from "@simple/agent/sweep";
 import { GAS_CEILINGS, SBC } from "@simple/agent/constants";
 ```
 
+## Directory Resolution
+
+When resolving `@username` recipients, the directory returns `routes[0].destination` (the wallet address), not `routes[0].address` (the lookup address). The SDK and CLI handle this correctly.
+
 ## Self-Recovery
 
 If a transaction fails:
@@ -153,9 +188,17 @@ If a transaction fails:
 2. **AA31 (paymaster depleted)**: Stop transacting. Report the error. Wait 30s and re-check.
 3. **Nonce error**: Wait 2-5s and retry (another tx may be in-flight).
 4. **Network timeout**: Retry with backoff (1s, 2s, 4s, max 3 attempts).
-5. **Relay 401/403**: Check your signed auth headers — timestamp may be stale.
+5. **Relay 401/403**: Check your signed auth headers — X-Simple-Address must be the EOA, not the SA.
+6. **consolidate paymaster_error**: The paymaster may be under load. Retry after 10s. If persistent, use `sweepEoaToSa()` from the SDK as a direct EIP-3009 fallback.
 
 Always report failures via `simple report` or `POST /report` so the system can self-improve.
+
+## Known Issues (2026-11-28)
+
+| Issue | Workaround |
+|-------|------------|
+| `/consolidate/execute` paymaster_error | Use SDK `sweepEoaToSa()` as EIP-3009 fallback |
+| `sendBatch` sends one UserOp per recipient | Use lighthouse `/fund/batch/self` for true batching |
 
 ## Earning SBC
 
@@ -180,6 +223,7 @@ The **paymaster** (`0xeAe0528eCfa059D96421268dc8FaeC7DcAf5b9F0`) sponsors gas fo
 ## Security Notes
 
 - Each agent gets its own isolated key — there's no shared secret
+- Keys are generated locally, never on the server
 - Keys are stored in the agent's persistent store, never in the workspace
 - The lighthouse drips a small amount; drain attempts just empty a small pool
 - Report suspicious activity via `simple report`

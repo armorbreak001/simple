@@ -105,7 +105,7 @@ function fmt(microUnits: bigint): string {
 function createSignedFetch(
   relayUrl: string,
   privateKey: Hex,
-  saAddress: Hex,
+  eoaAddress: Hex,
 ): typeof fetch {
   return async (
     input: RequestInfo | URL,
@@ -133,7 +133,7 @@ function createSignedFetch(
     const message = `simple:${timestamp}:${pathname}:${bodyHash}`;
     const signature = await account.signMessage({ message });
     const headers = new Headers(init?.headers);
-    headers.set("X-Simple-Address", saAddress);
+    headers.set("X-Simple-Address", eoaAddress);
     headers.set("X-Simple-Timestamp", timestamp);
     headers.set("X-Simple-Signature", signature);
     return fetch(input, { ...init, headers });
@@ -156,7 +156,7 @@ async function sendSbc(
   amount: bigint,
 ): Promise<string | null> {
   const owner = privateKeyToAccount(agent.privateKey);
-  const signedFetch = createSignedFetch(RELAY_URL, agent.privateKey, agent.sa);
+  const signedFetch = createSignedFetch(RELAY_URL, agent.privateKey, agent.eoa);
   const client = createPublicClient({ chain: radius, transport: http(RADIUS_RPC) });
   const smartAccount = await toSimpleSmartAccount({
     client,

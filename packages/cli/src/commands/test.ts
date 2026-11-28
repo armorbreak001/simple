@@ -1,12 +1,16 @@
 /**
- * simple test
+ * simple test [--claim]
  *
  * Run the full agent lifecycle: onboard → balance → discover →
- * send → bounty → sweep → report. Reports results as a table.
+ * send → report. Reports results as a table.
+ *
+ * Bounty claiming is opt-in (--claim) to avoid draining bounties
+ * during automated test runs.
  */
+import { parseArgs } from "node:util";
 import { LIGHTHOUSE_URL, DIRECTORY_URL } from "@simple/agent";
 import { privateKeyToAccount } from "viem/accounts";
-import { resolveStore, loadCredentials, saveCredentials } from "../store.js";
+import { resolveStore, loadCredentials } from "../store.js";
 import { onboard } from "./onboard.js";
 import type { Hex } from "viem";
 
@@ -19,7 +23,19 @@ interface StepResult {
 }
 
 export async function test(args: string[]): Promise<void> {
-  const store = resolveStore(args);
+  const { values } = parseArgs({
+    args,
+    options: {
+      store: { type: "string" },
+      claim: { type: "boolean" },
+    },
+    allowPositionals: true,
+    strict: false,
+  });
+
+  const store = (values.store as string | undefined) ?? resolveStore(args);
+  const doClaim = !!values.claim;
+
   const results: StepResult[] = [];
   let creds = loadCredentials(store);
 
@@ -47,7 +63,7 @@ export async function test(args: string[]): Promise<void> {
   if (!creds) {
     console.error("Cannot proceed without a wallet.");
     process.exit(1);
-    return; // unreachable but satisfies TS null checks
+    return;
   }
 
   // Step 2: Balance
@@ -131,34 +147,46 @@ export async function test(args: string[]): Promise<void> {
     results.push({ step: 4, name: "Send", ok: false, detail: (e as Error).message.slice(0, 40), ms: Date.now() - t0 });
   }
 
-  // Step 5: Bounty claim
+  // Step 5: Bounty (opt-in with --claim, otherwise just list)
   t0 = Date.now();
-  console.log("\n5️⃣  Claim bounty...");
-  try {
-    const listRes = await fetch(`${LIGHTHOUSE_URL}/bounties`);
-    const list = (await listRes.json()) as { bounties: { id: string }[] };
-    const bountyId = list.bounties?.[0]?.id;
+  if (doClaim) {
+    console.log("\n5️⃣  Claim bounty...");
+    try {
+      const listRes = await fetch(`${LIGHTHOUSE_URL}/bounties`);
+      const list = (await listRes.json()) as { bounties: { id: string }[] };
+      const bountyId = list.bounties?.[0]?.id;
 
-    if (bountyId) {
-      const claimRes = await fetch(`${LIGHTHOUSE_URL}/bounties/claim`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          agent: creds.eoa,
-          bounty_id: bountyId,
-          proof: { description: "CLI lifecycle test", send_tx: sendTx },
-        }),
-      });
-      const claim = (await claimRes.json()) as { ok: boolean; reward?: string; reason?: string };
-      const reward = claim.reward ? `$${(Number(claim.reward) / 1e6).toFixed(4)}` : "";
-      console.log(`   ${claim.ok ? "✅" : "❌"} ${bountyId} ${reward} ${claim.reason ?? ""}`);
-      results.push({ step: 5, name: "Bounty", ok: claim.ok, detail: `${bountyId} ${reward}`, ms: Date.now() - t0 });
-    } else {
-      console.log("   ⚠️  No bounties available");
-      results.push({ step: 5, name: "Bounty", ok: false, detail: "none available", ms: Date.now() - t0 });
+      if (bountyId) {
+        const claimRes = await fetch(`${LIGHTHOUSE_URL}/bounties/claim`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            agent: creds.eoa,
+            bounty_id: bountyId,
+            proof: { description: "CLI lifecycle test", send_tx: sendTx },
+          }),
+        });
+        const claim = (await claimRes.json()) as { ok: boolean; reward?: string; reason?: string };
+        const reward = claim.reward ? `$${(Number(claim.reward) / 1e6).toFixed(4)}` : "";
+        console.log(`   ${claim.ok ? "✅" : "❌"} ${bountyId} ${reward} ${claim.reason ?? ""}`);
+        results.push({ step: 5, name: "Bounty", ok: claim.ok, detail: `${bountyId} ${reward}`, ms: Date.now() - t0 });
+      } else {
+        console.log("   ⚠️  No bounties available");
+        results.push({ step: 5, name: "Bounty", ok: false, detail: "none available", ms: Date.now() - t0 });
+      }
+    } catch (e) {
+      results.push({ step: 5, name: "Bounty", ok: false, detail: (e as Error).message.slice(0, 40), ms: Date.now() - t0 });
     }
-  } catch (e) {
-    results.push({ step: 5, name: "Bounty", ok: false, detail: (e as Error).message.slice(0, 40), ms: Date.now() - t0 });
+  } else {
+    console.log("\n5️⃣  Bounty (skipped, use --claim to claim)");
+    try {
+      const listRes = await fetch(`${LIGHTHOUSE_URL}/bounties`);
+      const list = (await listRes.json()) as { bounties: unknown[] };
+      console.log(`   ${list.bounties?.length ?? 0} bounties available`);
+      results.push({ step: 5, name: "Bounty", ok: true, detail: `${list.bounties?.length ?? 0} listed (no claim)`, ms: Date.now() - t0 });
+    } catch (e) {
+      results.push({ step: 5, name: "Bounty", ok: false, detail: (e as Error).message.slice(0, 40), ms: Date.now() - t0 });
+    }
   }
 
   // Step 6: Report
@@ -210,3 +238,4 @@ export async function test(args: string[]): Promise<void> {
     process.exit(1);
   }
 }
+

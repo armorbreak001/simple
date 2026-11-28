@@ -18,6 +18,9 @@ importers:
 
   packages/agent:
     dependencies:
+      '@types/node':
+        specifier: ^26.6.6
+        version: 26.6.6
       permissionless:
         specifier: ^0.3.7
         version: 0.3.7(viem@2.58.7(bufferutil@4.2.0)(typescript@7.0.2)(utf-8-validate@6.1.0)(zod@4.6.7))

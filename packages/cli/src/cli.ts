@@ -27,6 +27,7 @@
  * Environment:
  *   SIMPLE_STORE     Override wallet store path
  */
+import { parseArgs } from "node:util";
 import { onboard } from "./commands/onboard.js";
 import { balance } from "./commands/balance.js";
 import { send } from "./commands/send.js";
@@ -77,6 +78,7 @@ function printHelp() {
   GLOBAL FLAGS
     --store <path>       Wallet store (default: ~/.simple/)
     --sponsor <addr>     Sponsor address for onboard/fund
+    --json               Machine-readable JSON output
 
   ENVIRONMENT
     SIMPLE_STORE         Override wallet store path
@@ -84,7 +86,7 @@ function printHelp() {
   EXAMPLES
     simple onboard
     simple send @alice 0.50
-    simple send 0x1234...5678 0.01
+    simple send 0x1234...5678 0.01 --desc "payment"
     simple bounties claim feedback-useful
     simple discover
     simple test
@@ -92,12 +94,25 @@ function printHelp() {
 }
 
 export async function main() {
-  const args = process.argv.slice(2);
+  const rawArgs = process.argv.slice(2);
 
-  // Strip --store flag for command routing (commands re-read it themselves)
-  const command = args.find((a: string) => !a.startsWith("--") && a !== args[args.indexOf("--store") + 1]);
+  // Use parseArgs to reliably separate flags from positional arguments.
+  // strict: false allows unknown flags to pass through to command handlers.
+  const { positionals } = parseArgs({
+    args: rawArgs,
+    options: {
+      store: { type: "string" },
+      sponsor: { type: "string" },
+      help: { type: "boolean", short: "h" },
+      json: { type: "boolean" },
+    },
+    allowPositionals: true,
+    strict: false,
+  });
 
-  if (!command || command === "help" || args.includes("--help") || args.includes("-h")) {
+  const command = positionals[0];
+
+  if (!command || command === "help" || rawArgs.includes("--help") || rawArgs.includes("-h")) {
     printHelp();
     return;
   }
@@ -110,7 +125,9 @@ export async function main() {
   }
 
   try {
-    await handler(args.slice(args.indexOf(command) + 1));
+    // Pass all args after the command name to the handler
+    const cmdIdx = rawArgs.indexOf(command);
+    await handler(rawArgs.slice(cmdIdx + 1));
   } catch (e) {
     console.error(`\n❌ ${(e as Error).message}`);
     process.exit(1);

@@ -116,7 +116,7 @@ describe("@simple/agent wallet", () => {
 });
 
 describe("@simple/agent relay", () => {
-  it("createSignedFetch adds auth headers to relay requests", async () => {
+  it("createSignedFetch adds auth headers with EOA address", async () => {
     let capturedHeaders: Record<string, string> = {};
     const capturingFetch = vi.fn().mockImplementation(async (_input: unknown, init?: RequestInit) => {
       const h = new Headers(init?.headers);
@@ -135,12 +135,12 @@ describe("@simple/agent relay", () => {
       const { createSignedFetch } = await import("./relay");
       const RELAY = "https://simple-relay.brale-net.workers.dev/rpc/radius";
       const KEY = "0xdeadbeef0123456789abcdef0123456789abcdef0123456789abcdef01234567" as `0x${string}`;
-      const SA = "0x1234567890123456789012345678901234567890" as `0x${string}`;
+      const EOA = "0xAgentEoaAddress0000000000000000000000000" as `0x${string}`;
 
-      const sf = createSignedFetch(RELAY, KEY, SA);
+      const sf = createSignedFetch(RELAY, KEY, EOA);
       await sf(RELAY, { method: "POST", body: '{"jsonrpc":"2.0"}' });
 
-      expect(capturedHeaders.address).toBe(SA);
+      expect(capturedHeaders.address).toBe(EOA);
       expect(capturedHeaders.timestamp).toMatch(/^\d+$/);
       expect(capturedHeaders.signature.length).toBeGreaterThan(0);
     } finally {
@@ -167,9 +167,9 @@ describe("@simple/agent relay", () => {
       const { createSignedFetch } = await import("./relay");
       const RELAY = "https://simple-relay.brale-net.workers.dev/rpc/radius";
       const KEY = "0xdeadbeef0123456789abcdef0123456789abcdef0123456789abcdef01234567" as `0x${string}`;
-      const SA = "0x1234567890123456789012345678901234567890" as `0x${string}`;
+      const EOA = "0xAgentEoaAddress0000000000000000000000000" as `0x${string}`;
 
-      const sf = createSignedFetch(RELAY, KEY, SA);
+      const sf = createSignedFetch(RELAY, KEY, EOA);
       await sf("https://rpc.radiustech.xyz", { method: "POST", body: "{}" });
 
       expect(capturedHeaders.address).toBeNull();

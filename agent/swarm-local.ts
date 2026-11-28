@@ -60,7 +60,7 @@ interface Agent {
   error: string | null;
 }
 
-function createSignedFetch(relayUrl: string, privateKey: Hex, saAddress: Hex): typeof fetch {
+function createSignedFetch(relayUrl: string, privateKey: Hex, eoaAddress: Hex): typeof fetch {
   return async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const account = privateKeyToAccount(privateKey);
     const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : (input as Request).url;
@@ -79,7 +79,7 @@ function createSignedFetch(relayUrl: string, privateKey: Hex, saAddress: Hex): t
     const signature = await account.signMessage({ message });
 
     const headers = new Headers(init?.headers);
-    headers.set("X-Simple-Address", saAddress);
+    headers.set("X-Simple-Address", eoaAddress);
     headers.set("X-Simple-Timestamp", timestamp);
     headers.set("X-Simple-Signature", signature);
     return fetch(input, { ...init, headers });
@@ -88,7 +88,7 @@ function createSignedFetch(relayUrl: string, privateKey: Hex, saAddress: Hex): t
 
 async function sendSbc(agent: Agent, to: Hex, amount: bigint, client: ReturnType<typeof createPublicClient>): Promise<string | null> {
   const owner = privateKeyToAccount(agent.privateKey);
-  const signedFetch = createSignedFetch(RELAY_URL, agent.privateKey, agent.radius);
+  const signedFetch = createSignedFetch(RELAY_URL, agent.privateKey, agent.eoa);
 
   const smartAccount = await toSimpleSmartAccount({
     client: client as never,

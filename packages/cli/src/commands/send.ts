@@ -3,6 +3,7 @@
  *
  * Send SBC to an address or @username via /send/propose.
  */
+import { parseArgs } from "node:util";
 import { LIGHTHOUSE_URL, DIRECTORY_URL } from "@simple/agent";
 import { privateKeyToAccount } from "viem/accounts";
 import { resolveStore, loadCredentials } from "../store.js";
@@ -19,31 +20,40 @@ async function resolveRecipient(to: string): Promise<string> {
   });
 
   if (!res.ok) throw new Error(`Directory: ${res.statusText}`);
-  const data = (await res.json()) as { routes: { address: string }[] };
+  const data = (await res.json()) as { routes: { destination: string }[] };
   if (!data.routes?.length) throw new Error("No routes for recipient");
 
-  console.log(`📍 Resolved ${to} → ${data.routes[0].address}`);
-  return data.routes[0].address;
+  console.log(`📍 Resolved ${to} → ${data.routes[0].destination}`);
+  return data.routes[0].destination;
 }
 
 export async function send(args: string[]): Promise<void> {
-  const store = resolveStore(args);
-  const creds = loadCredentials(store)!;
+  const { values, positionals } = parseArgs({
+    args,
+    options: {
+      store: { type: "string" },
+      desc: { type: "string" },
+      json: { type: "boolean" },
+    },
+    allowPositionals: true,
+    strict: false,
+  });
+
+  const store = (values.store as string | undefined) ?? resolveStore(args);
+  const creds = loadCredentials(store);
   if (!creds) {
     console.error("No wallet found. Run 'simple onboard' first.");
     process.exit(1);
+    return;
   }
 
-  // Parse: simple send <to> <amount> [--desc "..."]
-  const positional = args.filter((a: string) => !a.startsWith("--") && a !== args[args.indexOf("--store") + 1] && a !== args[args.indexOf("--desc") + 1]);
-  if (positional.length < 2) {
+  if (positionals.length < 2) {
     console.error("Usage: simple send <to> <amount> [--desc \"reason\"]");
     process.exit(1);
   }
 
-  const [rawTo, amountStr] = positional;
-  const descIdx = args.indexOf("--desc");
-  const description = descIdx >= 0 ? args[descIdx + 1] : undefined;
+  const [rawTo, amountStr] = positionals;
+  const description = values.desc;
 
   const to = await resolveRecipient(rawTo);
   console.log(`📤 Sending $${amountStr} to ${to.slice(0, 10)}...`);

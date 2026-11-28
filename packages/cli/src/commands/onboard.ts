@@ -1,15 +1,27 @@
 /**
  * simple onboard [--sponsor 0x...]
  *
- * Generate a funded wallet. If one already exists, reuse it.
+ * Generate a local wallet and request funding.
+ * The key is always generated locally — never server-generated.
+ * If a wallet already exists, reuse it.
  */
+import { parseArgs } from "node:util";
 import { generateWallet, LIGHTHOUSE_URL } from "@simple/agent";
 import { resolveStore, saveCredentials, loadCredentials, walletExists } from "../store.js";
 
 export async function onboard(args: string[]): Promise<void> {
-  const store = resolveStore(args);
-  const sponsorIdx = args.indexOf("--sponsor");
-  const sponsor = sponsorIdx >= 0 ? args[sponsorIdx + 1] : undefined;
+  const { values } = parseArgs({
+    args,
+    options: {
+      store: { type: "string" },
+      sponsor: { type: "string" },
+    },
+    allowPositionals: true,
+    strict: false,
+  });
+
+  const store = (values.store as string | undefined) ?? resolveStore(args);
+  const sponsor = values.sponsor as string | undefined;
 
   console.log("🤖 Simple Wallet — Onboard\n");
 
@@ -24,43 +36,7 @@ export async function onboard(args: string[]): Promise<void> {
     return;
   }
 
-  // Try the one-call /agent endpoint first
-  console.log("📡 Requesting funded wallet...");
-  try {
-    const url = sponsor
-      ? `${LIGHTHOUSE_URL}/agent?sponsor=${sponsor}`
-      : `${LIGHTHOUSE_URL}/agent`;
-
-    const res = await fetch(url, { method: "POST" });
-    const body = (await res.json()) as {
-      ok: boolean;
-      wallet?: { privateKey: string; eoa: string; address: string };
-      funded?: string;
-      reason?: string;
-    };
-
-    if (body.ok && body.wallet) {
-      const creds = await import("@simple/agent").then((m) =>
-        m.walletFromKey(body.wallet!.privateKey as `0x${string}`),
-      );
-      saveCredentials(store, creds);
-
-      console.log(`✅ Wallet created and funded`);
-      console.log(`   EOA: ${creds.eoa}`);
-      console.log(`   SA:  ${creds.smartAccount}`);
-      console.log(`   Funded: ${body.funded}`);
-      console.log(`   Store: ${store}`);
-      console.log(`\n🔑 Private key stored securely (never printed).`);
-      return;
-    }
-
-    // /agent failed — fall back to manual path
-    console.log(`⚠️  /agent: ${body.reason ?? "unavailable"}. Trying manual path...`);
-  } catch {
-    console.log("⚠️  /agent unavailable. Trying manual path...");
-  }
-
-  // Manual path: generate key + call /fund
+  // Always generate key locally
   console.log("🔑 Generating wallet locally...");
   const creds = await generateWallet();
   saveCredentials(store, creds);
@@ -68,36 +44,37 @@ export async function onboard(args: string[]): Promise<void> {
   console.log(`   EOA: ${creds.eoa}`);
   console.log(`   SA:  ${creds.smartAccount}`);
 
-  const fundBody: Record<string, string> = { address: creds.eoa };
-  if (sponsor) fundBody.sponsor = sponsor;
-
-  console.log(`\n📡 Requesting funding...`);
+  // Register with lighthouse (sends address, never the key)
+  console.log(`\n📡 Registering and requesting funding...`);
   try {
-    const res = await fetch(`${LIGHTHOUSE_URL}/fund`, {
+    const url = sponsor
+      ? `${LIGHTHOUSE_URL}/agent?sponsor=${sponsor}`
+      : `${LIGHTHOUSE_URL}/agent`;
+
+    const res = await fetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(fundBody),
+      body: JSON.stringify({ address: creds.eoa }),
     });
     const body = (await res.json()) as {
       ok: boolean;
-      amount?: string;
-      txHash?: string;
+      funded?: string;
       reason?: string;
     };
 
     if (body.ok) {
-      const amt = body.amount ? `$${(Number(body.amount) / 1e6).toFixed(2)}` : "";
-      console.log(`✅ Funded${amt ? ` (${amt})` : ""}`);
+      const amt = body.funded ? `$${(Number(body.funded) / 1e6).toFixed(2)}` : "";
+      console.log(`✅ Registered and funded${amt ? ` (${amt})` : ""}`);
     } else if (body.reason === "already_funded") {
       console.log("ℹ️  Already funded");
     } else {
       console.log(`⚠️  ${body.reason ?? "funding failed"}`);
     }
   } catch (e) {
-    console.log(`⚠️  Funding unavailable: ${(e as Error).message?.slice(0, 60)}`);
+    console.log(`⚠️  Registration/funding unavailable: ${(e as Error).message?.slice(0, 60)}`);
   }
 
   console.log(`\n   Store: ${store}`);
-  console.log(`🔑 Private key stored securely (never printed).`);
+  console.log(`🔑 Private key stored locally (never sent to any server).`);
   console.log(`\nRun 'simple balance' to check your funds.`);
 }

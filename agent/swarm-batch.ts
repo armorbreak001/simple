@@ -74,7 +74,7 @@ function saveReport(r: Report) {
   writeFileSync(REPORT_FILE, JSON.stringify(r, null, 2));
 }
 
-function createSignedFetch(relayUrl: string, privateKey: Hex, saAddress: Hex): typeof fetch {
+function createSignedFetch(relayUrl: string, privateKey: Hex, eoaAddress: Hex): typeof fetch {
   return async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const account = privateKeyToAccount(privateKey);
     const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : (input as Request).url;
@@ -89,7 +89,7 @@ function createSignedFetch(relayUrl: string, privateKey: Hex, saAddress: Hex): t
     }
     const sig = await account.signMessage({ message: `simple:${ts}:${pathname}:${bodyHash}` });
     const headers = new Headers(init?.headers);
-    headers.set("X-Simple-Address", saAddress);
+    headers.set("X-Simple-Address", eoaAddress);
     headers.set("X-Simple-Timestamp", ts);
     headers.set("X-Simple-Signature", sig);
     return fetch(input, { ...init, headers });
@@ -98,7 +98,7 @@ function createSignedFetch(relayUrl: string, privateKey: Hex, saAddress: Hex): t
 
 async function sendSbc(pk: Hex, sa: Hex, to: Hex, amount: bigint): Promise<string | null> {
   const owner = privateKeyToAccount(pk);
-  const sf = createSignedFetch(RELAY_URL, pk, sa);
+  const sf = createSignedFetch(RELAY_URL, pk, owner.address as Hex);
   const smartAccount = await toSimpleSmartAccount({
     client: rpc, owner, entryPoint: { address: ENTRY_POINT, version: "0.7" },
     factoryAddress: FACTORY, address: sa,

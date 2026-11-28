@@ -46,7 +46,7 @@ async function makeBundler(creds: AgentCredentials) {
     address: creds.smartAccount,
   });
 
-  const signedFetch = createSignedFetch(creds.relay, creds.privateKey, creds.smartAccount);
+  const signedFetch = createSignedFetch(creds.relay, creds.privateKey, creds.eoa);
   const relayTransport = http(creds.relay, { fetchFn: signedFetch });
   const gasPrice = await client.getGasPrice();
 
