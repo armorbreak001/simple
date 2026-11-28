@@ -3,10 +3,11 @@
  *
  * x402 payment flow:
  *   1. Fetch the URL → expect a 402 Payment Required
- *   2. Parse the payment requirements from headers (v2) or body (v1)
- *   3. Sign an EIP-3009 transferWithAuthorization
- *   4. Retry the request with the X-PAYMENT header
- *   5. Print the response body
+ *   2. Parse the payment requirements from the `payment-required` header (base64 JSON)
+ *   3. Find a Radius SBC payment option from the `accepts` array
+ *   4. Sign an EIP-3009 transferWithAuthorization
+ *   5. Retry the request with the `PAYMENT-SIGNATURE` header (base64 JSON)
+ *   6. Print the response body
  */
 import { parseArgs } from "node:util";
 import { SBC } from "@simple/agent";
@@ -15,73 +16,103 @@ import { toHex, type Hex } from "viem";
 import { resolveStore, loadCredentials } from "../store.js";
 import { fail, succeed } from "../output.js";
 
-interface PaymentRequirements {
-  recipient: string;
-  amountMicro: number;
-  amountDollars: number;
-  version: 1 | 2;
+interface AcceptedPayment {
+  scheme: string;
+  network: string;
+  amount: string;
+  asset: string;
+  payTo: string;
+  maxTimeoutSeconds?: number;
+  extra?: { name?: string; version?: string };
 }
 
-/** Parse x402 payment requirements from a 402 response (v2 header first, v1 body fallback) */
-async function parsePaymentRequirements(res: Response): Promise<PaymentRequirements | null> {
-  // v2: X-Payment-Requirements header (JSON array of requirements)
-  const reqHeader = res.headers.get("X-Payment-Requirements") || res.headers.get("x-payment-requirements");
-  if (reqHeader) {
-    try {
-      const reqs = JSON.parse(reqHeader) as Array<{
-        scheme?: string;
-        payTo?: string;
-        maxAmountRequired?: string | number;
-        resource?: string;
-        // v2 fields
-        network?: string;
-        asset?: string;
-      }>;
-      const req = reqs[0]; // Use first requirement
-      if (req?.payTo && req?.maxAmountRequired) {
-        const raw = Number(req.maxAmountRequired);
-        return {
-          recipient: req.payTo,
-          amountMicro: raw,
-          amountDollars: raw / 1e6,
-          version: 2,
-        };
-      }
-    } catch { /* fall through to v1 */ }
+interface PaymentRequirements {
+  x402Version?: number;
+  resource?: { url?: string; description?: string };
+  accepts: AcceptedPayment[];
+  error?: string;
+}
+
+interface ParsedPayment {
+  recipient: string;
+  amountRaw: bigint;
+  amountDollars: number;
+  network: string;
+  asset: string;
+  domainName: string;
+  domainVersion: string;
+  chainId: number;
+}
+
+/** Decode the payment-required header (base64 JSON) and find a Radius SBC option */
+function parsePaymentRequired(headerValue: string): ParsedPayment | null {
+  let decoded: string;
+  try {
+    decoded = atob(headerValue);
+  } catch {
+    // Maybe it's raw JSON (not base64)
+    decoded = headerValue;
   }
 
-  // v1: X-Payment header or body JSON
-  const paymentHeader = res.headers.get("X-Payment") || res.headers.get("x-payment");
-  if (paymentHeader) {
+  let requirements: PaymentRequirements;
+  try {
+    requirements = JSON.parse(decoded);
+  } catch {
+    return null;
+  }
+
+  if (!requirements.accepts?.length) return null;
+
+  // Prefer Radius (eip155:723487), fall back to first option
+  const radiusOption = requirements.accepts.find(
+    (a) => a.network === "eip155:723487" && a.asset?.toLowerCase() === SBC.toLowerCase(),
+  );
+  const option = radiusOption ?? requirements.accepts[0];
+  if (!option.payTo || !option.amount) return null;
+
+  // Parse chain ID from network string "eip155:{chainId}"
+  const chainId = parseInt(option.network?.split(":")[1] ?? "723487", 10);
+  const amountRaw = BigInt(option.amount);
+
+  return {
+    recipient: option.payTo,
+    amountRaw,
+    amountDollars: Number(amountRaw) / 1e6,
+    network: option.network,
+    asset: option.asset,
+    domainName: option.extra?.name ?? "Stable Coin",
+    domainVersion: option.extra?.version ?? "1",
+    chainId,
+  };
+}
+
+/** Also try legacy header names (X-Payment-Requirements, X-Payment) for non-x402v2 servers */
+function parseLegacyHeaders(res: Response): ParsedPayment | null {
+  // Legacy v2: X-Payment-Requirements (raw JSON array)
+  const xPayReq = res.headers.get("X-Payment-Requirements") || res.headers.get("x-payment-requirements");
+  if (xPayReq) {
     try {
-      const parsed = JSON.parse(paymentHeader) as { recipient?: string; amount?: string | number };
-      if (parsed.recipient && parsed.amount) {
-        const dollars = Number(parsed.amount);
+      const reqs = JSON.parse(xPayReq) as Array<{
+        payTo?: string; maxAmountRequired?: string | number; amount?: string;
+        network?: string; asset?: string; extra?: { name?: string; version?: string };
+      }>;
+      const req = reqs[0];
+      if (req?.payTo && (req?.maxAmountRequired || req?.amount)) {
+        const raw = BigInt(String(req.maxAmountRequired ?? req.amount));
+        const chainId = parseInt(req.network?.split(":")[1] ?? "723487", 10);
         return {
-          recipient: parsed.recipient,
-          amountMicro: Math.round(dollars * 1e6),
-          amountDollars: dollars,
-          version: 1,
+          recipient: req.payTo,
+          amountRaw: raw,
+          amountDollars: Number(raw) / 1e6,
+          network: req.network ?? `eip155:${chainId}`,
+          asset: req.asset ?? SBC,
+          domainName: req.extra?.name ?? "Stable Coin",
+          domainVersion: req.extra?.version ?? "1",
+          chainId,
         };
       }
     } catch { /* fall through */ }
   }
-
-  // v1 body fallback
-  try {
-    const body = await res.json() as Record<string, unknown>;
-    const src = (body.accepts ?? body) as Record<string, unknown>;
-    if (src.recipient && src.amount) {
-      const dollars = Number(src.amount);
-      return {
-        recipient: src.recipient as string,
-        amountMicro: Math.round(dollars * 1e6),
-        amountDollars: dollars,
-        version: 1,
-      };
-    }
-  } catch { /* not JSON */ }
-
   return null;
 }
 
@@ -122,9 +153,19 @@ export async function pay(args: string[]): Promise<void> {
     return;
   }
 
-  // Step 2: Parse payment requirements (supports v1 and v2)
+  // Step 2: Parse payment requirements
   if (!json) console.log("   Step 2: Parsing payment requirements...");
-  const payReq = await parsePaymentRequirements(initialRes);
+
+  // Try x402 v2 format first (base64 `payment-required` header)
+  let payReq: ParsedPayment | null = null;
+  const paymentRequiredHeader = initialRes.headers.get("payment-required") || initialRes.headers.get("Payment-Required");
+  if (paymentRequiredHeader) {
+    payReq = parsePaymentRequired(paymentRequiredHeader);
+  }
+  // Fall back to legacy headers
+  if (!payReq) {
+    payReq = parseLegacyHeaders(initialRes);
+  }
 
   if (!payReq) {
     fail(json, "402 response does not contain parseable payment requirements");
@@ -132,20 +173,19 @@ export async function pay(args: string[]): Promise<void> {
   }
 
   if (payReq.amountDollars > maxAmount) {
-    fail(json, `Price $${payReq.amountDollars} exceeds --max $${maxAmount}`, {
+    fail(json, `Price $${payReq.amountDollars.toFixed(6)} exceeds --max $${maxAmount}`, {
       price: payReq.amountDollars,
       max: maxAmount,
       recipient: payReq.recipient,
     });
   }
 
-  if (!json) console.log(`   Price: $${payReq.amountDollars.toFixed(6)} → ${payReq.recipient.slice(0, 12)}... (x402 v${payReq.version})`);
+  if (!json) console.log(`   Price: $${payReq.amountDollars.toFixed(6)} → ${payReq.recipient.slice(0, 12)}... (${payReq.network})`);
 
   // Step 3: Sign EIP-3009 transferWithAuthorization
   if (!json) console.log("   Step 3: Signing EIP-3009...");
   const account = privateKeyToAccount(creds!.privateKey as Hex);
 
-  // Use crypto.getRandomValues for nonce (not keccak256(Date.now()))
   const nonceBytes = new Uint8Array(32);
   crypto.getRandomValues(nonceBytes);
   const nonce = toHex(nonceBytes) as Hex;
@@ -155,10 +195,10 @@ export async function pay(args: string[]): Promise<void> {
 
   const signature = await account.signTypedData({
     domain: {
-      name: "Stable Coin",
-      version: "1",
-      chainId: BigInt(creds!.chain.id),
-      verifyingContract: SBC,
+      name: payReq.domainName,
+      version: payReq.domainVersion,
+      chainId: BigInt(payReq.chainId),
+      verifyingContract: payReq.asset as Hex,
     },
     types: {
       TransferWithAuthorization: [
@@ -172,33 +212,40 @@ export async function pay(args: string[]): Promise<void> {
     },
     primaryType: "TransferWithAuthorization",
     message: {
-      from: creds!.eoa,
+      from: creds!.eoa as Hex,
       to: payReq.recipient as Hex,
-      value: BigInt(payReq.amountMicro),
+      value: payReq.amountRaw,
       validAfter,
       validBefore,
       nonce,
     },
   });
 
-  // Build payment proof (compatible with both v1 and v2 servers)
-  const paymentProof = JSON.stringify({
-    type: "eip3009",
-    from: creds!.eoa,
-    to: payReq.recipient,
-    value: payReq.amountMicro.toString(),
-    validAfter: "0",
-    validBefore: validBefore.toString(),
-    nonce,
-    signature,
-    token: SBC,
-    chainId: creds!.chain.id,
-  });
+  // Build payment payload (x402 v2 format — base64-encoded JSON)
+  const paymentPayload = {
+    x402Version: 2,
+    scheme: "exact",
+    network: payReq.network,
+    payload: {
+      signature,
+      authorization: {
+        from: creds!.eoa,
+        to: payReq.recipient,
+        value: payReq.amountRaw.toString(),
+        validAfter: "0",
+        validBefore: validBefore.toString(),
+        nonce,
+      },
+    },
+  };
+  const paymentHeader = btoa(JSON.stringify(paymentPayload));
 
   // Step 4: Retry with payment
   if (!json) console.log("   Step 4: Retrying with payment...");
   const paidRes = await fetch(url, {
-    headers: { "X-PAYMENT": paymentProof },
+    headers: {
+      "PAYMENT-SIGNATURE": paymentHeader,
+    },
   });
 
   const paidBody = await paidRes.text();

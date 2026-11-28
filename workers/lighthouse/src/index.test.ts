@@ -12,6 +12,8 @@ const mockGetAddress = vi.fn();
 const mockGetBalance = vi.fn();
 const mockSendDrip = vi.fn();
 let mockReceiptAmount = 5_000_000n; // default; reset in beforeEach
+// mockReceiptFrom: controls the 'from' address in mock Transfer receipts.
+// Default "" means same as 'to' (the funder SA). Override when testing sender verification.
 
 // We'll test using a lightweight approach: build a mock env and call the fetch handler
 // Mock SBC token address for receipt verification (must match lighthouse SBC_ADDRESS)
@@ -19,14 +21,16 @@ const MOCK_SBC_ADDRESS = "0x33ad9e4bd16b69b5bfded37d8b5d9ff9aba014fb";
 const TRANSFER_TOPIC = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
 
 // Build a mock receipt with a valid SBC Transfer log
+let mockReceiptFrom = ""; // set dynamically; defaults to mockGetAddress SA
 function mockTransferReceipt(to: string, amount: bigint) {
+  const from = mockReceiptFrom || to; // default: same as 'to' (self-transfer mock)
   return {
     status: "success" as const,
     logs: [{
       address: MOCK_SBC_ADDRESS,
       topics: [
         TRANSFER_TOPIC,
-        `0x${"0".repeat(24)}${"ab".repeat(20)}`, // from (doesn't matter)
+        `0x${"0".repeat(24)}${from.slice(2).toLowerCase()}`, // from
         `0x${"0".repeat(24)}${to.slice(2).toLowerCase()}`, // to
       ],
       data: `0x${amount.toString(16).padStart(64, "0")}`,
@@ -116,6 +120,7 @@ describe("Lighthouse /fund", () => {
   beforeEach(async () => {
     vi.resetAllMocks();
     mockReceiptAmount = 5_000_000n;
+    mockReceiptFrom = "";
     mockKV = createMockKV();
     mockGetAddress.mockResolvedValue(FUNDER_SA);
     mockGetBalance.mockResolvedValue(1000000n); // $1 balance
@@ -201,6 +206,7 @@ describe("Lighthouse /health", () => {
   beforeEach(async () => {
     vi.resetAllMocks();
     mockReceiptAmount = 5_000_000n;
+    mockReceiptFrom = "";
     mockKV = createMockKV();
     mockGetAddress.mockResolvedValue("0x9999999999999999999999999999999999999999");
     mockGetBalance.mockResolvedValue(5000000n);
@@ -236,6 +242,7 @@ describe("Lighthouse /escrow", () => {
   beforeEach(async () => {
     vi.resetAllMocks();
     mockReceiptAmount = 5_000_000n;
+    mockReceiptFrom = "";
     mockKV = createMockKV();
     mockGetAddress.mockResolvedValue(FUNDER_SA);
     mockGetBalance.mockResolvedValue(10_000_000n); // $10 balance
@@ -449,6 +456,7 @@ describe("Lighthouse /report", () => {
   beforeEach(async () => {
     vi.resetAllMocks();
     mockReceiptAmount = 5_000_000n;
+    mockReceiptFrom = "";
     reportsKV = createMockKV();
     mockGetAddress.mockResolvedValue("0x9999999999999999999999999999999999999999");
     mockGetBalance.mockResolvedValue(5000000n);
@@ -1088,7 +1096,7 @@ describe("Lighthouse /report", () => {
     const env = makeEnv();
     const txHash = "0x" + "cd".repeat(32);
     // Pre-mark tx as used
-    await env.FUNDED.put(`escrow-tx:${txHash}`, JSON.stringify({ used: true }));
+    await env.FUNDED.put(`used-tx:${txHash}`, JSON.stringify({ used: true }));
     // Seed a valid nonce
     await env.FUNDED.put("escrow-nonce:test-nonce-2", "1");
     const req = new Request("http://localhost/escrow", {
@@ -1132,7 +1140,7 @@ describe("Lighthouse /report", () => {
     expect(body.ok).toBe(true);
     expect(body.claimId).toBeDefined();
     // Verify tx marked as used
-    const txUsed = await env.FUNDED.get(`escrow-tx:${txHash}`);
+    const txUsed = await env.FUNDED.get(`used-tx:${txHash}`);
     expect(txUsed).toBeTruthy();
   });
 
@@ -1534,6 +1542,7 @@ describe("Lighthouse /consolidate", () => {
   beforeEach(async () => {
     vi.resetAllMocks();
     mockReceiptAmount = 5_000_000n;
+    mockReceiptFrom = "";
     mockKV = createMockKV();
     mockGetAddress.mockResolvedValue("0x9999999999999999999999999999999999999999");
     mockGetBalance.mockResolvedValue(10_000_000n);
@@ -1803,6 +1812,7 @@ describe("Route collision protection", () => {
   beforeEach(async () => {
     vi.resetAllMocks();
     mockReceiptAmount = 5_000_000n;
+    mockReceiptFrom = "";
     mockKV = createMockKV();
     const mod = await import("./index");
     app = mod.default;
@@ -1910,6 +1920,7 @@ describe("Phase 1 validation: XSS and auth", () => {
   beforeEach(async () => {
     vi.resetAllMocks();
     mockReceiptAmount = 5_000_000n;
+    mockReceiptFrom = "";
     mockGetBalance.mockResolvedValue(100_000_000n);
     mockKV = createMockKV();
     const mod = await import("./index");
@@ -2007,6 +2018,7 @@ describe("Phase 2 validation: core bugs", () => {
   beforeEach(async () => {
     vi.resetAllMocks();
     mockReceiptAmount = 5_000_000n;
+    mockReceiptFrom = "";
     mockGetBalance.mockResolvedValue(100_000_000n);
     mockKV = createMockKV();
     const mod = await import("./index");
@@ -2088,6 +2100,7 @@ describe("Phase 5 validation: display and UX", () => {
   beforeEach(async () => {
     vi.resetAllMocks();
     mockReceiptAmount = 5_000_000n;
+    mockReceiptFrom = "";
     mockGetBalance.mockResolvedValue(100_000_000n);
     mockKV = createMockKV();
     const mod = await import("./index");

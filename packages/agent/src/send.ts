@@ -150,6 +150,16 @@ export async function sendSbc(
   }
 
   const receipt = await waitForReceipt(signedFetch, creds.relay, userOpHash);
+  if (receipt.timedOut) {
+    // UserOp was submitted but we couldn't get a receipt in time.
+    // The tx is likely still pending — do NOT treat this as a failure
+    // and do NOT retry, or funds will be sent twice.
+    return {
+      userOpHash: userOpHash as Hex,
+      confirmed: false,
+      pending: true,
+    };
+  }
   if (!receipt.success) {
     throw new Error(
       `send_reverted: UserOp ${userOpHash} confirmed but reverted on-chain (tx ${receipt.txHash})`,

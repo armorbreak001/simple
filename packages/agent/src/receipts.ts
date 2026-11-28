@@ -5,6 +5,8 @@
 export interface ReceiptResult {
   success: boolean;
   txHash?: string;
+  /** True when the poll loop exhausted its timeout without getting any receipt. */
+  timedOut?: boolean;
 }
 
 /**
@@ -55,5 +57,5 @@ export async function waitForReceipt(
     await new Promise((r) => setTimeout(r, intervalMs));
   }
 
-  return { success: false };
+  return { success: false, timedOut: true };
 }

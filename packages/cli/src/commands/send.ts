@@ -16,7 +16,21 @@ import { fail, succeed } from "../output.js";
 import type { Hex } from "viem";
 
 async function resolveRecipient(to: string, json: boolean): Promise<string> {
-  if (to.startsWith("0x") && to.length === 42) return to;
+  if (to.startsWith("0x") && to.length === 42) {
+    // Plain address: derive the SA so funds land in the recipient's smart account
+    // (not their EOA, which may not be monitored)
+    try {
+      const { deriveSmartAccount } = await import("@simple/agent");
+      const sa = await deriveSmartAccount(to as Hex);
+      if (sa && sa !== to) {
+        if (!json) console.log(`📍 ${to.slice(0, 12)}... → SA ${sa.slice(0, 12)}...`);
+        return sa;
+      }
+    } catch {
+      // If SA derivation fails (e.g., not a Simple user), send to the address as-is
+    }
+    return to;
+  }
 
   const name = to.startsWith("@") ? to.slice(1) : to;
   const res = await fetch(`${DIRECTORY_URL}/resolve`, {
@@ -29,8 +43,18 @@ async function resolveRecipient(to: string, json: boolean): Promise<string> {
   const data = (await res.json()) as { routes: { destination: string }[] };
   if (!data.routes?.length) fail(json, "No routes for recipient");
 
-  if (!json) console.log(`📍 Resolved ${to} → ${data.routes[0].destination}`);
-  return data.routes[0].destination;
+  // Directory returns the EOA. Derive the SA so funds land in the recipient's
+  // smart account (where their balance is tracked).
+  const destination = data.routes[0].destination;
+  try {
+    const { deriveSmartAccount } = await import("@simple/agent");
+    const sa = await deriveSmartAccount(destination as Hex);
+    if (!json) console.log(`📍 Resolved ${to} → ${sa.slice(0, 12)}... (SA of ${destination.slice(0, 12)}...)`);
+    return sa;
+  } catch {
+    if (!json) console.log(`📍 Resolved ${to} → ${destination}`);
+    return destination;
+  }
 }
 
 /** Direct relay path: SDK sendSbc() — 2-3 seconds, no lighthouse involved */
@@ -39,15 +63,21 @@ async function sendDirect(
   to: Hex,
   amountDollars: string,
   json: boolean,
-): Promise<{ ok: boolean; txHash?: string; userOpHash?: string; error?: string }> {
+): Promise<{ ok: boolean; submitted: boolean; txHash?: string; userOpHash?: string; pending?: boolean; error?: string }> {
   try {
     const { sendSbc } = await import("@simple/agent");
     const amountMicro = BigInt(Math.round(Number(amountDollars) * 1e6));
     if (!json) console.log("   ⚡ Direct relay path...");
     const result = await sendSbc(creds, to, amountMicro);
-    return { ok: result.confirmed, txHash: result.txHash, userOpHash: result.userOpHash };
+    return {
+      ok: result.confirmed,
+      submitted: true,
+      txHash: result.txHash,
+      userOpHash: result.userOpHash,
+      pending: result.pending,
+    };
   } catch (e) {
-    return { ok: false, error: (e as Error).message };
+    return { ok: false, submitted: false, error: (e as Error).message };
   }
 }
 
@@ -115,6 +145,8 @@ export async function send(args: string[]): Promise<void> {
   const [rawTo, amountStr] = positionals;
 
   // Validate amount before making any network calls
+  // Reject strings like "1abc" that parseFloat would silently truncate to 1
+  if (!/^\d+(\.\d+)?$/.test(amountStr)) fail(json, `Invalid amount: "${amountStr}". Must be a number (e.g. 0.50 or 5).`);
   const dollars = parseFloat(amountStr);
   if (isNaN(dollars) || dollars <= 0) fail(json, `Invalid amount: "${amountStr}". Must be a positive number.`);
   if (dollars > 100) fail(json, `Amount $${amountStr} exceeds $100 single-send limit.`);
@@ -138,7 +170,23 @@ export async function send(args: string[]): Promise<void> {
     return;
   }
 
-  // Direct failed — fall back to lighthouse (unless --direct)
+  // If the UserOp was submitted (on-chain), NEVER retry — that would double-send.
+  // This covers receipt timeouts: the tx is pending, not failed.
+  if (directResult.submitted) {
+    if (directResult.pending) {
+      succeed(json, { to, amount: amountStr, userOpHash: directResult.userOpHash, method: "direct", status: "pending", ms: directMs });
+      if (!json) {
+        console.log(`⏳ Sent $${amountStr} — submitted but receipt is still pending.`);
+        console.log(`   UserOp: ${directResult.userOpHash}`);
+        console.log(`   The transaction will confirm shortly. Do NOT retry.`);
+      }
+    } else {
+      fail(json, `Send reverted on-chain: ${directResult.error}`, { userOpHash: directResult.userOpHash, method: "direct" });
+    }
+    return;
+  }
+
+  // Direct genuinely failed (never submitted) — fall back to lighthouse (unless --direct)
   if (directOnly) {
     fail(json, `Direct send failed: ${directResult.error}`, { method: "direct" });
   }

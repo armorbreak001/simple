@@ -29,11 +29,25 @@ export function registerSendTools(
     },
     async ({ from, to, amount, description }) => {
       const sender = from || props.eoa;
+
+      // Resolve @usernames via the directory before calling the lighthouse
+      let resolvedTo = to;
+      if (to.startsWith("@") || (to.includes("@") && !to.startsWith("0x"))) {
+        const name = to.startsWith("@") ? to.slice(1) : to.split("@")[0];
+        const dirRes = env.DIRECTORY_SERVICE
+          ? await env.DIRECTORY_SERVICE.fetch(new Request("https://directory/resolve", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }) }))
+          : await fetch(`${env.DIRECTORY_URL}/resolve`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }) });
+        if (dirRes.ok) {
+          const dirData = (await dirRes.json()) as { routes?: { destination: string }[] };
+          if (dirData.routes?.[0]?.destination) resolvedTo = dirData.routes[0].destination;
+        }
+      }
+
       const res = await env.LIGHTHOUSE_SERVICE.fetch(
         new Request("https://lighthouse/send/propose", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ from: sender, to, amount, description }),
+          body: JSON.stringify({ from: sender, to: resolvedTo, amount, description }),
         }),
       );
       const data = (await res.json()) as Record<string, unknown>;

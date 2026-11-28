@@ -22,6 +22,9 @@ export interface SendResult {
   userOpHash: Hex;
   txHash?: string;
   confirmed: boolean;
+  /** True when the UserOp was submitted but the receipt poll timed out.
+   *  The tx is likely still pending — callers MUST NOT retry. */
+  pending?: boolean;
 }
 
 /** Result of a batch send */

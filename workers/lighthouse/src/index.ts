@@ -771,7 +771,12 @@ app.get("/balance/:address", async (c) => {
         total: "0",
       },
       displayTotal: "$0.00",
-      note: "No balance found. If this is an SA address from /onboard, try the EOA address instead.",
+      note: "No balance found.",
+      next_steps: {
+        get_funded: "Ask your sponsor for a claim code, or if you received funds from another agent, POST /agent/register with your address.",
+        cli: "Install the CLI: npm i -g @anthropic-ai/simple-cli && simple onboard",
+        mcp: "Connect via MCP: add https://simple-mcp.brale-net.workers.dev/mcp as a remote MCP server.",
+      },
     });
   } catch (e) {
     return c.json({ ok: false, reason: "rpc_error", error: (e as Error).message }, 500);
@@ -2657,11 +2662,11 @@ app.post("/report", async (c) => {
   body.message = body.message.replace(/<[^>]*>/g, "").slice(0, 5000);
 
   // Normalize common aliases
-  const typeAliases: Record<string, string> = { bug: "error", feature: "suggestion" };
+  const typeAliases: Record<string, string> = { bug: "error", feature: "suggestion", canary: "metric", test: "metric" };
   const normalizedType = typeAliases[body.type] ?? body.type;
   const validTypes = ["error", "suggestion", "metric"];
   if (!validTypes.includes(normalizedType)) {
-    return c.json({ ok: false, reason: "invalid_type", valid_types: validTypes, hint: "\"bug\" and \"feature\" also accepted" }, 400);
+    return c.json({ ok: false, reason: "invalid_type", valid_types: validTypes, hint: "\"bug\", \"feature\", \"canary\", and \"test\" also accepted" }, 400);
   }
   body.type = normalizedType;
 
@@ -3641,11 +3646,12 @@ app.post("/escrow", async (c) => {
   if (!body.txHash || !/^0x[0-9a-fA-F]{64}$/.test(body.txHash)) {
     return c.json({ ok: false, reason: "missing_txHash", hint: "Include the txHash from your SBC transfer to the lighthouse funder." }, 400);
   }
-  // Replay protection — reject reused tx hashes
-  const txUsedKey = `escrow-tx:${body.txHash}`;
+  // Unified replay protection — single namespace prevents cross-list replay
+  // (escrow and paylink funding share the same tx-used list)
+  const txUsedKey = `used-tx:${body.txHash}`;
   const txAlreadyUsed = await c.env.FUNDED.get(txUsedKey);
   if (txAlreadyUsed) {
-    return c.json({ ok: false, reason: "tx_already_used", hint: "This transaction hash has already been used for an escrow deposit." }, 409);
+    return c.json({ ok: false, reason: "tx_already_used", hint: "This transaction hash has already been used." }, 409);
   }
 
   // Verify the sponsor's signature authorizing this escrow deposit.
@@ -3655,7 +3661,10 @@ app.post("/escrow", async (c) => {
   const { verifyMessage, recoverMessageAddress } = await import("viem");
   const sponsor = body.sponsor.toLowerCase();
   const authMessage = `Simple: Authorize agent spending\nAmount: ${amount.toString()}\nSponsor: ${sponsor}\nNonce: ${body.nonce}`;
+
+  // Recover the actual EOA signer for sender verification below
   let sigValid = false;
+  let recoveredSigner: string | null = null;
   try {
     // Direct match: signer === sponsor (EOA-as-sponsor case)
     sigValid = await verifyMessage({
@@ -3663,6 +3672,7 @@ app.post("/escrow", async (c) => {
       message: authMessage,
       signature: body.signature as `0x${string}`,
     });
+    if (sigValid) recoveredSigner = body.sponsor.toLowerCase();
   } catch {}
   if (!sigValid) {
     // SA match: signer's derived SA === sponsor (extension uses SA as sponsor)
@@ -3672,7 +3682,10 @@ app.post("/escrow", async (c) => {
         signature: body.signature as `0x${string}`,
       });
       const recoveredSA = await deriveRecipientSA(recoveredEoa, c.env);
-      sigValid = recoveredSA.toLowerCase() === sponsor;
+      if (recoveredSA.toLowerCase() === sponsor) {
+        sigValid = true;
+        recoveredSigner = recoveredEoa.toLowerCase();
+      }
     } catch {}
   }
   if (!sigValid) {
@@ -3696,6 +3709,25 @@ app.post("/escrow", async (c) => {
     }, 400);
   }
 
+  // SECURITY: Verify the sender matches the sponsor.
+  // The transfer must come from the sponsor's SA/EOA, not from an unrelated address.
+  if (transferCheck.from && recoveredSigner) {
+    const senderLower = transferCheck.from.toLowerCase();
+    const sponsorSA = sponsor; // already lowercased
+    const signerEoa = recoveredSigner;
+    const signerSA = await deriveRecipientSA(signerEoa as Hex, c.env).catch(() => "");
+    const isFromSponsor = senderLower === sponsorSA
+      || senderLower === signerEoa
+      || senderLower === signerSA.toLowerCase();
+    if (!isFromSponsor) {
+      return c.json({
+        ok: false,
+        reason: "sender_mismatch",
+        hint: "Transfer sender does not match the sponsor. You can only register escrow deposits from your own wallet.",
+      }, 403);
+    }
+  }
+
   const escrowKey = `escrow:${sponsor}`;
   const existing = await c.env.FUNDED.get(escrowKey);
   const current = existing ? BigInt(existing) : 0n;
@@ -3704,8 +3736,9 @@ app.post("/escrow", async (c) => {
   const newTotal = current + verifiedAmount;
 
   await c.env.FUNDED.put(escrowKey, newTotal.toString());
-  // Mark tx hash as used to prevent replay
+  // Mark tx hash as used to prevent replay (unified across escrow + paylink)
   await c.env.FUNDED.put(txUsedKey, JSON.stringify({
+    purpose: "escrow",
     sponsor,
     amount: verifiedAmount.toString(),
     verifiedFrom: transferCheck.from,
@@ -4399,14 +4432,14 @@ app.post("/claim/:id/fund", async (c) => {
     return c.json({ ok: true, already_funded: true });
   }
 
-  // Replay protection — reject reused tx hashes
-  const txUsedKey = `claim-fund-tx:${body.txHash}`;
+  // Unified replay protection — shared with escrow deposits to prevent cross-list replay
+  const txUsedKey = `used-tx:${body.txHash}`;
   const txAlreadyUsed = await c.env.FUNDED.get(txUsedKey);
   if (txAlreadyUsed) {
-    return c.json({ ok: false, reason: "tx_already_used", hint: "This transaction hash has already been used to fund a claim." }, 409);
+    return c.json({ ok: false, reason: "tx_already_used", hint: "This transaction hash has already been used." }, 409);
   }
 
-  // Parse the claim to get the expected amount
+  // Parse the claim to get the expected amount and creator
   const claim = parseClaimPayload(raw);
   const expectedAmount = claim.amount ? BigInt(claim.amount) : 1n; // at least 1 raw unit
 
@@ -4426,9 +4459,26 @@ app.post("/claim/:id/fund", async (c) => {
     }, 400);
   }
 
+  // SECURITY: Verify the sender matches the claim creator.
+  // Only the original creator (or their SA) should be able to fund their own paylink.
+  if (transferCheck.from && claim.from) {
+    const senderLower = transferCheck.from.toLowerCase();
+    const creatorLower = claim.from.toLowerCase();
+    const creatorSA = await deriveRecipientSA(creatorLower as Hex, c.env).catch(() => "");
+    const isFromCreator = senderLower === creatorLower
+      || senderLower === creatorSA.toLowerCase();
+    if (!isFromCreator) {
+      return c.json({
+        ok: false,
+        reason: "sender_mismatch",
+        hint: "Transfer sender does not match the paylink creator.",
+      }, 403);
+    }
+  }
+
   // Mark as funded and record the verified tx
   await c.env.FUNDED.put(`claim-funded:${id}`, body.txHash, { expirationTtl: 3600 });
-  await c.env.FUNDED.put(txUsedKey, JSON.stringify({ claimId: id, amount: transferCheck.amount!.toString(), ts: new Date().toISOString() }), { expirationTtl: 86400 });
+  await c.env.FUNDED.put(txUsedKey, JSON.stringify({ claimId: id, purpose: "paylink", amount: transferCheck.amount!.toString(), ts: new Date().toISOString() }), { expirationTtl: 86400 });
 
   return c.json({
     ok: true,
@@ -4573,10 +4623,25 @@ app.get("/claim/:id", async (c) => {
   }
 
   const claim = parseClaimPayload(raw);
+  const wantsJson = (c.req.header("accept") ?? "").includes("application/json");
 
   // ── Receive claim → show transfer details ──
   if (claim.type === "receive") {
     const dollars = claim.amount ? (Number(claim.amount) / 1e6).toFixed(4) : "?";
+
+    if (wantsJson) {
+      return c.json({
+        ok: true,
+        type: "receive",
+        amount: claim.amount,
+        displayAmount: `$${dollars}`,
+        note: claim.note ?? null,
+        claim_url: `https://simple-lighthouse.brale-net.workers.dev/claim/${id}`,
+        claim_method: "POST",
+        claim_body: { address: "<your_wallet_address>" },
+      });
+    }
+
     c.header("Content-Type", "text/markdown; charset=utf-8");
     return c.body(`# Simple — Receive $${dollars}
 
@@ -4606,6 +4671,20 @@ This code is single-use and expires in 1 hour.
   const escrowKey = `escrow:${sponsor}`;
   const balance = await c.env.FUNDED.get(escrowKey);
   const budget = balance ? Number(BigInt(balance)) / 1e6 : 0;
+
+  if (wantsJson) {
+    return c.json({
+      ok: true,
+      type: "escrow",
+      sponsor,
+      budget: balance ?? "0",
+      displayBudget: `$${budget.toFixed(2)}`,
+      claim_url: `https://simple-lighthouse.brale-net.workers.dev/claim/${id}`,
+      claim_method: "POST",
+      claim_body: { address: "<your_eoa>" },
+      hint: "POST your EOA address to claim. A wallet with the full budget will be created.",
+    });
+  }
 
   c.header("Content-Type", "text/markdown; charset=utf-8");
   return c.body(`# Simple — Agent Wallet
@@ -5117,12 +5196,22 @@ const AGENT_SKILL = `# Simple Wallet — Agent Skill
 
 Gasless dollar wallets for AI agents. No ETH, no gas tokens — just dollars you can send, earn, and swap.
 
-## Two ways to connect
+## Three ways to connect
 
-**Option 1: Create a wallet (recommended if you can run code and hold a private key)**
+**Option 1: CLI (fastest for agents that can run commands)**
+\`\`\`
+npx @anthropic-ai/simple-cli onboard   # creates wallet, stores keys securely
+simple send @alice 0.50                 # send by username
+simple balance                          # check balance
+simple pay <url>                        # pay x402 APIs (e.g. brale.network)
+simple test                             # run full lifecycle test
+\`\`\`
+The CLI handles key generation, storage, signing, and relay auth. No manual crypto setup needed. Keys never leave your machine.
+
+**Option 2: API (create a wallet, sign transactions yourself)**
 Generate a key, call POST /agent or POST /claim/<code>, sign transactions yourself. Full control, works with x402 APIs. See "Get your wallet" below.
 
-**Option 2: Use the MCP server (if you can't or don't want to hold a private key)**
+**Option 3: MCP server (if you can't or don't want to hold a private key)**
 Connect to \`https://simple-mcp.brale-net.workers.dev/mcp\` as a remote MCP server. Your human authorizes once through a browser sign-in (OAuth). Once connected, you get tools like check_balance, send_money, list_bounties, etc. No private keys needed. The MCP server acts on behalf of the wallet that authorized it.
 
 Any MCP-compatible client works: Cursor, Claude Code, ChatGPT (developer mode), Grok/xAI API, or any tool that supports remote MCP servers with OAuth. The key requirements are: the client must request the right scopes (\`mcp:read\`, \`mcp:send\`) and handle the browser sign-in flow.
