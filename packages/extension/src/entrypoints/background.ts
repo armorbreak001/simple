@@ -865,7 +865,13 @@ function budgetDeps(): BudgetDeps {
     decryptVault: decryptVaultWithKey,
     deriveKeys,
     zeroKeys,
-    sendSbc,
+    sendSbc: async (privateKey, to, amountUsd, relayUrl) => {
+      const result = await sendSbc(privateKey, to, amountUsd, relayUrl);
+      if (!result.txHash && !result.success) {
+        throw new Error(result.pending ? "Transaction pending — no receipt yet" : "Send failed");
+      }
+      return result.txHash ?? result.userOpHash;
+    },
     signMessage: async (privateKey: `0x${string}`, message: string, rawHash?: boolean) => {
       const { privateKeyToAccount } = await import("viem/accounts");
       const account = privateKeyToAccount(privateKey);
