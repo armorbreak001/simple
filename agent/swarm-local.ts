@@ -28,7 +28,7 @@ import {
 import { writeFileSync, mkdirSync } from "node:fs";
 
 const RADIUS_RPC = "https://rpc.radiustech.xyz";
-const RELAY_URL = "https://simple-relay.brale-net.workers.dev/rpc/radius";
+const RELAY_URL = "https://simple-relay.b-907.workers.dev/rpc/radius";
 const LIGHTHOUSE_URL = "http://localhost:8787";
 const BRALE_API = "https://brale.network/api";
 const SBC = "0x33ad9e4BD16B69B5BFdED37D8B5D9fF9aba014Fb" as const;

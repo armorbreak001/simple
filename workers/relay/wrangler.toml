@@ -1,7 +1,7 @@
 name = "simple-relay"
 main = "src/index.ts"
 compatibility_date = "2026-11-24"
-# account_id from CLOUDFLARE_ACCOUNT_ID env var (not committed to repo)
+account_id = "90767927c36d981d6a41d3e17140dd55"
 
 # Secrets (set via `wrangler secret put`):
 #   SBC_API_KEY  — the AA paymaster/bundler API key

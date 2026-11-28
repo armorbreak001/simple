@@ -25,8 +25,8 @@ import {
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 
 const RADIUS_RPC = "https://rpc.radiustech.xyz";
-const RELAY_URL = "https://simple-relay.brale-net.workers.dev/rpc/radius";
-const LIGHTHOUSE_URL = "https://simple-lighthouse.brale-net.workers.dev";
+const RELAY_URL = "https://simple-relay.b-907.workers.dev/rpc/radius";
+const LIGHTHOUSE_URL = "https://simple-lighthouse.b-907.workers.dev";
 const SBC = "0x33ad9e4BD16B69B5BFdED37D8B5D9fF9aba014Fb" as const;
 const ENTRY_POINT = "0xfA15FF1e8e3a66737fb161e4f9Fa8935daD7B04F" as const;
 const FACTORY = "0x7d8fB3E53d345601a02C3214e314f28668510b03" as const;

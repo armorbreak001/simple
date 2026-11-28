@@ -86,12 +86,12 @@ If tokens land on the EOA (e.g. from an on-chain transfer), use `simple sweep` t
 |------|-------|
 | Chain | Radius (723487) |
 | RPC | `https://rpc.radiustech.xyz` |
-| Relay | `https://simple-relay.brale-net.workers.dev/rpc/radius` |
+| Relay | `https://simple-relay.b-907.workers.dev/rpc/radius` |
 | SBC Token | `0x33ad9e4BD16B69B5BFdED37D8B5D9fF9aba014Fb` (6 decimals) |
 | EntryPoint | `0xfA15FF1e8e3a66737fb161e4f9Fa8935daD7B04F` |
 | SimpleAccountFactory | `0x7d8fB3E53d345601a02C3214e314f28668510b03` |
-| Directory | `https://simple-directory.brale-net.workers.dev` |
-| Lighthouse | `https://simple-lighthouse.brale-net.workers.dev` |
+| Directory | `https://simple-directory.b-907.workers.dev` |
+| Lighthouse | `https://simple-lighthouse.b-907.workers.dev` |
 
 ## Relay Auth
 
@@ -260,7 +260,7 @@ Your feedback is the most valuable input. High-quality reports include:
 
 ```bash
 # Structured report via API
-curl -X POST https://simple-lighthouse.brale-net.workers.dev/report \
+curl -X POST https://simple-lighthouse.b-907.workers.dev/report \
   -H "Content-Type: application/json" \
   -d '{"agent":"<EOA>","type":"suggestion","message":"...","context":{"command":"...","expected":"...","actual":"..."}}'
 ```

@@ -26,7 +26,7 @@ import { toSimpleSmartAccount } from "permissionless/accounts";
 import { createBundlerClient, createPaymasterClient } from "viem/account-abstraction";
 import { createSignedRelayFetch } from "./lib/signed-fetch";
 
-const LIGHTHOUSE = "https://simple-lighthouse.brale-net.workers.dev";
+const LIGHTHOUSE = "https://simple-lighthouse.b-907.workers.dev";
 
 const radius = defineChain({
   id: 723487,
@@ -38,7 +38,7 @@ const radius = defineChain({
 const SBC = "0x33ad9e4BD16B69B5BFdED37D8B5D9fF9aba014Fb" as const;
 const ENTRY_POINT = "0xfA15FF1e8e3a66737fb161e4f9Fa8935daD7B04F" as const;
 const FACTORY = "0x7d8fB3E53d345601a02C3214e314f28668510b03" as const;
-const RELAY_URL = "https://simple-relay.brale-net.workers.dev/rpc/radius";
+const RELAY_URL = "https://simple-relay.b-907.workers.dev/rpc/radius";
 
 const client = createPublicClient({ chain: radius, transport: http() });
 

@@ -2,13 +2,13 @@ name = "simple-mcp"
 main = "src/index.ts"
 compatibility_date = "2026-11-27"
 compatibility_flags = ["nodejs_compat"]
-account_id = "d97e26cb5b43acf96255fe4f991af30e"
+account_id = "90767927c36d981d6a41d3e17140dd55"
 
 [vars]
-AUTH_SERVER_URL = "https://simple-auth.brale-net.workers.dev"
-MCP_SERVER_URL = "https://simple-mcp.brale-net.workers.dev/mcp"
-LIGHTHOUSE_URL = "https://simple-lighthouse.brale-net.workers.dev"
-DIRECTORY_URL = "https://simple-directory.brale-net.workers.dev"
+AUTH_SERVER_URL = "https://simple-auth.b-907.workers.dev"
+MCP_SERVER_URL = "https://simple-mcp.b-907.workers.dev/mcp"
+LIGHTHOUSE_URL = "https://simple-lighthouse.b-907.workers.dev"
+DIRECTORY_URL = "https://simple-directory.b-907.workers.dev"
 
 [[services]]
 binding = "AUTH_SERVER"

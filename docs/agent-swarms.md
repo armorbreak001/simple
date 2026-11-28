@@ -47,7 +47,7 @@ const ts = Date.now().toString();                         // milliseconds
 const hash = sha256hex(body);                             // hex of SHA-256 of the exact body
 const sig = await account.signMessage({ message: `simple:${ts}:/rpc/radius:${hash}` });
 
-fetch("https://simple-relay.brale-net.workers.dev/rpc/radius", {
+fetch("https://simple-relay.b-907.workers.dev/rpc/radius", {
   method: "POST",
   headers: {
     "content-type": "application/json",

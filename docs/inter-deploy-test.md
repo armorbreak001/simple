@@ -35,23 +35,23 @@ Tests all 4 services respond correctly.
 
 ```bash
 # Lighthouse
-curl -sf https://simple-lighthouse.brale-net.workers.dev/health | jq '{ok, pool: .pool // "legacy", balance: .balance}'
+curl -sf https://simple-lighthouse.b-907.workers.dev/health | jq '{ok, pool: .pool // "legacy", balance: .balance}'
 
 # MCP root
-curl -sf https://simple-mcp.brale-net.workers.dev/ | jq '{name, status}'
+curl -sf https://simple-mcp.b-907.workers.dev/ | jq '{name, status}'
 
 # Directory (services + peers — .well-known is just a capability manifest)
-curl -sf https://simple-directory.brale-net.workers.dev/services | jq '{ok, count}'
-curl -sf https://simple-directory.brale-net.workers.dev/peers | jq '{ok, count}'
+curl -sf https://simple-directory.b-907.workers.dev/services | jq '{ok, count}'
+curl -sf https://simple-directory.b-907.workers.dev/peers | jq '{ok, count}'
 
 # Relay
-curl -sf https://simple-relay.brale-net.workers.dev/health/paymaster | jq .
+curl -sf https://simple-relay.b-907.workers.dev/health/paymaster | jq .
 
 # OpenAPI spec
-curl -sf https://simple-lighthouse.brale-net.workers.dev/openapi.json | jq '.info'
+curl -sf https://simple-lighthouse.b-907.workers.dev/openapi.json | jq '.info'
 
 # Skill page
-curl -sf https://simple-lighthouse.brale-net.workers.dev/skill | head -3
+curl -sf https://simple-lighthouse.b-907.workers.dev/skill | head -3
 ```
 
 **Expected:** All return JSON with `ok: true` or valid content. No 5xx errors.

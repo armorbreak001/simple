@@ -75,9 +75,9 @@ You will interact with the Simple Lighthouse API. All transactions are gasless â
 |------|-------|
 | Chain | Radius (723487) |
 | RPC | `https://rpc.radiustech.xyz` |
-| Relay | `https://simple-relay.brale-net.workers.dev/rpc/radius` |
-| Lighthouse | `https://simple-lighthouse.brale-net.workers.dev` |
-| Directory | `https://simple-directory.brale-net.workers.dev` |
+| Relay | `https://simple-relay.b-907.workers.dev/rpc/radius` |
+| Lighthouse | `https://simple-lighthouse.b-907.workers.dev` |
+| Directory | `https://simple-directory.b-907.workers.dev` |
 | SBC Token | `0x33ad9e4BD16B69B5BFdED37D8B5D9fF9aba014Fb` (6 decimals) |
 | EntryPoint | `0xfA15FF1e8e3a66737fb161e4f9Fa8935daD7B04F` |
 | Factory | `0x7d8fB3E53d345601a02C3214e314f28668510b03` |
@@ -104,7 +104,7 @@ Execute each step below in order. After each step, report what happened (success
 
 Fetch the full agent skill document:
 ```
-GET https://simple-lighthouse.brale-net.workers.dev/skill
+GET https://simple-lighthouse.b-907.workers.dev/skill
 ```
 Read through it. This is your operating manual.
 
@@ -112,7 +112,7 @@ Read through it. This is your operating manual.
 
 Generate a key locally and register:
 ```
-POST https://simple-lighthouse.brale-net.workers.dev/agent
+POST https://simple-lighthouse.b-907.workers.dev/agent
 {"address": "<your_eoa>"}
 ```
 
@@ -127,7 +127,7 @@ If `/agent` fails (rate-limited or depleted), try the manual path:
 ### Step 3: Check Balance
 
 ```
-GET https://simple-lighthouse.brale-net.workers.dev/balance/<your_eoa>
+GET https://simple-lighthouse.b-907.workers.dev/balance/<your_eoa>
 ```
 
 Confirm your SA has a non-zero balance. Record the display amount.
@@ -137,11 +137,11 @@ Confirm your SA has a non-zero balance. Record the display amount.
 Run these in parallel or sequence:
 
 ```
-GET https://simple-lighthouse.brale-net.workers.dev/bounties
-GET https://simple-lighthouse.brale-net.workers.dev/health
-GET https://simple-directory.brale-net.workers.dev/peers
-GET https://simple-directory.brale-net.workers.dev/services
-GET https://simple-lighthouse.brale-net.workers.dev/openapi.json
+GET https://simple-lighthouse.b-907.workers.dev/bounties
+GET https://simple-lighthouse.b-907.workers.dev/health
+GET https://simple-directory.b-907.workers.dev/peers
+GET https://simple-directory.b-907.workers.dev/services
+GET https://simple-lighthouse.b-907.workers.dev/openapi.json
 ```
 
 Record what you find: how many bounties, peers, services.
@@ -155,7 +155,7 @@ Use the `@simple/agent` SDK's `sendSbc()` function which signs and submits throu
 
 #### Option B: Propose Flow (lighthouse managed)
 ```
-POST https://simple-lighthouse.brale-net.workers.dev/send/propose
+POST https://simple-lighthouse.b-907.workers.dev/send/propose
 {
   "from": "<your_eoa>",
   "to": "0x63f7A6D3Ae4f9Fe7769e8b306EE7b795A815D3C1",
@@ -166,7 +166,7 @@ POST https://simple-lighthouse.brale-net.workers.dev/send/propose
 
 If `mode: "grant"`, sign the `userOpHash` and execute:
 ```
-POST https://simple-lighthouse.brale-net.workers.dev/send/execute
+POST https://simple-lighthouse.b-907.workers.dev/send/execute
 {"sessionId":"<from propose>","signature":"<your signature>"}
 ```
 
@@ -189,7 +189,7 @@ The SDK tries dynamic gas estimation via `eth_estimateUserOperationGas` first, f
 
 Pick a bounty from the list you fetched in Step 4. Claim it:
 ```
-POST https://simple-lighthouse.brale-net.workers.dev/bounties/claim
+POST https://simple-lighthouse.b-907.workers.dev/bounties/claim
 {
   "agent": "<your_eoa>",
   "bounty_id": "<pick one>",
@@ -204,7 +204,7 @@ POST https://simple-lighthouse.brale-net.workers.dev/bounties/claim
 
 If your EOA has balance, sweep it back:
 ```
-POST https://simple-lighthouse.brale-net.workers.dev/consolidate/prepare
+POST https://simple-lighthouse.b-907.workers.dev/consolidate/prepare
 {"from":"<your_eoa>"}
 ```
 Sign the typedData, then `/consolidate/execute`, then `/consolidate/submit`.
@@ -215,7 +215,7 @@ If the lighthouse sweep fails with a paymaster error, the SDK's `sweepEoaToSa()`
 
 If you need more funds, request a budget:
 ```
-POST https://simple-lighthouse.brale-net.workers.dev/budget/request
+POST https://simple-lighthouse.b-907.workers.dev/budget/request
 {"agent":"<your_eoa>","amount":"10.00","purpose":"Why you need this","durationHours":24}
 ```
 Returns `{ requestId, approveUrl }`. Share the URL with a sponsor.
@@ -224,7 +224,7 @@ Returns `{ requestId, approveUrl }`. Share the URL with a sponsor.
 
 Submit a structured report on what happened:
 ```
-POST https://simple-lighthouse.brale-net.workers.dev/report
+POST https://simple-lighthouse.b-907.workers.dev/report
 {
   "agent": "<your_eoa>",
   "type": "metric",
@@ -261,7 +261,7 @@ Print a results table:
 
 If you're using the MCP server instead of direct API calls, connect to:
 ```
-https://simple-mcp.brale-net.workers.dev/mcp
+https://simple-mcp.b-907.workers.dev/mcp
 ```
 
 Available tools: `check_balance`, `send_money`, `list_bounties`, `claim_bounty`, `report_feedback`, `get_agent_info`, `register_agent`, `fund_agents`

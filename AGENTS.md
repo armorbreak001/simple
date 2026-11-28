@@ -28,10 +28,10 @@ workers/
 | SBC Token | `0x33ad9e4BD16B69B5BFdED37D8B5D9fF9aba014Fb` |
 | EntryPoint | `0xfA15FF1e8e3a66737fb161e4f9Fa8935daD7B04F` |
 | Factory | `0x7d8fB3E53d345601a02C3214e314f28668510b03` |
-| Lighthouse | `https://simple-lighthouse.brale-net.workers.dev` |
-| MCP | `https://simple-mcp.brale-net.workers.dev` |
-| Directory | `https://simple-directory.brale-net.workers.dev` |
-| Relay | `https://simple-relay.brale-net.workers.dev/rpc/radius` |
+| Lighthouse | `https://simple-lighthouse.b-907.workers.dev` |
+| MCP | `https://simple-mcp.b-907.workers.dev` |
+| Directory | `https://simple-directory.b-907.workers.dev` |
+| Relay | `https://simple-relay.b-907.workers.dev/rpc/radius` |
 
 ## Wallet Model
 

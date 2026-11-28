@@ -30,8 +30,8 @@ export interface AuthProps {
 const SCOPES = ["mcp:read", "mcp:send", "mcp:admin", "offline_access"];
 
 const authorizationServer = new OAuthAuthorizationServer<Env>({
-  issuer: "https://simple-auth.brale-net.workers.dev",
-  resources: ["https://simple-mcp.brale-net.workers.dev/mcp"],
+  issuer: "https://simple-auth.b-907.workers.dev",
+  resources: ["https://simple-mcp.b-907.workers.dev/mcp"],
   scopesSupported: SCOPES,
   clientIdMetadataDocumentEnabled: true,
   clientRegistrationEndpoint: "/oauth/register",

@@ -40,9 +40,9 @@ vi.mock("./keychain.js", () => {
 vi.mock("@simple/agent", () => ({
   CHAIN_ID: 723487,
   RADIUS_RPC: "https://rpc.radiustech.xyz",
-  RELAY_URL: "https://simple-relay.brale-net.workers.dev/rpc/radius",
-  LIGHTHOUSE_URL: "https://simple-lighthouse.brale-net.workers.dev",
-  DIRECTORY_URL: "https://simple-directory.brale-net.workers.dev",
+  RELAY_URL: "https://simple-relay.b-907.workers.dev/rpc/radius",
+  LIGHTHOUSE_URL: "https://simple-lighthouse.b-907.workers.dev",
+  DIRECTORY_URL: "https://simple-directory.b-907.workers.dev",
   SBC: "0x33ad9e4BD16B69B5BFdED37D8B5D9fF9aba014Fb",
   ENTRY_POINT: "0xfA15FF1e8e3a66737fb161e4f9Fa8935daD7B04F",
   FACTORY: "0x7d8fB3E53d345601a02C3214e314f28668510b03",
@@ -63,12 +63,12 @@ function makeCreds(): AgentCredentials {
     eoa: "0xABCD1234ABCD1234ABCD1234ABCD1234ABCD1234" as `0x${string}`,
     smartAccount: "0x5678DEAD5678DEAD5678DEAD5678DEAD5678DEAD" as `0x${string}`,
     chain: { id: 723487, rpc: "https://rpc.radiustech.xyz" },
-    relay: "https://simple-relay.brale-net.workers.dev/rpc/radius",
+    relay: "https://simple-relay.b-907.workers.dev/rpc/radius",
     sbc: "0x33ad9e4BD16B69B5BFdED37D8B5D9fF9aba014Fb" as `0x${string}`,
     entryPoint: "0xfA15FF1e8e3a66737fb161e4f9Fa8935daD7B04F" as `0x${string}`,
     factory: "0x7d8fB3E53d345601a02C3214e314f28668510b03" as `0x${string}`,
-    directory: "https://simple-directory.brale-net.workers.dev",
-    lighthouse: "https://simple-lighthouse.brale-net.workers.dev",
+    directory: "https://simple-directory.b-907.workers.dev",
+    lighthouse: "https://simple-lighthouse.b-907.workers.dev",
   };
 }
 

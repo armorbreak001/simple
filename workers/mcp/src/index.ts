@@ -57,8 +57,8 @@ function createServerFactory(
 
 const oauthServer = new OAuthResourceServer<Env, AuthProps>({
   resourceMetadata: {
-    resource: "https://simple-mcp.brale-net.workers.dev/mcp",
-    authorization_servers: ["https://simple-auth.brale-net.workers.dev"],
+    resource: "https://simple-mcp.b-907.workers.dev/mcp",
+    authorization_servers: ["https://simple-auth.b-907.workers.dev"],
   },
   requiredScopes: ["mcp:read", "mcp:send", "mcp:admin"],
   validateToken: (env) => env.AUTH_SERVER.validateToken,
@@ -104,8 +104,8 @@ export default {
         version: "0.9.0",
         status: "ok",
         mcp_endpoint: "/mcp",
-        auth: "https://simple-auth.brale-net.workers.dev",
-        docs: "https://simple-lighthouse.brale-net.workers.dev/skill",
+        auth: "https://simple-auth.b-907.workers.dev",
+        docs: "https://simple-lighthouse.b-907.workers.dev/skill",
         capabilities: ["mcp:read", "mcp:send", "mcp:admin"],
       }), {
         headers: { "Content-Type": "application/json" },

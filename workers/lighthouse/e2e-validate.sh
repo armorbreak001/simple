@@ -5,7 +5,7 @@
 
 set -euo pipefail
 
-BASE="${1:-https://simple-lighthouse.brale-net.workers.dev}"
+BASE="${1:-https://simple-lighthouse.b-907.workers.dev}"
 PASS=0
 FAIL=0
 

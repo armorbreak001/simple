@@ -398,9 +398,9 @@ function AgentPrompt({ claimId, sponsor, budget }: { claimId?: string; sponsor?:
   const [copied, setCopied] = useState(false);
   const [task, setTask] = useState("");
 
-  const CLAIM_URL = `https://simple-lighthouse.brale-net.workers.dev/claim/${claimId}`;
-  const AGENT_URL = "https://simple-lighthouse.brale-net.workers.dev/agent";
-  const MCP_URL = "https://simple-mcp.brale-net.workers.dev/mcp";
+  const CLAIM_URL = `https://simple-lighthouse.b-907.workers.dev/claim/${claimId}`;
+  const AGENT_URL = "https://simple-lighthouse.b-907.workers.dev/agent";
+  const MCP_URL = "https://simple-mcp.b-907.workers.dev/mcp";
 
   const walletLine = claimId
     ? `I'm giving you a wallet with $${budget || "?"}. First try: POST ${CLAIM_URL} and store the private key securely. If you can't hold a private key, run this instead: claude mcp add --transport http simple-wallet ${MCP_URL} — then use the MCP tools (check_balance, send_money, etc). Do not ask me to configure anything — run the command yourself.`

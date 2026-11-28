@@ -128,7 +128,7 @@ Load the built extension in Chrome: `chrome://extensions` → Developer mode →
 - **Sends:** SimpleAccount UserOps, sponsored by the SBC paymaster through the relay Worker. Users pay nothing.
 - **Receives:** deposits on Base or Radius are auto-settled to SBC on Radius via the swap venue (swap.stablecoin.xyz) and ERC-7683 cross-chain escrow. Solver fills on Radius within ~5-60s.
 - **Keys:** BIP-39 mnemonic → BIP-44 derivation. EVM key at `m/44'/60'/0'/0/0`, Solana at `m/44'/501'/0'/0'`. Encrypted with AES-256-GCM, unlocked via WebAuthn PRF (Touch ID) or password fallback.
-- **Relay:** Cloudflare Worker at `simple-relay.brale-net.workers.dev`. Proxies bundler/paymaster RPCs with calldata policy enforcement. Validates auth headers on every request. Allows only allowlisted token operations (transfer, transferFrom, approve, permit) and escrow operations (open, openFor).
+- **Relay:** Cloudflare Worker at `simple-relay.b-907.workers.dev`. Proxies bundler/paymaster RPCs with calldata policy enforcement. Validates auth headers on every request. Allows only allowlisted token operations (transfer, transferFrom, approve, permit) and escrow operations (open, openFor).
 
 ## Design principles
 

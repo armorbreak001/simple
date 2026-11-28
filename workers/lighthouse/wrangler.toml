@@ -1,7 +1,7 @@
 name = "simple-lighthouse"
 main = "src/index.ts"
 compatibility_date = "2026-11-24"
-account_id = "d97e26cb5b43acf96255fe4f991af30e"
+account_id = "90767927c36d981d6a41d3e17140dd55"
 
 # Secrets (set via `wrangler secret put`):
 #   LIGHTHOUSE_KEY — hex-encoded secp256k1 private key for the funder EOA
@@ -13,17 +13,15 @@ bindings = [
 
 [[migrations]]
 tag = "v1"
-new_classes = ["ClaimLock"]
+new_sqlite_classes = ["ClaimLock"]
 
 [[kv_namespaces]]
 binding = "FUNDED"
-id = "ad50afaa5c1b46d38ca99f45dcff07d7"
-preview_id = "lighthouse-funded-preview"
+id = "b499010673764e4f98401e2f94282eff"
 
 [[kv_namespaces]]
 binding = "REPORTS"
-id = "68763b2897934eb18bb0af72c6071585"
-preview_id = "lighthouse-reports-preview"
+id = "54a60840af1246d3851273ecb0c38c17"
 
 [[services]]
 binding = "RELAY_SERVICE"
@@ -31,6 +29,6 @@ service = "simple-relay"
 
 [vars]
 RADIUS_RPC = "https://rpc.radiustech.xyz"
-RELAY_URL = "https://simple-relay.brale-net.workers.dev/rpc/radius"
+RELAY_URL = "https://simple-relay.b-907.workers.dev/rpc/radius"
 # DRIP_AMOUNT in SBC micro-units (6 decimals). Default: 110000 = $0.11. Set to 10000 = $0.01 for testing.
 DRIP_AMOUNT = "10000"

@@ -392,7 +392,7 @@ Claude tested every endpoint and found 8 bugs, all fixed:
 
 ### Proven on mainnet
 - $1.00 USDC settled Base → Radius (tx `0x045dff26...` on Radius). Escrow opened, solver filled in ~30s.
-- Relay deployed with expanded policy: `simple-relay.brale-net.workers.dev`
+- Relay deployed with expanded policy: `simple-relay.b-907.workers.dev`
 
 ### Fixed
 - Permit domain mismatch for SBC on Base — was using USDC's domain `("USD Coin"/"2")`, now correctly uses `("Stable Coin"/"1")`.

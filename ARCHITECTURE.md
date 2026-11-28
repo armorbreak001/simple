@@ -98,7 +98,7 @@ Shared logic. No browser APIs, no Chrome dependencies. Pure TypeScript.
 
 ### Relay Worker — `workers/relay/`
 
-Cloudflare Worker at `simple-relay.brale-net.workers.dev`.
+Cloudflare Worker at `simple-relay.b-907.workers.dev`.
 
 Proxies bundler + paymaster RPCs. Keeps API keys server-side. Enforces calldata policy.
 
@@ -115,7 +115,7 @@ Proxies bundler + paymaster RPCs. Keeps API keys server-side. Enforces calldata 
 
 ### Lighthouse Worker — `workers/lighthouse/`
 
-Cloudflare Worker at `simple-lighthouse.brale-net.workers.dev`.
+Cloudflare Worker at `simple-lighthouse.b-907.workers.dev`.
 
 Funds wallets, manages escrow, provides agent-facing API, and processes feedback.
 
@@ -159,7 +159,7 @@ Funds wallets, manages escrow, provides agent-facing API, and processes feedback
 
 ### Directory Worker — `workers/directory/`
 
-Cloudflare Worker at `simple-directory.brale-net.workers.dev`.
+Cloudflare Worker at `simple-directory.b-907.workers.dev`.
 
 Human-readable usernames for wallet addresses.
 
@@ -323,9 +323,9 @@ User taps "Close & Reclaim":
 
 | Service | URL | What |
 |---------|-----|------|
-| Relay | `simple-relay.brale-net.workers.dev` | Bundler/paymaster proxy |
-| Lighthouse | `simple-lighthouse.brale-net.workers.dev` | Wallet funding + agent escrow |
-| Directory | `simple-directory.brale-net.workers.dev` | @username resolution |
+| Relay | `simple-relay.b-907.workers.dev` | Bundler/paymaster proxy |
+| Lighthouse | `simple-lighthouse.b-907.workers.dev` | Wallet funding + agent escrow |
+| Directory | `simple-directory.b-907.workers.dev` | @username resolution |
 | Swap venue | `swap.stablecoin.xyz` | Cross-chain settlement |
 | Paymaster API | `api.aa.stablecoin.xyz` | AA sponsorship (Brale-operated) |
 | Activity API | `brale.network/api/wallet/{chain}/{address}` | Transaction history |

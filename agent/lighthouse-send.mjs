@@ -5,7 +5,7 @@
 import { privateKeyToAccount } from "viem/accounts";
 import { getUserOperationHash } from "viem/account-abstraction";
 
-const LIGHTHOUSE = "https://simple-lighthouse.brale-net.workers.dev";
+const LIGHTHOUSE = "https://simple-lighthouse.b-907.workers.dev";
 
 const privateKey = process.argv[2];
 const to = process.argv[3];

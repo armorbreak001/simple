@@ -51,7 +51,7 @@ import {
 } from "../lib/budget-handlers";
 
 // The relay Worker URL — proxies to the AA paymaster/bundler, keeps API keys server-side.
-const RELAY_URL = "https://simple-relay.brale-net.workers.dev";
+const RELAY_URL = "https://simple-relay.b-907.workers.dev";
 const RELAY_URL_RADIUS = `${RELAY_URL}/rpc/radius`;
 
 const AUTO_LOCK_MS = 5 * 60 * 1000; // 5 minutes
@@ -814,8 +814,8 @@ async function tryAutoSettle() {
 
 // ── Username registration ──
 
-const SIMPLE_DIRECTORY_URL = "https://simple-directory.brale-net.workers.dev";
-const LIGHTHOUSE_URL = "https://simple-lighthouse.brale-net.workers.dev";
+const SIMPLE_DIRECTORY_URL = "https://simple-directory.b-907.workers.dev";
+const LIGHTHOUSE_URL = "https://simple-lighthouse.b-907.workers.dev";
 
 /** Sign a message with the unlocked wallet key (EIP-191 personal_sign, internal use) */
 async function signMessageInternal(message: string): Promise<string> {
