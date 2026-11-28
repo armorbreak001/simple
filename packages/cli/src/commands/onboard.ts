@@ -1,33 +1,30 @@
 /**
- * simple onboard [--sponsor 0x...]
+ * simple onboard [--sponsor 0x...] [--json]
  *
  * Generate a local wallet and request funding.
  * The key is always generated locally — never server-generated.
- * If a wallet already exists, reuse it.
  */
 import { parseArgs } from "node:util";
 import { generateWallet, LIGHTHOUSE_URL } from "@simple/agent";
-import { resolveStore, saveCredentials, loadCredentials, walletExists } from "../store.js";
+import { resolveStore, saveCredentials, walletExists } from "../store.js";
+import { succeed } from "../output.js";
 
 export async function onboard(args: string[]): Promise<void> {
   const { values } = parseArgs({
     args,
-    options: {
-      store: { type: "string" },
-      sponsor: { type: "string" },
-    },
+    options: { store: { type: "string" }, sponsor: { type: "string" }, json: { type: "boolean" } },
     allowPositionals: true,
     strict: false,
   });
-
+  const json = !!values.json;
   const store = (values.store as string | undefined) ?? resolveStore(args);
   const sponsor = values.sponsor as string | undefined;
-
-  console.log("🤖 Simple Wallet — Onboard\n");
 
   // Check for existing wallet
   const existing = walletExists(store);
   if (existing) {
+    succeed(json, { existing: true, eoa: existing.eoa, smartAccount: existing.smartAccount, store });
+    console.log("🤖 Simple Wallet — Onboard\n");
     console.log("✅ Existing wallet found");
     console.log(`   EOA: ${existing.eoa}`);
     console.log(`   SA:  ${existing.smartAccount}`);
@@ -36,43 +33,48 @@ export async function onboard(args: string[]): Promise<void> {
     return;
   }
 
-  // Always generate key locally
-  console.log("🔑 Generating wallet locally...");
+  if (!json) console.log("🤖 Simple Wallet — Onboard\n");
+  if (!json) console.log("🔑 Generating wallet locally...");
   const creds = await generateWallet();
   saveCredentials(store, creds);
 
-  console.log(`   EOA: ${creds.eoa}`);
-  console.log(`   SA:  ${creds.smartAccount}`);
+  if (!json) {
+    console.log(`   EOA: ${creds.eoa}`);
+    console.log(`   SA:  ${creds.smartAccount}`);
+  }
 
   // Register with lighthouse (sends address, never the key)
-  console.log(`\n📡 Registering and requesting funding...`);
+  if (!json) console.log(`\n📡 Registering and requesting funding...`);
+  let funded: string | undefined;
+  let fundError: string | undefined;
   try {
-    const url = sponsor
-      ? `${LIGHTHOUSE_URL}/agent?sponsor=${sponsor}`
-      : `${LIGHTHOUSE_URL}/agent`;
-
+    const url = sponsor ? `${LIGHTHOUSE_URL}/agent?sponsor=${sponsor}` : `${LIGHTHOUSE_URL}/agent`;
     const res = await fetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ address: creds.eoa }),
     });
-    const body = (await res.json()) as {
-      ok: boolean;
-      funded?: string;
-      reason?: string;
-    };
+    const body = (await res.json()) as { ok: boolean; funded?: string; reason?: string };
 
     if (body.ok) {
-      const amt = body.funded ? `$${(Number(body.funded) / 1e6).toFixed(2)}` : "";
-      console.log(`✅ Registered and funded${amt ? ` (${amt})` : ""}`);
+      funded = body.funded;
+      if (!json) {
+        const amt = body.funded ? `$${(Number(body.funded) / 1e6).toFixed(2)}` : "";
+        console.log(`✅ Registered and funded${amt ? ` (${amt})` : ""}`);
+      }
     } else if (body.reason === "already_funded") {
-      console.log("ℹ️  Already funded");
+      funded = "already_funded";
+      if (!json) console.log("ℹ️  Already funded");
     } else {
-      console.log(`⚠️  ${body.reason ?? "funding failed"}`);
+      fundError = body.reason ?? "funding failed";
+      if (!json) console.log(`⚠️  ${fundError}`);
     }
   } catch (e) {
-    console.log(`⚠️  Registration/funding unavailable: ${(e as Error).message?.slice(0, 60)}`);
+    fundError = (e as Error).message?.slice(0, 60);
+    if (!json) console.log(`⚠️  Registration/funding unavailable: ${fundError}`);
   }
+
+  succeed(json, { existing: false, eoa: creds.eoa, smartAccount: creds.smartAccount, store, funded, fundError });
 
   console.log(`\n   Store: ${store}`);
   console.log(`🔑 Private key stored locally (never sent to any server).`);

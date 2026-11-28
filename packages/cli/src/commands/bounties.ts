@@ -1,70 +1,62 @@
 /**
- * simple bounties          — list available bounties
- * simple bounties claim <id> — claim a bounty
+ * simple bounties [--json]
+ * simple bounties claim <id> [--json]
  */
+import { parseArgs } from "node:util";
 import { LIGHTHOUSE_URL } from "@simple/agent";
 import { resolveStore, loadCredentials } from "../store.js";
+import { fail, succeed } from "../output.js";
 
 export async function bounties(args: string[]): Promise<void> {
-  const store = resolveStore(args);
+  const { values, positionals } = parseArgs({
+    args,
+    options: { store: { type: "string" }, json: { type: "boolean" } },
+    allowPositionals: true,
+    strict: false,
+  });
+  const json = !!values.json;
+  const store = (values.store as string | undefined) ?? resolveStore(args);
 
   // List bounties
   const res = await fetch(`${LIGHTHOUSE_URL}/bounties`);
   const body = (await res.json()) as {
     bounties: { id: string; description: string; reward: string; status: string }[];
   };
-
   const list = body.bounties ?? [];
 
-  // Check if claiming
-  if (args[0] === "claim") {
-    const bountyId = args[1];
-    if (!bountyId) {
-      console.error("Usage: simple bounties claim <bounty_id>");
-      process.exit(1);
-    }
+  // Claim mode
+  if (positionals[0] === "claim") {
+    const bountyId = positionals[1];
+    if (!bountyId) fail(json, "Usage: simple bounties claim <bounty_id>");
 
-    const creds = loadCredentials(store)!;
-    if (!creds) {
-      console.error("No wallet found. Run 'simple onboard' first.");
-      process.exit(1);
-    }
+    const creds = loadCredentials(store);
+    if (!creds) fail(json, "No wallet found. Run 'simple onboard' first.");
 
-    console.log(`🎯 Claiming bounty: ${bountyId}`);
+    if (!json) console.log(`🎯 Claiming bounty: ${bountyId}`);
     const claimRes = await fetch(`${LIGHTHOUSE_URL}/bounties/claim`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        agent: creds.eoa,
+        agent: creds!.eoa,
         bounty_id: bountyId,
-        proof: {
-          description: `Claimed via Simple CLI`,
-          source: "cli",
-          timestamp: new Date().toISOString(),
-        },
+        proof: { description: "Claimed via Simple CLI", source: "cli", timestamp: new Date().toISOString() },
       }),
     });
 
-    const claim = (await claimRes.json()) as {
-      ok: boolean;
-      reward?: string;
-      txHash?: string;
-      reason?: string;
-    };
+    const claim = (await claimRes.json()) as { ok: boolean; reward?: string; txHash?: string; reason?: string };
+    if (!claim.ok) fail(json, claim.reason ?? "claim failed");
 
-    if (claim.ok) {
-      const reward = claim.reward
-        ? `$${(Number(claim.reward) / 1e6).toFixed(4)}`
-        : "";
-      console.log(`✅ Claimed${reward ? ` — earned ${reward}` : ""}`);
-      if (claim.txHash) console.log(`   Tx: ${claim.txHash}`);
-    } else {
-      console.error(`❌ ${claim.reason ?? "claim failed"}`);
-    }
+    succeed(json, { bountyId, reward: claim.reward, txHash: claim.txHash });
+
+    const reward = claim.reward ? `$${(Number(claim.reward) / 1e6).toFixed(4)}` : "";
+    console.log(`✅ Claimed${reward ? ` — earned ${reward}` : ""}`);
+    if (claim.txHash) console.log(`   Tx: ${claim.txHash}`);
     return;
   }
 
   // List mode
+  succeed(json, { count: list.length, bounties: list });
+
   console.log(`🎯 Bounties (${list.length})\n`);
   if (list.length === 0) {
     console.log("   No bounties available right now.");

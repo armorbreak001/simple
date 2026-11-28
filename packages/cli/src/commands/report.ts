@@ -1,32 +1,29 @@
 /**
- * simple report <message>
- * simple report --type suggestion <message>
+ * simple report <message> [--type error|suggestion|metric] [--json]
  */
+import { parseArgs } from "node:util";
 import { LIGHTHOUSE_URL } from "@simple/agent";
 import { resolveStore, loadCredentials } from "../store.js";
+import { fail, succeed } from "../output.js";
 
 export async function report(args: string[]): Promise<void> {
-  const store = resolveStore(args);
+  const { values, positionals } = parseArgs({
+    args,
+    options: {
+      store: { type: "string" },
+      type: { type: "string" },
+      json: { type: "boolean" },
+    },
+    allowPositionals: true,
+    strict: false,
+  });
+  const json = !!values.json;
+  const store = (values.store as string | undefined) ?? resolveStore(args);
   const creds = loadCredentials(store);
+  const type = (values.type as string | undefined) ?? "suggestion";
 
-  let type = "suggestion";
-  const typeIdx = args.indexOf("--type");
-  if (typeIdx >= 0 && args[typeIdx + 1]) {
-    type = args[typeIdx + 1];
-  }
-
-  // Collect message from remaining positional args
-  const skip = new Set<number>();
-  const storeIdx = args.indexOf("--store");
-  if (storeIdx >= 0) { skip.add(storeIdx); skip.add(storeIdx + 1); }
-  if (typeIdx >= 0) { skip.add(typeIdx); skip.add(typeIdx + 1); }
-
-  const message = args.filter((_, i) => !skip.has(i) && !args[i].startsWith("--")).join(" ");
-
-  if (!message) {
-    console.error("Usage: simple report <message> [--type error|suggestion|metric]");
-    process.exit(1);
-  }
+  const message = positionals.join(" ");
+  if (!message) fail(json, "Usage: simple report <message> [--type error|suggestion|metric]");
 
   const res = await fetch(`${LIGHTHOUSE_URL}/report`, {
     method: "POST",
@@ -40,9 +37,8 @@ export async function report(args: string[]): Promise<void> {
   });
 
   const body = (await res.json()) as { ok: boolean; id?: string };
-  if (body.ok) {
-    console.log(`✅ Report submitted (${type}): ${body.id ?? "sent"}`);
-  } else {
-    console.error("❌ Report failed");
-  }
+  if (!body.ok) fail(json, "Report failed");
+
+  succeed(json, { id: body.id, type, message });
+  console.log(`✅ Report submitted (${type}): ${body.id ?? "sent"}`);
 }

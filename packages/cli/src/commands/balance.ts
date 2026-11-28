@@ -1,18 +1,22 @@
 /**
- * simple balance
- *
- * Check SA + EOA balance via the lighthouse.
+ * simple balance [--json]
  */
+import { parseArgs } from "node:util";
 import { LIGHTHOUSE_URL } from "@simple/agent";
 import { resolveStore, loadCredentials } from "../store.js";
+import { fail, succeed } from "../output.js";
 
 export async function balance(args: string[]): Promise<void> {
-  const store = resolveStore(args);
+  const { values } = parseArgs({
+    args,
+    options: { store: { type: "string" }, json: { type: "boolean" } },
+    allowPositionals: true,
+    strict: false,
+  });
+  const json = !!values.json;
+  const store = (values.store as string | undefined) ?? resolveStore(args);
   const creds = loadCredentials(store);
-  if (!creds) {
-    console.error("No wallet found. Run 'simple onboard' first.");
-    process.exit(1);
-  }
+  if (!creds) fail(json, "No wallet found. Run 'simple onboard' first.");
 
   const res = await fetch(`${LIGHTHOUSE_URL}/balance/${creds!.eoa}`);
   const body = (await res.json()) as {
@@ -22,13 +26,19 @@ export async function balance(args: string[]): Promise<void> {
     hint?: string;
   };
 
-  if (body.ok) {
-    const sa = body.balances?.sa ? `$${(Number(body.balances.sa) / 1e6).toFixed(4)}` : "—";
-    const eoa = body.balances?.eoa ? `$${(Number(body.balances.eoa) / 1e6).toFixed(4)}` : "—";
-    console.log(`💰 Balance: ${body.displayTotal}`);
-    console.log(`   SA:  ${sa}`);
-    console.log(`   EOA: ${eoa}`);
-  } else {
-    console.log(`⚠️  ${body.hint ?? "Balance check failed"}`);
-  }
+  if (!body.ok) fail(json, body.hint ?? "Balance check failed");
+
+  const sa = body.balances?.sa ? Number(body.balances.sa) : 0;
+  const eoa = body.balances?.eoa ? Number(body.balances.eoa) : 0;
+
+  succeed(json, {
+    displayTotal: body.displayTotal,
+    sa: { raw: sa, display: `$${(sa / 1e6).toFixed(4)}` },
+    eoa: { raw: eoa, display: `$${(eoa / 1e6).toFixed(4)}` },
+  });
+
+  // Human output
+  console.log(`💰 Balance: ${body.displayTotal}`);
+  console.log(`   SA:  $${(sa / 1e6).toFixed(4)}`);
+  console.log(`   EOA: $${(eoa / 1e6).toFixed(4)}`);
 }

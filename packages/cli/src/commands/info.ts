@@ -1,24 +1,43 @@
 /**
- * simple info
- *
- * Show wallet addresses and store location. Never shows private keys.
+ * simple info [--json]
  */
+import { parseArgs } from "node:util";
 import { CHAIN_ID, LIGHTHOUSE_URL, RELAY_URL, DIRECTORY_URL, SBC, ENTRY_POINT, FACTORY } from "@simple/agent";
 import { resolveStore, walletExists } from "../store.js";
+import { succeed } from "../output.js";
 
 export async function info(args: string[]): Promise<void> {
-  const store = resolveStore(args);
+  const { values } = parseArgs({
+    args,
+    options: { store: { type: "string" }, json: { type: "boolean" } },
+    allowPositionals: true,
+    strict: false,
+  });
+  const json = !!values.json;
+  const store = (values.store as string | undefined) ?? resolveStore(args);
   const existing = walletExists(store);
 
-  console.log("ℹ️  Simple Wallet Info\n");
+  const data = {
+    wallet: existing ? { eoa: existing.eoa, smartAccount: existing.smartAccount } : null,
+    store,
+    chain: { id: CHAIN_ID, name: "Radius" },
+    lighthouse: LIGHTHOUSE_URL,
+    relay: RELAY_URL,
+    directory: DIRECTORY_URL,
+    sbc: SBC,
+    entryPoint: ENTRY_POINT,
+    factory: FACTORY,
+  };
 
+  succeed(json, data);
+
+  console.log("ℹ️  Simple Wallet Info\n");
   if (existing) {
-    console.log(`   EOA:          ${existing.eoa}`);
+    console.log(`   EOA:           ${existing.eoa}`);
     console.log(`   Smart Account: ${existing.smartAccount}`);
   } else {
     console.log("   No wallet found. Run 'simple onboard' first.");
   }
-
   console.log(`\n   Store:        ${store}`);
   console.log(`   Chain:        Radius (${CHAIN_ID})`);
   console.log(`   Lighthouse:   ${LIGHTHOUSE_URL}`);

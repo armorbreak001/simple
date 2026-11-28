@@ -3,6 +3,9 @@
  *
  * Uses viem + permissionless internally. Callers just provide
  * credentials and destination(s).
+ *
+ * sendBatch builds ONE executeBatch UserOp with all transfers,
+ * rather than one UserOp per recipient.
  */
 import {
   createPublicClient,
@@ -106,39 +109,98 @@ export async function sendSbc(
 }
 
 /**
- * Send SBC to multiple recipients sequentially.
+ * Gas per ERC-20 transfer call within an executeBatch.
+ * ~120k base + ~110k per call. Capped at a reasonable limit.
+ */
+function batchGasCeilings(callCount: number) {
+  return {
+    preVerificationGas: BigInt(25_000 + 5_000 * callCount),
+    verificationGasLimit: 240_000n,
+    callGasLimit: BigInt(120_000 + 110_000 * callCount),
+    paymasterVerificationGasLimit: 60_000n,
+    paymasterPostOpGasLimit: 30_000n,
+  };
+}
+
+/**
+ * Send SBC to multiple recipients in ONE executeBatch UserOp.
  *
- * Each recipient gets its own UserOp. For true batching (single UserOp
- * with executeBatch), use the lighthouse POST /fund/batch/self endpoint.
+ * All transfers are bundled into a single UserOp using the SimpleAccount's
+ * executeBatch function. This is cheaper and faster than sequential sends.
+ *
+ * @param creds - Agent wallet credentials
+ * @param recipients - Array of {to, amount} pairs
  */
 export async function sendBatch(
   creds: AgentCredentials,
   recipients: { to: Hex; amount: bigint }[],
 ): Promise<BatchSendResult> {
-  const results: BatchSendResult["results"] = [];
-  let succeeded = 0;
-  let failed = 0;
+  if (recipients.length === 0) {
+    return { results: [], succeeded: 0, failed: 0 };
+  }
 
-  for (const r of recipients) {
+  // Single recipient — just use sendSbc
+  if (recipients.length === 1) {
     try {
-      const res = await sendSbc(creds, r.to, r.amount);
-      results.push({
-        to: r.to,
-        ok: res.confirmed,
-        userOpHash: res.userOpHash,
-        txHash: res.txHash,
-      });
-      if (res.confirmed) succeeded++;
-      else failed++;
+      const res = await sendSbc(creds, recipients[0].to, recipients[0].amount);
+      return {
+        results: [{ to: recipients[0].to, ok: res.confirmed, userOpHash: res.userOpHash, txHash: res.txHash }],
+        succeeded: res.confirmed ? 1 : 0,
+        failed: res.confirmed ? 0 : 1,
+      };
     } catch (e) {
-      results.push({
-        to: r.to,
-        ok: false,
-        error: (e as Error).message,
-      });
-      failed++;
+      return {
+        results: [{ to: recipients[0].to, ok: false, error: (e as Error).message }],
+        succeeded: 0,
+        failed: 1,
+      };
     }
   }
 
-  return { results, succeeded, failed };
+  // Multiple recipients — build one executeBatch UserOp
+  const { bundler, signedFetch } = await makeBundler(creds);
+
+  const calls = recipients.map((r) => ({
+    to: SBC as Hex,
+    data: encodeFunctionData({
+      abi: erc20Abi,
+      functionName: "transfer",
+      args: [r.to, r.amount],
+    }),
+    value: 0n,
+  }));
+
+  try {
+    const userOpHash = await bundler.sendUserOperation({
+      calls,
+      ...batchGasCeilings(recipients.length),
+    });
+
+    const receipt = await waitForReceipt(signedFetch, creds.relay, userOpHash);
+
+    // All transfers in one UserOp succeed or fail together
+    const results = recipients.map((r) => ({
+      to: r.to,
+      ok: receipt.success,
+      userOpHash: userOpHash as Hex,
+      txHash: receipt.txHash,
+    }));
+
+    return {
+      results,
+      succeeded: receipt.success ? recipients.length : 0,
+      failed: receipt.success ? 0 : recipients.length,
+    };
+  } catch (e) {
+    // If the batch UserOp fails, all recipients fail
+    return {
+      results: recipients.map((r) => ({
+        to: r.to,
+        ok: false,
+        error: (e as Error).message,
+      })),
+      succeeded: 0,
+      failed: recipients.length,
+    };
+  }
 }

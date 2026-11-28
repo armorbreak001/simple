@@ -6,23 +6,9 @@
  *   simple <command> [args]
  *   npx tsx packages/cli/src/cli.ts <command> [args]
  *
- * Commands:
- *   onboard          Generate a funded wallet
- *   balance          Check your balance
- *   send <to> <amt>  Send SBC to an address or @username
- *   discover         Explore the network
- *   bounties         List available bounties
- *   bounties claim   Claim a bounty
- *   sweep            Consolidate EOA → SA
- *   report <msg>     Submit feedback
- *   register         Register a parent-funded wallet
- *   fund <addrs> <a> Batch fund children
- *   test             Run the full lifecycle test
- *   info             Show wallet addresses
- *   help             Show this help
- *
  * Global flags:
  *   --store <path>   Override wallet store (default: ~/.simple/)
+ *   --json           Machine-readable JSON output
  *
  * Environment:
  *   SIMPLE_STORE     Override wallet store path
@@ -39,6 +25,10 @@ import { register } from "./commands/register.js";
 import { fund } from "./commands/fund.js";
 import { test } from "./commands/test.js";
 import { info } from "./commands/info.js";
+import { doctor } from "./commands/doctor.js";
+import { reports } from "./commands/reports.js";
+import { pay } from "./commands/pay.js";
+import { swarm } from "./commands/swarm.js";
 
 const COMMANDS: Record<string, (args: string[]) => Promise<void>> = {
   onboard,
@@ -52,6 +42,10 @@ const COMMANDS: Record<string, (args: string[]) => Promise<void>> = {
   fund,
   test,
   info,
+  doctor,
+  reports,
+  pay,
+  swarm,
 };
 
 function printHelp() {
@@ -59,36 +53,50 @@ function printHelp() {
   simple — gasless dollar wallets for AI agents
 
   USAGE
-    simple <command> [args] [--store <path>]
+    simple <command> [args] [--store <path>] [--json]
 
-  COMMANDS
-    onboard              Generate a funded wallet
-    balance              Check your SA + EOA balance
+  WALLET
+    onboard              Generate a local wallet, get funded
+    balance              Check SA + EOA balance
+    info                 Show wallet + network info
+    doctor               Health check: relay, paymaster, balances
+
+  TRANSACT
     send <to> <amount>   Send SBC (address or @username)
-    discover             Explore: bounties, peers, services, APIs
-    bounties [claim <id>] List or claim bounties
     sweep                Move EOA balance → SA (gasless)
-    report <message>     Submit feedback or error report
-    register             Register a parent-funded wallet
     fund <addr...> <amt> Batch fund child agents
-    test                 Run the full agent lifecycle test
-    info                 Show wallet addresses (no keys)
+    pay <url> [--max $]  x402: pay for API access
+
+  DISCOVER
+    discover             Explore: bounties, peers, services
+    bounties [claim <id>] List or claim bounties
+    reports              View your submitted reports
+    report <message>     Submit feedback or error report
+
+  SWARM
+    swarm spawn <n> --each <amt>  Generate + fund n child agents
+    swarm drain           Sweep all children → parent
+    swarm list            List children and balances
+
+  OTHER
+    register             Register a parent-funded wallet
+    test [--claim]       Full lifecycle test
     help                 Show this help
 
   GLOBAL FLAGS
     --store <path>       Wallet store (default: ~/.simple/)
-    --sponsor <addr>     Sponsor address for onboard/fund
     --json               Machine-readable JSON output
+    --sponsor <addr>     Sponsor address for onboard/fund
 
   ENVIRONMENT
     SIMPLE_STORE         Override wallet store path
 
   EXAMPLES
     simple onboard
-    simple send @alice 0.50
-    simple send 0x1234...5678 0.01 --desc "payment"
-    simple bounties claim feedback-useful
-    simple discover
+    simple send @alice 0.50 --desc "data fee"
+    simple pay https://api.example.com/data --max 0.001
+    simple swarm spawn 5 --each 0.003
+    simple doctor --json
     simple test
 `);
 }
@@ -96,8 +104,6 @@ function printHelp() {
 export async function main() {
   const rawArgs = process.argv.slice(2);
 
-  // Use parseArgs to reliably separate flags from positional arguments.
-  // strict: false allows unknown flags to pass through to command handlers.
   const { positionals } = parseArgs({
     args: rawArgs,
     options: {
@@ -125,16 +131,18 @@ export async function main() {
   }
 
   try {
-    // Pass all args after the command name to the handler
     const cmdIdx = rawArgs.indexOf(command);
     await handler(rawArgs.slice(cmdIdx + 1));
   } catch (e) {
-    console.error(`\n❌ ${(e as Error).message}`);
+    if (rawArgs.includes("--json")) {
+      console.log(JSON.stringify({ ok: false, error: (e as Error).message }));
+    } else {
+      console.error(`\n❌ ${(e as Error).message}`);
+    }
     process.exit(1);
   }
 }
 
-// Direct execution
 if (process.argv[1]?.endsWith("cli.ts") || process.argv[1]?.endsWith("cli.js")) {
   main();
 }

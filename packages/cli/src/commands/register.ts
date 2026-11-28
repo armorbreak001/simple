@@ -1,27 +1,33 @@
 /**
- * simple register [--address 0x...]
- *
- * Register a parent-funded wallet (no faucet drip).
+ * simple register [--address 0x...] [--json]
  */
+import { parseArgs } from "node:util";
 import { LIGHTHOUSE_URL } from "@simple/agent";
 import { resolveStore, loadCredentials } from "../store.js";
+import { fail, succeed } from "../output.js";
 
 export async function register(args: string[]): Promise<void> {
-  const store = resolveStore(args);
-
-  const addrIdx = args.indexOf("--address");
-  let address = addrIdx >= 0 ? args[addrIdx + 1] : undefined;
+  const { values } = parseArgs({
+    args,
+    options: {
+      store: { type: "string" },
+      address: { type: "string" },
+      json: { type: "boolean" },
+    },
+    allowPositionals: true,
+    strict: false,
+  });
+  const json = !!values.json;
+  const store = (values.store as string | undefined) ?? resolveStore(args);
+  let address = values.address as string | undefined;
 
   if (!address) {
-    const creds = loadCredentials(store)!;
-    if (!creds) {
-      console.error("No wallet found. Use --address or run 'simple onboard' first.");
-      process.exit(1);
-    }
-    address = creds.eoa;
+    const creds = loadCredentials(store);
+    if (!creds) fail(json, "No wallet found. Use --address or run 'simple onboard' first.");
+    address = creds!.eoa;
   }
 
-  console.log(`📡 Registering ${address.slice(0, 10)}...`);
+  if (!json) console.log(`📡 Registering ${address.slice(0, 10)}...`);
 
   const res = await fetch(`${LIGHTHOUSE_URL}/agent/register`, {
     method: "POST",
@@ -36,14 +42,14 @@ export async function register(args: string[]): Promise<void> {
     reason?: string;
   };
 
-  if (body.ok) {
-    console.log(`✅ Registered`);
-    if (body.wallet) {
-      console.log(`   EOA: ${body.wallet.eoa}`);
-      console.log(`   SA:  ${body.wallet.smartAccount}`);
-    }
-    if (body.funded) console.log(`   Balance: ${body.funded}`);
-  } else {
-    console.error(`❌ ${body.reason ?? "registration failed"}`);
+  if (!body.ok) fail(json, body.reason ?? "registration failed");
+
+  succeed(json, { wallet: body.wallet, funded: body.funded });
+
+  console.log(`✅ Registered`);
+  if (body.wallet) {
+    console.log(`   EOA: ${body.wallet.eoa}`);
+    console.log(`   SA:  ${body.wallet.smartAccount}`);
   }
+  if (body.funded) console.log(`   Balance: ${body.funded}`);
 }
