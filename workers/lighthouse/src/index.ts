@@ -2587,6 +2587,10 @@ app.post("/report", async (c) => {
   const indexKey = `idx:${report.type}:${report.ts}:${id}`;
   await c.env.REPORTS.put(indexKey, id, { expirationTtl: 30 * 24 * 60 * 60 });
 
+  // Per-agent index (for GET /reports/mine — avoids full scan)
+  const agentIdx = `agent-idx:${report.agent.toLowerCase()}:${report.ts}:${id}`;
+  await c.env.REPORTS.put(agentIdx, id, { expirationTtl: 30 * 24 * 60 * 60 });
+
   return c.json({
     ok: true,
     id,
@@ -2693,22 +2697,35 @@ app.get("/reports/mine", async (c) => {
     return c.json({ ok: false, reason: "signature_verification_failed" }, 403);
   }
 
-  // Fetch all reports by this agent
+  // Fetch reports by this agent using per-agent index (fast path)
   const limit = Math.min(parseInt(c.req.query("limit") ?? "50", 10), 200);
   const agentLower = agent.toLowerCase();
 
-  // Scan reports — check agent field matches
-  const allKeys = await c.env.REPORTS.list({ prefix: "idx:", limit: 500 });
+  const agentKeys = await c.env.REPORTS.list({ prefix: `agent-idx:${agentLower}:`, limit });
   const myReports: Report[] = [];
-  for (const key of allKeys.keys) {
+  for (const key of agentKeys.keys) {
     const reportId = await c.env.REPORTS.get(key.name);
     if (reportId) {
       const data = await c.env.REPORTS.get(`report:${reportId}`);
       if (data) {
-        const report: Report = JSON.parse(data);
-        if (report.agent.toLowerCase() === agentLower) {
-          myReports.push(report);
-          if (myReports.length >= limit) break;
+        myReports.push(JSON.parse(data));
+      }
+    }
+  }
+
+  // Fallback: if agent index is empty (pre-index reports), scan the global index
+  if (myReports.length === 0 && agentKeys.keys.length === 0) {
+    const allKeys = await c.env.REPORTS.list({ prefix: "idx:", limit: 500 });
+    for (const key of allKeys.keys) {
+      const reportId = await c.env.REPORTS.get(key.name);
+      if (reportId) {
+        const data = await c.env.REPORTS.get(`report:${reportId}`);
+        if (data) {
+          const report: Report = JSON.parse(data);
+          if (report.agent.toLowerCase() === agentLower) {
+            myReports.push(report);
+            if (myReports.length >= limit) break;
+          }
         }
       }
     }
@@ -2738,17 +2755,32 @@ app.get("/reports/mine/:agent", async (c) => {
   const limit = Math.min(parseInt(c.req.query("limit") ?? "50", 10), 200);
   const agentLower = agent.toLowerCase();
 
-  const allKeys = await c.env.REPORTS.list({ prefix: "idx:", limit: 500 });
+  // Use per-agent index (fast path)
+  const agentKeys = await c.env.REPORTS.list({ prefix: `agent-idx:${agentLower}:`, limit });
   const myReports: Report[] = [];
-  for (const key of allKeys.keys) {
+  for (const key of agentKeys.keys) {
     const reportId = await c.env.REPORTS.get(key.name);
     if (reportId) {
       const data = await c.env.REPORTS.get(`report:${reportId}`);
       if (data) {
-        const report: Report = JSON.parse(data);
-        if (report.agent.toLowerCase() === agentLower) {
-          myReports.push(report);
-          if (myReports.length >= limit) break;
+        myReports.push(JSON.parse(data));
+      }
+    }
+  }
+
+  // Fallback for pre-index reports
+  if (myReports.length === 0 && agentKeys.keys.length === 0) {
+    const allKeys = await c.env.REPORTS.list({ prefix: "idx:", limit: 500 });
+    for (const key of allKeys.keys) {
+      const reportId = await c.env.REPORTS.get(key.name);
+      if (reportId) {
+        const data = await c.env.REPORTS.get(`report:${reportId}`);
+        if (data) {
+          const report: Report = JSON.parse(data);
+          if (report.agent.toLowerCase() === agentLower) {
+            myReports.push(report);
+            if (myReports.length >= limit) break;
+          }
         }
       }
     }
@@ -3110,6 +3142,10 @@ app.post("/bounties/claim", async (c) => {
   await c.env.REPORTS.put(`report:${id}`, JSON.stringify(report), { expirationTtl: 30 * 24 * 60 * 60 });
   const indexKey = `idx:suggestion:${report.ts}:${id}`;
   await c.env.REPORTS.put(indexKey, id, { expirationTtl: 30 * 24 * 60 * 60 });
+
+  // Per-agent index for fast /reports/mine lookups
+  const agentIdx = `agent-idx:${report.agent.toLowerCase()}:${report.ts}:${id}`;
+  await c.env.REPORTS.put(agentIdx, id, { expirationTtl: 30 * 24 * 60 * 60 });
 
   return c.json({
     ok: true,

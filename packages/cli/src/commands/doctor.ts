@@ -114,9 +114,10 @@ export async function doctor(args: string[]): Promise<void> {
   t0 = Date.now();
   try {
     const res = await fetch(`${LIGHTHOUSE_URL}/health`);
-    const h = (await res.json()) as { ok: boolean; balance: string; agents: number; paymaster?: string };
+    const h = (await res.json()) as { ok: boolean; balance: string; dripAmount?: string; funderSA?: string };
     const pool = `$${(Number(h.balance) / 1e6).toFixed(2)}`;
-    checks.push({ name: "Lighthouse", ok: h.ok, detail: `Pool: ${pool}, Agents: ${h.agents}`, ms: Date.now() - t0 });
+    const drip = h.dripAmount ? ` (drip: $${(Number(h.dripAmount) / 1e6).toFixed(4)})` : "";
+    checks.push({ name: "Lighthouse", ok: h.ok, detail: `Pool: ${pool}${drip}`, ms: Date.now() - t0 });
   } catch (e) {
     checks.push({ name: "Lighthouse", ok: false, detail: (e as Error).message.slice(0, 50), ms: Date.now() - t0 });
   }
