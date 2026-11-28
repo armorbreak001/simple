@@ -11,8 +11,29 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 const mockGetAddress = vi.fn();
 const mockGetBalance = vi.fn();
 const mockSendDrip = vi.fn();
+let mockReceiptAmount = 5_000_000n; // default; reset in beforeEach
 
 // We'll test using a lightweight approach: build a mock env and call the fetch handler
+// Mock SBC token address for receipt verification (must match lighthouse SBC_ADDRESS)
+const MOCK_SBC_ADDRESS = "0x33ad9e4bd16b69b5bfded37d8b5d9ff9aba014fb";
+const TRANSFER_TOPIC = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
+
+// Build a mock receipt with a valid SBC Transfer log
+function mockTransferReceipt(to: string, amount: bigint) {
+  return {
+    status: "success" as const,
+    logs: [{
+      address: MOCK_SBC_ADDRESS,
+      topics: [
+        TRANSFER_TOPIC,
+        `0x${"0".repeat(24)}${"ab".repeat(20)}`, // from (doesn't matter)
+        `0x${"0".repeat(24)}${to.slice(2).toLowerCase()}`, // to
+      ],
+      data: `0x${amount.toString(16).padStart(64, "0")}`,
+    }],
+  };
+}
+
 vi.mock("viem", () => ({
   createPublicClient: () => ({
     readContract: (args: { functionName: string }) => {
@@ -22,6 +43,11 @@ vi.mock("viem", () => ({
     },
     getGasPrice: () => Promise.resolve(1000000n),
     getCode: () => Promise.resolve("0x"),
+    // Mock getTransactionReceipt: returns a Transfer to the test funder SA.
+    // Amount defaults to $5 (5_000_000 raw) — matches the most common test escrow amount.
+    // Tests that need different amounts should use mockReceiptAmount.
+    getTransactionReceipt: () =>
+      mockGetAddress().then((sa: string) => mockTransferReceipt(sa, mockReceiptAmount)),
   }),
   defineChain: (cfg: Record<string, unknown>) => cfg,
   http: () => ({}),
@@ -88,7 +114,8 @@ describe("Lighthouse /fund", () => {
   const FUNDER_SA = "0x9999999999999999999999999999999999999999";
 
   beforeEach(async () => {
-    vi.clearAllMocks();
+    vi.resetAllMocks();
+    mockReceiptAmount = 5_000_000n;
     mockKV = createMockKV();
     mockGetAddress.mockResolvedValue(FUNDER_SA);
     mockGetBalance.mockResolvedValue(1000000n); // $1 balance
@@ -172,7 +199,8 @@ describe("Lighthouse /health", () => {
   let mockKV: ReturnType<typeof createMockKV>;
 
   beforeEach(async () => {
-    vi.clearAllMocks();
+    vi.resetAllMocks();
+    mockReceiptAmount = 5_000_000n;
     mockKV = createMockKV();
     mockGetAddress.mockResolvedValue("0x9999999999999999999999999999999999999999");
     mockGetBalance.mockResolvedValue(5000000n);
@@ -206,7 +234,8 @@ describe("Lighthouse /escrow", () => {
   const FUNDER_SA = "0x9999999999999999999999999999999999999999";
 
   beforeEach(async () => {
-    vi.clearAllMocks();
+    vi.resetAllMocks();
+    mockReceiptAmount = 5_000_000n;
     mockKV = createMockKV();
     mockGetAddress.mockResolvedValue(FUNDER_SA);
     mockGetBalance.mockResolvedValue(10_000_000n); // $10 balance
@@ -225,6 +254,8 @@ describe("Lighthouse /escrow", () => {
   }
 
   // Helper: make an escrow deposit with nonce + txHash (required since Stage 3)
+  // The mock receipt verifier returns `mockReceiptAmount` as the on-chain Transfer amount.
+  // We set it to match the claimed amount so the test expectations stay consistent.
   let escrowTxCounter = 0;
   async function makeEscrowDeposit(
     env: ReturnType<typeof makeEnv>,
@@ -232,6 +263,9 @@ describe("Lighthouse /escrow", () => {
     amount: string,
     opts?: { txHash?: string },
   ) {
+    // Set mock receipt to return the same amount as claimed
+    mockReceiptAmount = BigInt(amount);
+
     // Seed a nonce and unique tx hash
     const nonce = `test-nonce-${Date.now()}-${escrowTxCounter}`;
     const txHash = opts?.txHash ?? ("0x" + (escrowTxCounter++).toString(16).padStart(64, "0"));
@@ -413,7 +447,8 @@ describe("Lighthouse /report", () => {
   let reportsKV: ReturnType<typeof createMockKV>;
 
   beforeEach(async () => {
-    vi.clearAllMocks();
+    vi.resetAllMocks();
+    mockReceiptAmount = 5_000_000n;
     reportsKV = createMockKV();
     mockGetAddress.mockResolvedValue("0x9999999999999999999999999999999999999999");
     mockGetBalance.mockResolvedValue(5000000n);
@@ -1234,6 +1269,14 @@ describe("Lighthouse /report", () => {
     const agent = "0x1234567890abcdef1234567890abcdef12345678";
     const sponsor = "0xabcdefabcdefabcdefabcdefabcdefabcdefabcd";
 
+    // Seed escrow deposit so the sponsor has enough backing
+    // (Budget approval now requires escrow balance >= grant amount)
+    await (env.FUNDED as unknown as ReturnType<typeof createMockKV>).put(
+      `escrow:${sponsor.toLowerCase()}`, "20000000", // $20 — enough to cover $10 request
+    );
+    // Mock balanceOf to return enough SBC
+    mockGetBalance.mockResolvedValueOnce(20_000_000n);
+
     // Create request
     const createReq = new Request("http://localhost/budget/request", {
       method: "POST",
@@ -1251,13 +1294,14 @@ describe("Lighthouse /report", () => {
     });
     const res = await app.fetch(signReq, env as never);
     expect(res.status).toBe(200);
-    const body = await res.json() as { ok: boolean; grantCreated: boolean; sponsor: string };
+    const body = await res.json() as { ok: boolean; grantCreated: boolean; sponsor: string; escrowBacked: boolean };
     expect(body.ok).toBe(true);
     expect(body.grantCreated).toBe(true);
-    expect(body.sponsor).toBe(sponsor);
+    expect(body.escrowBacked).toBe(true);
+    expect(body.sponsor).toBe(sponsor.toLowerCase());
 
     // Verify grant exists in KV
-    const grantData = await env.FUNDED.get(`grant:${sponsor}:${agent}`);
+    const grantData = await env.FUNDED.get(`grant:${sponsor.toLowerCase()}:${agent}`);
     expect(grantData).toBeTruthy();
     const grant = JSON.parse(grantData!);
     expect(grant.maxAmount).toBe("10000000");
@@ -1293,6 +1337,12 @@ describe("Lighthouse /report", () => {
     const env = makeEnv();
     const agent = "0x1234567890abcdef1234567890abcdef12345678";
     const sponsor = "0xabcdefabcdefabcdefabcdefabcdefabcdefabcd";
+
+    // Seed escrow for the sponsor
+    await (env.FUNDED as unknown as ReturnType<typeof createMockKV>).put(
+      `escrow:${sponsor.toLowerCase()}`, "10000000",
+    );
+    mockGetBalance.mockResolvedValueOnce(10_000_000n);
 
     // Create request
     const createReq = new Request("http://localhost/budget/request", {
@@ -1482,7 +1532,8 @@ describe("Lighthouse /consolidate", () => {
   let mockKV: ReturnType<typeof createMockKV>;
 
   beforeEach(async () => {
-    vi.clearAllMocks();
+    vi.resetAllMocks();
+    mockReceiptAmount = 5_000_000n;
     mockKV = createMockKV();
     mockGetAddress.mockResolvedValue("0x9999999999999999999999999999999999999999");
     mockGetBalance.mockResolvedValue(10_000_000n);
@@ -1750,7 +1801,8 @@ describe("Route collision protection", () => {
   let mockKV: ReturnType<typeof createMockKV>;
 
   beforeEach(async () => {
-    vi.clearAllMocks();
+    vi.resetAllMocks();
+    mockReceiptAmount = 5_000_000n;
     mockKV = createMockKV();
     const mod = await import("./index");
     app = mod.default;

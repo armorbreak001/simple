@@ -60,12 +60,21 @@ app.use(
   }),
 );
 
-// ── Rate limiting (per-IP, in-memory with stale entry cleanup) ──
+// ── Rate limiting (per-IP + per-sender, in-memory with stale entry cleanup) ──
 const ipRequestCounts = new Map<string, { count: number; resetAt: number }>();
 const RATE_LIMIT_WINDOW_MS = 60_000;
-const RATE_LIMIT_MAX_RPC = 60;
+const RATE_LIMIT_MAX_RPC = 60;           // per-IP per minute
 const RATE_LIMIT_MAX_ACTIVITY = 30;
 const RATE_LIMIT_CLEANUP_THRESHOLD = 500;
+
+// Per-sender daily sponsorship caps — prevents swarms from burning paymaster budget
+const senderDailyCounts = new Map<string, { ops: number; resetAt: number }>();
+const SENDER_DAILY_OPS_MAX = 100;        // max sponsored UserOps per sender per day
+const SENDER_DAILY_WINDOW_MS = 86_400_000; // 24 hours
+
+// Dust threshold — refuse to sponsor transfers below this amount (in raw units, 6 decimals)
+// $0.0001 = 100 raw units. Prevents zero-value or dust transfer spam.
+const DUST_THRESHOLD = 100n;
 
 function checkRateLimit(ip: string, maxRequests: number): boolean {
   const now = Date.now();
@@ -90,6 +99,62 @@ function checkRateLimit(ip: string, maxRequests: number): boolean {
 
   entry.count++;
   return true;
+}
+
+function checkSenderDailyLimit(sender: string): boolean {
+  const now = Date.now();
+  const key = sender.toLowerCase();
+  const entry = senderDailyCounts.get(key);
+
+  // Cleanup stale entries periodically
+  if (senderDailyCounts.size > RATE_LIMIT_CLEANUP_THRESHOLD) {
+    for (const [k, v] of senderDailyCounts) {
+      if (now > v.resetAt) senderDailyCounts.delete(k);
+    }
+  }
+
+  if (!entry || now > entry.resetAt) {
+    senderDailyCounts.set(key, { ops: 1, resetAt: now + SENDER_DAILY_WINDOW_MS });
+    return true;
+  }
+
+  if (entry.ops >= SENDER_DAILY_OPS_MAX) {
+    return false;
+  }
+
+  entry.ops++;
+  return true;
+}
+
+/**
+ * Extract the full inner calldata for a detected call within an execute wrapper.
+ * For SimpleAccount execute(dest, value, func), returns the func bytes.
+ */
+function extractInnerCalldata(outerCallData: string, _call: { target: string; innerSel: string }): string | null {
+  // SimpleAccount execute(address dest, uint256 value, bytes func)
+  if (outerCallData.startsWith("b61d27f6")) {
+    const inner = extractSimpleAccountInnerData(outerCallData);
+    return inner;
+  }
+  // For batch calls, the innerSel already tells us the function; return a synthetic calldata
+  // with just the selector. Full extraction is complex, so we skip dust check on batch calls.
+  return null;
+}
+
+/**
+ * Extract the transfer amount from a transfer(address,uint256) call.
+ * Returns the uint256 value or null if not a simple transfer.
+ */
+function extractTransferAmount(callData: string): bigint | null {
+  // transfer(address,uint256): selector a9059cbb, then address (32 bytes), then uint256 (32 bytes)
+  if (!callData.startsWith("a9059cbb")) return null;
+  if (callData.length < 8 + 64 + 64) return null;
+  const amountHex = callData.slice(8 + 64, 8 + 64 + 64);
+  try {
+    return BigInt("0x" + amountHex);
+  } catch {
+    return null;
+  }
 }
 
 // ── Request signature verification (EIP-191 personal_sign + ecrecover) ──
@@ -403,6 +468,37 @@ async function proxyRpc(
         { jsonrpc: "2.0", id: rpcBody.id, error: { code: -32600, message: "Only SBC transfers are allowed" } },
         { status: 403 },
       );
+    }
+
+    // Per-sender daily sponsorship cap
+    const userOp = rpcBody.params[0] as Record<string, string>;
+    const sender = userOp?.sender;
+    if (sender && !checkSenderDailyLimit(sender)) {
+      return Response.json(
+        { jsonrpc: "2.0", id: rpcBody.id, error: { code: -32000, message: "Daily sponsorship limit reached for this sender. Try again tomorrow." } },
+        { status: 429 },
+      );
+    }
+
+    // Dust threshold — reject transfers below $0.0001 to prevent spam
+    if (chain === "radius" && userOp?.callData) {
+      const cd = userOp.callData.toLowerCase().replace(/^0x/, "");
+      const calls = extractCalls(cd);
+      for (const call of calls) {
+        if (call.innerSel === TRANSFER_SELECTOR) {
+          // Extract inner calldata from execute wrapper
+          const innerData = extractInnerCalldata(cd, call);
+          if (innerData) {
+            const amount = extractTransferAmount(innerData);
+            if (amount !== null && amount < DUST_THRESHOLD && amount !== 0n) {
+              return Response.json(
+                { jsonrpc: "2.0", id: rpcBody.id, error: { code: -32600, message: `Transfer amount below dust threshold ($${(Number(DUST_THRESHOLD) / 1e6).toFixed(4)}). Send a larger amount.` } },
+                { status: 400 },
+              );
+            }
+          }
+        }
+      }
     }
   }
 

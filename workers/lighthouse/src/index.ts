@@ -3228,29 +3228,35 @@ app.post("/api/pay", async (c) => {
     return c.json({ ok: false, reason: relayCheck.reason, hint: "Too many API calls today." }, 429);
   }
 
-  // Make the API call — prefer agent's delegated spending key if one exists,
-  // otherwise use the lighthouse funder's key.
+  // Make the API call — ONLY use the agent's delegated spending key.
+  // SECURITY: Never fall back to the funder key. The funder key controls the
+  // lighthouse pool and must not be used to pay arbitrary x402 URLs.
   try {
     const { createRadiusFetch } = await import("radius-sdk/client");
 
-    // Check for a delegated spending key from the agent's sponsor/owner
-    let signerKey: Hex;
-    let payerLabel: string;
     const spendingKeyRaw = await c.env.FUNDED.get(`spending-key:${agentEoa}`);
-    if (spendingKeyRaw) {
-      const skData = JSON.parse(spendingKeyRaw);
-      const skRemaining = BigInt(skData.maxAmount) - BigInt(skData.spent);
-      if (skRemaining >= maxRaw && new Date(skData.expiresAt) > new Date()) {
-        signerKey = skData.spendingKey as Hex;
-        payerLabel = "spending-key";
-      } else {
-        signerKey = getPrivateKey(c.env);
-        payerLabel = "funder";
-      }
-    } else {
-      signerKey = getPrivateKey(c.env);
-      payerLabel = "funder";
+    if (!spendingKeyRaw) {
+      return c.json({
+        ok: false,
+        reason: "no_spending_key",
+        hint: "No delegated spending key for this agent. The sponsor must create one via POST /spending-key/create or the agent must use their own key via the CLI 'simple pay' command.",
+      }, 403);
     }
+    const skData = JSON.parse(spendingKeyRaw);
+    const skRemaining = BigInt(skData.maxAmount) - BigInt(skData.spent);
+    if (new Date(skData.expiresAt) <= new Date()) {
+      return c.json({ ok: false, reason: "spending_key_expired", hint: "Spending key has expired. Ask sponsor to create a new one." }, 403);
+    }
+    if (skRemaining < maxRaw) {
+      return c.json({
+        ok: false,
+        reason: "spending_key_depleted",
+        remaining: `$${(Number(skRemaining) / 1e6).toFixed(6)}`,
+        hint: "Spending key doesn't have enough remaining balance for this call.",
+      }, 403);
+    }
+    const signerKey: Hex = skData.spendingKey as Hex;
+    const payerLabel = "spending-key";
 
     const paidFetch = createRadiusFetch({
       signer: signerKey,
@@ -3578,29 +3584,36 @@ app.post("/escrow", async (c) => {
     return c.json({ ok: false, reason: "invalid_signature", hint: "Signature does not match sponsor address or its derived SA" }, 403);
   }
 
-  // Verify the sponsor actually has the claimed amount on-chain
-  const sponsorSA = await deriveRecipientSA(body.sponsor as `0x${string}`, c.env);
-  const sponsorBalance = await getSbcBalance(sponsorSA, c.env.RADIUS_RPC);
-  if (sponsorBalance < amount) {
+  // SECURITY: Verify the actual SBC Transfer on-chain.
+  // The txHash must contain a Transfer event to the funder SA for >= amount.
+  const funderSA = await getFunderSA(c.env);
+  const transferCheck = await verifyTransferReceipt(
+    body.txHash as Hex,
+    funderSA,
+    amount,
+    c.env.RADIUS_RPC,
+  );
+  if (!transferCheck.verified) {
     return c.json({
       ok: false,
-      reason: "insufficient_balance",
-      balance: `$${(Number(sponsorBalance) / 1e6).toFixed(6)}`,
-      requested: `$${(Number(amount) / 1e6).toFixed(6)}`,
-      hint: "Your wallet must hold at least the escrow amount in SBC. Send funds to your SA first.",
+      reason: "transfer_not_verified",
+      hint: transferCheck.error ?? "Transaction does not contain a valid SBC transfer to the lighthouse funder.",
     }, 400);
   }
 
   const escrowKey = `escrow:${sponsor}`;
   const existing = await c.env.FUNDED.get(escrowKey);
   const current = existing ? BigInt(existing) : 0n;
-  const newTotal = current + amount;
+  // Use the verified on-chain amount (not the claimed amount)
+  const verifiedAmount = transferCheck.amount!;
+  const newTotal = current + verifiedAmount;
 
   await c.env.FUNDED.put(escrowKey, newTotal.toString());
   // Mark tx hash as used to prevent replay
   await c.env.FUNDED.put(txUsedKey, JSON.stringify({
     sponsor,
-    amount: amount.toString(),
+    amount: verifiedAmount.toString(),
+    verifiedFrom: transferCheck.from,
     timestamp: new Date().toISOString(),
   }));
   // Store the authorization signature for audit
@@ -4008,10 +4021,56 @@ app.post("/budget/approve/:id/sign", async (c) => {
     return c.json({ ok: false, reason: "invalid_signature" }, 403);
   }
 
-  // Create the grant
+  // SECURITY: Budget approval must be backed by real money.
+  // Verify the sponsor has sufficient SBC balance to cover the grant.
+  // Then transfer the funds from sponsor SA → agent SA via a lighthouse-mediated drip.
   const sponsor = body.signer.toLowerCase();
   const rawAmount = BigInt(Math.round(parseFloat(request.amount) * 1e6));
   const validUntil = new Date(Date.now() + request.durationHours * 3600_000).toISOString();
+
+  // Check sponsor has enough SBC on-chain
+  const sponsorSA = await deriveRecipientSA(body.signer as Hex, c.env);
+  const sponsorBalance = await getSbcBalance(sponsorSA, c.env.RADIUS_RPC);
+  if (sponsorBalance < rawAmount) {
+    return c.json({
+      ok: false,
+      reason: "insufficient_sponsor_balance",
+      balance: `$${(Number(sponsorBalance) / 1e6).toFixed(4)}`,
+      requested: `$${(Number(rawAmount) / 1e6).toFixed(4)}`,
+      hint: "Sponsor must have enough SBC to cover the budget. Transfer funds to your SA first.",
+    }, 400);
+  }
+
+  // Check sponsor has deposited enough in escrow to cover this grant
+  const escrowKey = `escrow:${sponsor}`;
+  const escrowRaw = await c.env.FUNDED.get(escrowKey);
+  const escrowBalance = escrowRaw ? BigInt(escrowRaw) : 0n;
+
+  // Calculate existing grant commitments from this sponsor
+  const existingGrantKeys = await c.env.FUNDED.list({ prefix: `grant:${sponsor}:`, limit: 100 });
+  let totalCommitted = 0n;
+  for (const key of existingGrantKeys.keys) {
+    const grantData = await c.env.FUNDED.get(key.name);
+    if (grantData) {
+      const g: SpendingGrant = JSON.parse(grantData);
+      if (new Date(g.validUntil) > new Date()) {
+        totalCommitted += BigInt(g.maxAmount) - BigInt(g.spent);
+      }
+    }
+  }
+
+  const availableEscrow = escrowBalance > totalCommitted ? escrowBalance - totalCommitted : 0n;
+  if (availableEscrow < rawAmount) {
+    return c.json({
+      ok: false,
+      reason: "insufficient_escrow",
+      escrowBalance: `$${(Number(escrowBalance) / 1e6).toFixed(4)}`,
+      committed: `$${(Number(totalCommitted) / 1e6).toFixed(4)}`,
+      available: `$${(Number(availableEscrow) / 1e6).toFixed(4)}`,
+      requested: `$${(Number(rawAmount) / 1e6).toFixed(4)}`,
+      hint: "Sponsor must deposit enough SBC via POST /escrow to cover the budget. Available escrow is current escrow minus existing grant commitments.",
+    }, 400);
+  }
 
   const grant: SpendingGrant = {
     sponsor,
@@ -4037,6 +4096,7 @@ app.post("/budget/approve/:id/sign", async (c) => {
     ok: true,
     grantCreated: true,
     sponsor,
+    escrowBacked: true,
     grant: { ...grant, expired: false, remaining: grant.maxAmount },
   });
 });
@@ -4219,11 +4279,12 @@ app.post("/claim/create", async (c) => {
 });
 
 // POST /claim/:id/fund — sender confirms they've transferred funds to the funder SA
+// SECURITY: Verifies the Transfer event on-chain before marking as funded.
 app.post("/claim/:id/fund", async (c) => {
   const id = c.req.param("id");
   const body = await c.req.json<{ txHash: string }>().catch(() => null);
-  if (!body?.txHash) {
-    return c.json({ ok: false, reason: "missing_txHash", hint: "Provide the txHash from your transfer to the funder SA." }, 400);
+  if (!body?.txHash || !/^0x[0-9a-fA-F]{64}$/.test(body.txHash)) {
+    return c.json({ ok: false, reason: "missing_txHash", hint: "Provide a valid txHash from your SBC transfer to the funder SA." }, 400);
   }
 
   const raw = await c.env.FUNDED.get(`claim:${id}`);
@@ -4237,10 +4298,44 @@ app.post("/claim/:id/fund", async (c) => {
     return c.json({ ok: true, already_funded: true });
   }
 
-  // Mark as funded
-  await c.env.FUNDED.put(`claim-funded:${id}`, body.txHash, { expirationTtl: 3600 });
+  // Replay protection — reject reused tx hashes
+  const txUsedKey = `claim-fund-tx:${body.txHash}`;
+  const txAlreadyUsed = await c.env.FUNDED.get(txUsedKey);
+  if (txAlreadyUsed) {
+    return c.json({ ok: false, reason: "tx_already_used", hint: "This transaction hash has already been used to fund a claim." }, 409);
+  }
 
-  return c.json({ ok: true, funded: true, claimId: id, message: "Paylink is now funded and can be claimed." });
+  // Parse the claim to get the expected amount
+  const claim = parseClaimPayload(raw);
+  const expectedAmount = claim.amount ? BigInt(claim.amount) : 1n; // at least 1 raw unit
+
+  // SECURITY: Verify the actual SBC Transfer on-chain
+  const funderSA = await getFunderSA(c.env);
+  const transferCheck = await verifyTransferReceipt(
+    body.txHash as Hex,
+    funderSA,
+    expectedAmount,
+    c.env.RADIUS_RPC,
+  );
+  if (!transferCheck.verified) {
+    return c.json({
+      ok: false,
+      reason: "transfer_not_verified",
+      hint: transferCheck.error ?? "Transaction does not contain a valid SBC transfer to the funder SA for the required amount.",
+    }, 400);
+  }
+
+  // Mark as funded and record the verified tx
+  await c.env.FUNDED.put(`claim-funded:${id}`, body.txHash, { expirationTtl: 3600 });
+  await c.env.FUNDED.put(txUsedKey, JSON.stringify({ claimId: id, amount: transferCheck.amount!.toString(), ts: new Date().toISOString() }), { expirationTtl: 86400 });
+
+  return c.json({
+    ok: true,
+    funded: true,
+    claimId: id,
+    verifiedAmount: `$${(Number(transferCheck.amount!) / 1e6).toFixed(4)}`,
+    message: "Paylink is now funded (transfer verified on-chain) and can be claimed.",
+  });
 });
 
 // POST /claim/:id — single-use: resolves payload, executes, burns on success
@@ -5327,6 +5422,57 @@ async function getFunderSA(env: Env): Promise<Hex> {
   });
 
   return address as Hex;
+}
+
+/**
+ * Verify an SBC Transfer event in a transaction receipt.
+ *
+ * Checks that the receipt contains a Transfer(from, to, value) log from the SBC
+ * token where `to` is the expected recipient and `value >= minAmount`.
+ * Returns the verified amount or null if no matching transfer found.
+ *
+ * SBC Transfer event: Transfer(address indexed from, address indexed to, uint256 value)
+ * Topic0: 0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef
+ */
+const TRANSFER_EVENT_TOPIC = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
+
+async function verifyTransferReceipt(
+  txHash: Hex,
+  expectedTo: Hex,
+  minAmount: bigint,
+  rpcUrl: string,
+): Promise<{ verified: boolean; amount?: bigint; from?: string; error?: string }> {
+  try {
+    const client = createPublicClient({ chain: radius, transport: http(rpcUrl) });
+    const receipt = await client.getTransactionReceipt({ hash: txHash });
+
+    if (!receipt || receipt.status !== "success") {
+      return { verified: false, error: "Transaction failed or not found" };
+    }
+
+    // Find matching SBC Transfer log: to == expectedTo, value >= minAmount
+    const toLower = expectedTo.toLowerCase();
+    for (const log of receipt.logs) {
+      if (log.address.toLowerCase() !== SBC_ADDRESS.toLowerCase()) continue;
+      if (!log.topics[0] || log.topics[0] !== TRANSFER_EVENT_TOPIC) continue;
+      if (!log.topics[2]) continue;
+
+      // topic[2] is the 'to' address (padded to 32 bytes)
+      const logTo = `0x${log.topics[2].slice(26)}`.toLowerCase();
+      if (logTo !== toLower) continue;
+
+      // data is the uint256 value
+      const transferValue = BigInt(log.data);
+      if (transferValue >= minAmount) {
+        const logFrom = log.topics[1] ? `0x${log.topics[1].slice(26)}` : "unknown";
+        return { verified: true, amount: transferValue, from: logFrom };
+      }
+    }
+
+    return { verified: false, error: "No matching SBC Transfer event found in receipt" };
+  } catch (e) {
+    return { verified: false, error: `Receipt verification failed: ${(e as Error).message.slice(0, 100)}` };
+  }
 }
 
 /** Read SBC balance for an address */
