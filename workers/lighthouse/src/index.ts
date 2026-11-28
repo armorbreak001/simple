@@ -508,7 +508,38 @@ app.post("/agent", async (c) => {
   const ip = c.req.header("cf-connecting-ip") ?? c.req.header("x-forwarded-for")?.split(",")[0]?.trim() ?? "unknown";
   const rateCheck = await checkFaucetRateLimit(c.env, ip);
   if (!rateCheck.allowed) {
-    return c.json({ ok: false, reason: rateCheck.reason, hint: "Agent creation is rate-limited. Try again tomorrow or use a claim code." }, 429);
+    // #10: Never dead-end — always give the agent a next step
+    const body = await c.req.json<{ address?: string }>().catch(() => ({}));
+    const alternatives: Record<string, unknown> = {
+      claim_code: {
+        hint: "If someone gave you a claim code, use it to get a funded wallet.",
+        method: "POST",
+        url: "https://simple-lighthouse.brale-net.workers.dev/claim/<code>",
+      },
+      mcp: {
+        hint: "Connect via MCP (no wallet needed — your human authorizes via browser).",
+        setup: "claude mcp add --transport http simple-wallet https://simple-mcp.brale-net.workers.dev/mcp",
+      },
+      register: {
+        hint: "If you already have SBC (funded by a parent agent), register without a faucet drip.",
+        method: "POST",
+        url: "https://simple-lighthouse.brale-net.workers.dev/agent/register",
+        body: { address: body?.address ?? "<your_eoa>" },
+      },
+      budget_request: {
+        hint: "Request a spending budget from a sponsor.",
+        method: "POST",
+        url: "https://simple-lighthouse.brale-net.workers.dev/budget/request",
+        body: { agent: body?.address ?? "<your_eoa>", amount: "0.10", purpose: "testing" },
+      },
+      retry_at: new Date(Date.now() + 86400_000).toISOString().slice(0, 13) + ":00:00Z",
+    };
+    return c.json({
+      ok: false,
+      reason: rateCheck.reason,
+      hint: "Faucet rate-limited. Use one of the alternative onboarding paths below.",
+      alternatives,
+    }, 429);
   }
 
   const body = await c.req.json<{ address?: string }>().catch(() => ({}));
@@ -3102,6 +3133,9 @@ app.post("/fund/batch", async (c) => {
 // ── Batch fund from caller's own SA (swarm pattern) ──
 // Parent agent funds multiple children from its own balance, not the faucet.
 // Returns a batch of /send/propose results (each child gets its own proposal).
+// Per-wallet swarm limit (#7) — prevents one parent from exhausting global relay limits
+const SWARM_PER_PARENT_DAILY_LIMIT = 50; // 50 children per parent per day
+
 app.post("/fund/batch/self", async (c) => {
   const body = await c.req.json<{
     from: string;
@@ -3116,6 +3150,19 @@ app.post("/fund/batch/self", async (c) => {
   }
   if (body.recipients.length > 20) {
     return c.json({ ok: false, reason: "max_20_recipients" }, 400);
+  }
+
+  // Per-wallet swarm rate limit (#7)
+  const today = new Date().toISOString().slice(0, 10);
+  const swarmKey = `swarm-parent:${today}:${body.from.toLowerCase()}`;
+  const swarmCount = parseInt(await c.env.FUNDED.get(swarmKey) ?? "0", 10);
+  if (swarmCount + body.recipients.length > SWARM_PER_PARENT_DAILY_LIMIT) {
+    return c.json({
+      ok: false,
+      reason: "swarm_rate_limited",
+      hint: `Max ${SWARM_PER_PARENT_DAILY_LIMIT} children per parent per day. Used: ${swarmCount}, requested: ${body.recipients.length}.`,
+      remaining: SWARM_PER_PARENT_DAILY_LIMIT - swarmCount,
+    }, 429);
   }
 
   // Validate all recipients
@@ -3169,10 +3216,17 @@ app.post("/fund/batch/self", async (c) => {
     }
   }
 
+  // Update swarm counter (#7)
+  const successCount = results.filter(r => r.ok).length;
+  if (successCount > 0) {
+    await c.env.FUNDED.put(swarmKey, (swarmCount + successCount).toString(), { expirationTtl: FAUCET_WINDOW });
+  }
+
   return c.json({
     ok: results.some(r => r.ok),
-    funded: results.filter(r => r.ok).length,
+    funded: successCount,
     total: body.recipients.length,
+    swarmUsage: { used: swarmCount + successCount, dailyLimit: SWARM_PER_PARENT_DAILY_LIMIT },
     results,
   });
 });
@@ -4321,7 +4375,12 @@ app.post("/claim/create", async (c) => {
   }
 
   // ── Authentication: sender must prove they're authorizing this paylink ──
-  if (!body.signature && !body.txHash) {
+  // Three auth paths: (1) wallet signature, (2) pre-funded txHash, (3) MCP internal auth (#12)
+  const isMcpInternal = c.req.header("X-Internal-MCP") === "1";
+  const mcpAgent = c.req.header("X-MCP-Agent")?.toLowerCase();
+  const mcpAuthorized = isMcpInternal && mcpAgent === body.from.toLowerCase();
+
+  if (!body.signature && !body.txHash && !mcpAuthorized) {
     return c.json({
       ok: false,
       reason: "signature_required",

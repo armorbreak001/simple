@@ -821,14 +821,16 @@ describe("pay_api tool", () => {
 });
 
 // ══════════════════════════════════════════════════════════════
-// create_receive_code — signature_needed response without sig
+// create_receive_code — MCP internal auth for keyless agents (#12)
 // ══════════════════════════════════════════════════════════════
 describe("create_receive_code tool", () => {
-  it("returns signature_needed when no signature provided", async () => {
-    const env = createMockEnv({});
+  it("calls lighthouse with X-Internal-MCP header when no signature provided (#12)", async () => {
+    const env = createMockEnv({
+      "POST /claim/create": { ok: true, claimId: "PAY-test", claimUrl: "https://simple.example.com/claim/PAY-test" },
+    });
     const fetchMcp = buildHandler(DEFAULT_PROPS, env, ["mcp:read", "mcp:send"]);
 
-    const res = await fetchMcp({
+    await fetchMcp({
       jsonrpc: "2.0",
       id: 1,
       method: "tools/call",
@@ -840,27 +842,16 @@ describe("create_receive_code tool", () => {
       },
     });
 
-    const text = await res.text();
-    let content: string;
-    if (text.startsWith("{")) {
-      const data = JSON.parse(text);
-      content = data.result?.content?.[0]?.text ?? "";
-    } else {
-      const events = text.split("\n").filter((l: string) => l.startsWith("data: ")).map((l: string) => JSON.parse(l.slice(6)));
-      const resultEvt = events.find((e: Record<string, unknown>) => (e as { result?: unknown }).result);
-      content = (resultEvt as { result?: { content?: { text?: string }[] } })?.result?.content?.[0]?.text ?? "";
-    }
-
-    const parsed = JSON.parse(content);
-    expect(parsed.ok).toBe(false);
-    expect(parsed.reason).toBe("signature_needed");
-    expect(parsed.signMessage).toContain("Simple: Create paylink");
-    expect(parsed.signMessage).toContain(DEFAULT_PROPS.eoa.toLowerCase());
-    expect(parsed.amount).toBe("5.00");
-
-    // Should NOT have called the lighthouse — short-circuited
+    // Should call lighthouse with internal MCP auth headers
     const service = env.LIGHTHOUSE_SERVICE as unknown as { fetch: ReturnType<typeof vi.fn> };
-    expect(service.fetch).not.toHaveBeenCalled();
+    expect(service.fetch).toHaveBeenCalledOnce();
+    const calledReq = service.fetch.mock.calls[0][0] as Request;
+    expect(new URL(calledReq.url).pathname).toBe("/claim/create");
+    expect(calledReq.headers.get("X-Internal-MCP")).toBe("1");
+    expect(calledReq.headers.get("X-MCP-Agent")).toBe(DEFAULT_PROPS.eoa);
+    const body = await calledReq.clone().json();
+    expect(body.from).toBe(DEFAULT_PROPS.eoa);
+    expect(body.amount).toBe("5.00");
   });
 
   it("calls lighthouse /claim/create when signature IS provided", async () => {
@@ -891,6 +882,8 @@ describe("create_receive_code tool", () => {
     expect(service.fetch).toHaveBeenCalledOnce();
     const calledReq = service.fetch.mock.calls[0][0] as Request;
     expect(new URL(calledReq.url).pathname).toBe("/claim/create");
+    // With signature, should NOT send internal headers
+    expect(calledReq.headers.get("X-Internal-MCP")).toBeNull();
     const body = await calledReq.clone().json();
     expect(body).toEqual({
       from: DEFAULT_PROPS.eoa,
@@ -900,11 +893,13 @@ describe("create_receive_code tool", () => {
     });
   });
 
-  it("uses explicit from address over default", async () => {
-    const env = createMockEnv({});
+  it("forwards explicit from address to lighthouse (#12)", async () => {
+    const env = createMockEnv({
+      "POST /claim/create": { ok: true, claimId: "PAY-custom", claimUrl: "https://simple.example.com/claim/PAY-custom" },
+    });
     const fetchMcp = buildHandler(DEFAULT_PROPS, env, ["mcp:read", "mcp:send"]);
 
-    const res = await fetchMcp({
+    await fetchMcp({
       jsonrpc: "2.0",
       id: 1,
       method: "tools/call",
@@ -917,19 +912,12 @@ describe("create_receive_code tool", () => {
       },
     });
 
-    const text = await res.text();
-    let content: string;
-    if (text.startsWith("{")) {
-      const data = JSON.parse(text);
-      content = data.result?.content?.[0]?.text ?? "";
-    } else {
-      const events = text.split("\n").filter((l: string) => l.startsWith("data: ")).map((l: string) => JSON.parse(l.slice(6)));
-      const resultEvt = events.find((e: Record<string, unknown>) => (e as { result?: unknown }).result);
-      content = (resultEvt as { result?: { content?: { text?: string }[] } })?.result?.content?.[0]?.text ?? "";
-    }
-
-    const parsed = JSON.parse(content);
-    expect(parsed.from).toBe("0xCustomAddress");
-    expect(parsed.signMessage).toContain("0xcustomaddress");
+    const service = env.LIGHTHOUSE_SERVICE as unknown as { fetch: ReturnType<typeof vi.fn> };
+    expect(service.fetch).toHaveBeenCalledOnce();
+    const calledReq = service.fetch.mock.calls[0][0] as Request;
+    const body = await calledReq.clone().json();
+    expect(body.from).toBe("0xCustomAddress");
+    // MCP agent header should use the custom from address
+    expect(calledReq.headers.get("X-MCP-Agent")).toBe("0xCustomAddress");
   });
 });

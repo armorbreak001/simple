@@ -216,7 +216,22 @@ export function registerSendTools(
           }),
         }),
       );
-      const data = await res.json();
+      const data = (await res.json()) as Record<string, unknown>;
+
+      // #11: If the error is about missing prerequisites, add setup guidance
+      if (!data.ok && (data.reason === "no_grant" || data.reason === "no_spending_key")) {
+        const setup: Record<string, unknown> = {};
+        if (data.reason === "no_grant") {
+          setup.step1 = "Ask your sponsor to create a spending grant: POST /grants with { sponsor, agentEoa, maxAmountUsd, durationHours, signature }";
+          setup.alternative = "Or use the CLI directly: simple pay <url> --max 0.01 (signs from your own EOA, no grant needed)";
+        }
+        if (data.reason === "no_spending_key") {
+          setup.step1 = "Create a spending key: call create_spending_key tool with maxAmount and your wallet signature";
+          setup.step2 = "Then retry pay_api — the lighthouse will use your spending key to sign x402 payments";
+        }
+        (data as Record<string, unknown>).setup = setup;
+      }
+
       return { content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }] };
     },
   );
@@ -283,28 +298,19 @@ export function registerSendTools(
       if (note) body.note = note;
       if (signature) body.signature = signature;
 
-      // If no signature, tell the user what to sign instead of sending a request that will fail
+      // MCP agents are already authenticated via OAuth — use internal auth (#12)
+      // If no signature provided, use the MCP internal token to authorize the paylink
+      // instead of requiring the agent to sign (which keyless MCP agents can't do)
+      const headers: Record<string, string> = { "Content-Type": "application/json" };
       if (!signature) {
-        const signMessage = `Simple: Create paylink\nFrom: ${sender.toLowerCase()}\nAmount: ${amount}`;
-        return {
-          content: [{
-            type: "text" as const,
-            text: JSON.stringify({
-              ok: false,
-              reason: "signature_needed",
-              hint: "Sign this message with your wallet, then call create_receive_code again with the signature.",
-              signMessage,
-              from: sender,
-              amount,
-            }, null, 2),
-          }],
-        };
+        headers["X-Internal-MCP"] = "1";
+        headers["X-MCP-Agent"] = sender;
       }
 
       const res = await env.LIGHTHOUSE_SERVICE.fetch(
         new Request("https://lighthouse/claim/create", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers,
           body: JSON.stringify(body),
         }),
       );

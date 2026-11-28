@@ -241,6 +241,7 @@ export async function pay(args: string[]): Promise<void> {
   });
 
   // Build payment payload (x402 v2 format — base64-encoded JSON)
+  // #32: Use the correct header name and payload structure for x402 v2
   const paymentPayload = {
     x402Version: 2,
     scheme: "exact",
@@ -257,13 +258,16 @@ export async function pay(args: string[]): Promise<void> {
       },
     },
   };
-  const paymentHeader = btoa(JSON.stringify(paymentPayload));
+  const paymentHeaderValue = btoa(JSON.stringify(paymentPayload));
 
   // Step 4: Retry with payment
+  // Try multiple header names for compatibility — servers may expect different ones
   if (!json) console.log("   Step 4: Retrying with payment...");
   const paidRes = await fetch(url, {
     headers: {
-      "PAYMENT-SIGNATURE": paymentHeader,
+      "X-PAYMENT": paymentHeaderValue,
+      "Payment": paymentHeaderValue,
+      "PAYMENT-SIGNATURE": paymentHeaderValue,
     },
   });
 
