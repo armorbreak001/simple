@@ -15,12 +15,51 @@ import {
   parseUnits,
   type Hex,
 } from "viem";
+import { privateKeyToAccount } from "viem/accounts";
 import {
   createBundlerClient,
   createPaymasterClient,
 } from "viem/account-abstraction";
 import { CHAINS } from "./chains";
 import { getRadiusAccount } from "./accounts";
+
+/**
+ * Create a fetch wrapper that signs relay requests.
+ * Must match the relay's buildSignatureMessage format.
+ */
+function createSignedRelayFetch(relayUrl: string, privateKey: Hex): typeof fetch {
+  const account = privateKeyToAccount(privateKey);
+  const eoaAddress = account.address;
+
+  return async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : (input as Request).url;
+
+    if (!url.startsWith(relayUrl)) return fetch(input, init);
+
+    const timestamp = Date.now().toString();
+    const pathname = new URL(url).pathname;
+    const bodyStr = typeof init?.body === "string" ? init.body : null;
+
+    let bodyHash = "empty";
+    if (bodyStr) {
+      const encoded = new TextEncoder().encode(bodyStr);
+      const hashBuffer = await crypto.subtle.digest("SHA-256", encoded);
+      bodyHash = Array.from(new Uint8Array(hashBuffer))
+        .map((b) => b.toString(16).padStart(2, "0"))
+        .join("");
+    }
+
+    const message = `simple:${timestamp}:${pathname}:${bodyHash}`;
+    const signature = await account.signMessage({ message });
+
+    const headers = new Headers(init?.headers);
+    headers.set("X-Simple-Address", eoaAddress);
+    headers.set("X-Simple-Timestamp", timestamp);
+    headers.set("X-Simple-Signature", signature);
+
+    return fetch(input, { ...init, headers });
+  };
+}
 
 // Hardcoded gas ceilings — these are the max we ever submit
 const GAS_CEILINGS = {
@@ -73,12 +112,14 @@ export async function sendSbc(
 
   const gasPrice = await client.getGasPrice();
 
-  const paymaster = createPaymasterClient({ transport: http(relayUrl) });
+  const signedFetch = createSignedRelayFetch(relayUrl, evmPrivateKey);
+  const relayTransport = http(relayUrl, { fetchFn: signedFetch });
+  const paymaster = createPaymasterClient({ transport: relayTransport });
   const bundler = createBundlerClient({
     account,
     client,
     chain: CHAINS.radius.chain,
-    transport: http(relayUrl),
+    transport: relayTransport,
     paymaster,
     userOperation: {
       estimateFeesPerGas: async () => ({
