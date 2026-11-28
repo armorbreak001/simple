@@ -71,12 +71,13 @@ Secrets are already set via `wrangler secret put`. The relay and auth workers ra
 
 ## Open Issues
 
-Check [github.com/superduperdot/simple/issues](https://github.com/superduperdot/simple/issues) — 7 remain open, all future-state with validation criteria attached:
+Check [github.com/superduperdot/simple/issues](https://github.com/superduperdot/simple/issues) — 6 remain open:
 - #36 Payment-link race (needs Durable Objects)
 - #37 Paymaster calldata validation (needs relay changes)
-- #40 x402 v2 (needs test server)
 - #41 Extension bugs (separate codebase)
-- #34, #19, #9 (cleanup, growth, design)
+- #34 Stale test services in directory (cleanup)
+- #19 Directory only has 2 peers (growth)
+- #9 Landing page needed (design/content)
 
 ## Rules
 
