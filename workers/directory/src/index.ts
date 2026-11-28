@@ -30,7 +30,43 @@ app.get("/.well-known/directory.json", (c) => {
   });
 });
 
-// ── Resolve ──
+// ── Resolve (GET convenience — #24) ──
+app.get("/resolve/:name", async (c) => {
+  const name = c.req.param("name").replace(/^@/, "");
+  const resolveAddress = name.includes("@") ? name : `${name}@simple`;
+  const [username] = resolveAddress.split("@");
+  if (!username) {
+    return c.json(
+      { type: "about:blank", title: "Bad Request", status: 400, detail: "Invalid name format" },
+      400,
+    );
+  }
+
+  const walletAddress = await c.env.DIRECTORY.get(`name:${username.toLowerCase()}`);
+  if (!walletAddress) {
+    return c.json(
+      { type: "about:blank", title: "Not Found", status: 404, detail: "ADDRESS_NOT_FOUND" },
+      404,
+    );
+  }
+
+  const now = Math.floor(Date.now() / 1000);
+  const ttl = 300;
+  const contract = {
+    version: "1.0",
+    address: resolveAddress,
+    routes: [{ destination: walletAddress, transfer_type: "radius", value_type: "SBC" }],
+    created_at: now,
+    expires_at: now + ttl,
+  };
+
+  const canonicalized = canonicalize(contract);
+  const signature = await ed25519Sign(canonicalized, c.env.DIRECTORY_SIGNING_KEY);
+
+  return c.json({ ...contract, signature });
+});
+
+// ── Resolve (POST) ──
 app.post("/resolve", async (c) => {
   const body = await c.req.json<{ address?: string; name?: string }>().catch(() => null);
 

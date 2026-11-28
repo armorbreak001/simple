@@ -96,6 +96,22 @@ const oauthServer = new OAuthResourceServer<Env, AuthProps>({
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
+
+    // Root health/discovery endpoint (#13)
+    if (url.pathname === "/" || url.pathname === "/health") {
+      return new Response(JSON.stringify({
+        name: "simple-wallet-mcp",
+        version: "0.9.0",
+        status: "ok",
+        mcp_endpoint: "/mcp",
+        auth: "https://simple-auth.brale-net.workers.dev",
+        docs: "https://simple-lighthouse.brale-net.workers.dev/skill",
+        capabilities: ["mcp:read", "mcp:send", "mcp:admin"],
+      }), {
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+
     if (url.pathname === "/.well-known/oauth-protected-resource") {
       // Rewrite to the path-suffixed version that OAuthResourceServer registers
       const suffixed = new URL("/.well-known/oauth-protected-resource/mcp", url.origin);
