@@ -17,7 +17,7 @@ export default defineUnlistedScript(() => {
   type EventCallback = (...args: unknown[]) => void;
 
   // ── Provider state ──
-  let _chainId = "0xb09df"; // Radius: 723487 = 0xb09df
+  let _chainId = "0xb0a1f"; // Radius: 723487 = 0xb0a1f
   let _accounts: string[] = [];
   const _listeners = new Map<string, Set<EventCallback>>();
 
@@ -88,8 +88,11 @@ export default defineUnlistedScript(() => {
         case "eth_chainId":
           return _chainId;
 
-        case "eth_accounts":
-          return [..._accounts];
+        case "eth_accounts": {
+          const accts = await sendToContentScript("eth_accounts") as string[];
+          _accounts = accts;
+          return accts;
+        }
 
         case "net_version":
           return String(parseInt(_chainId, 16));
@@ -149,6 +152,15 @@ export default defineUnlistedScript(() => {
 
   window.addEventListener("eip6963:requestProvider", announceProvider);
   announceProvider();
+
+  // ── Auto-reconnect: restore accounts if origin was previously connected ──
+  sendToContentScript("eth_accounts").then((accts) => {
+    const accounts = accts as string[];
+    if (accounts.length > 0) {
+      _accounts = accounts;
+      emit("accountsChanged", accounts);
+    }
+  }).catch(() => {});
 
   // ── Legacy detection: window.ethereum + window.simpleWallet ──
   // Analytics and older dApps check window.ethereum for wallet presence.

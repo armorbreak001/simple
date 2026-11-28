@@ -1102,7 +1102,7 @@ async function handleDappRequest(
     }
 
     case "eth_chainId":
-      return "0xb09df"; // Radius: 723487
+      return "0xb0a1f"; // Radius: 723487
 
     case "net_version":
       return "723487";
@@ -1160,7 +1160,7 @@ async function handleDappRequest(
 
     case "wallet_switchEthereumChain": {
       const [{ chainId }] = params as [{ chainId: string }];
-      if (chainId !== "0xb09df") {
+      if (chainId !== "0xb0a1f") {
         throw Object.assign(new Error("Simple only supports Radius (chainId 723487)"), { code: 4902 });
       }
       return null;

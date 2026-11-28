@@ -6,6 +6,15 @@ account_id = "d97e26cb5b43acf96255fe4f991af30e"
 # Secrets (set via `wrangler secret put`):
 #   LIGHTHOUSE_KEY — hex-encoded secp256k1 private key for the funder EOA
 
+[durable_objects]
+bindings = [
+  { name = "CLAIM_LOCK", class_name = "ClaimLock" }
+]
+
+[[migrations]]
+tag = "v1"
+new_classes = ["ClaimLock"]
+
 [[kv_namespaces]]
 binding = "FUNDED"
 id = "ad50afaa5c1b46d38ca99f45dcff07d7"

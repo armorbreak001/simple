@@ -37,6 +37,38 @@ interface Env {
   RELAY_SERVICE?: Fetcher; // Service Binding to simple-relay (avoids CF Worker-to-Worker 1042)
   DRIP_AMOUNT?: string; // override via env var, default 10000 ($0.01 SBC, 6 decimals)
   MCP_INTERNAL_SECRET?: string; // shared secret for MCP→lighthouse internal calls (#48)
+  CLAIM_LOCK: DurableObjectNamespace; // Durable Object for atomic claim locking (#36)
+}
+
+// ── ClaimLock Durable Object (#36) ──
+// Single-threaded lock per claim ID. Eliminates the ~10ms KV race window.
+// Each claim ID maps to one DO instance — concurrent requests are serialized.
+export class ClaimLock implements DurableObject {
+  state: DurableObjectState;
+
+  constructor(state: DurableObjectState) {
+    this.state = state;
+  }
+
+  async fetch(request: Request): Promise<Response> {
+    const url = new URL(request.url);
+
+    if (request.method === "POST" && url.pathname === "/acquire") {
+      const claimed = await this.state.storage.get<boolean>("claimed");
+      if (claimed) {
+        return Response.json({ ok: false, reason: "already_claimed" }, { status: 409 });
+      }
+      await this.state.storage.put("claimed", true);
+      return Response.json({ ok: true });
+    }
+
+    if (request.method === "POST" && url.pathname === "/release") {
+      await this.state.storage.put("claimed", false);
+      return Response.json({ ok: true });
+    }
+
+    return new Response("Not found", { status: 404 });
+  }
 }
 
 /** Default drip: $0.01 SBC (6 decimals) */
@@ -4470,6 +4502,18 @@ function parseClaimPayload(raw: string): ClaimPayload {
   return JSON.parse(raw) as ClaimPayload;
 }
 
+// ── Claim lock helpers (#36) ──
+async function acquireClaimLock(env: Env, claimId: string): Promise<boolean> {
+  const stub = env.CLAIM_LOCK.get(env.CLAIM_LOCK.idFromName(claimId));
+  const res = await stub.fetch(new Request("https://lock/acquire", { method: "POST" }));
+  return res.ok; // 200 = acquired, 409 = already claimed
+}
+
+async function releaseClaimLock(env: Env, claimId: string): Promise<void> {
+  const stub = env.CLAIM_LOCK.get(env.CLAIM_LOCK.idFromName(claimId));
+  await stub.fetch(new Request("https://lock/release", { method: "POST" }));
+}
+
 // POST /claim/create — create a receive code (paylink)
 // MUST be before /claim/:id so Hono doesn't match "create" as an id
 // Sender must sign to authorize — funds are moved to funder SA immediately (pre-funded)
@@ -4697,6 +4741,7 @@ app.post("/claim/:id/fund", async (c) => {
 });
 
 // POST /claim/:id — single-use: resolves payload, executes, burns on success
+// Uses Durable Object lock for atomic claim (#36) — zero race window.
 app.post("/claim/:id", async (c) => {
   const id = c.req.param("id");
   const raw = await c.env.FUNDED.get(`claim:${id}`);
@@ -4708,11 +4753,31 @@ app.post("/claim/:id", async (c) => {
     }, 404);
   }
 
-  const claim = parseClaimPayload(raw);
+  // ── Atomic lock (#36): only one request can process this claim ──
+  const locked = await acquireClaimLock(c.env, id);
+  if (!locked) {
+    return c.json({
+      ok: false,
+      reason: "claim_in_progress",
+      hint: "Another request is already claiming this code. If it fails, the claim will be released.",
+    }, 409);
+  }
+
+  // Re-read after acquiring lock (another request may have burned it between our first read and lock)
+  const rawAfterLock = await c.env.FUNDED.get(`claim:${id}`);
+  if (!rawAfterLock || rawAfterLock === "burned") {
+    return c.json({
+      ok: false,
+      reason: "claim_not_found",
+      hint: "This claim code doesn't exist, has expired, or was already used. Ask your human for a new one.",
+    }, 404);
+  }
+
+  const claim = parseClaimPayload(rawAfterLock);
   let response: Response;
 
   if (claim.type === "escrow") {
-    // ── Race-condition mitigation (#36): burn BEFORE onboard ──
+    // Burn in KV immediately (DO lock prevents concurrent claims)
     await c.env.FUNDED.put(`claim:${id}`, "burned", { expirationTtl: 300 });
 
     // Create a one-time internal token so /onboard accepts this request
@@ -4736,14 +4801,16 @@ app.post("/claim/:id", async (c) => {
       body: JSON.stringify(onboardBody),
     });
     response = await app.fetch(req, c.env, c.executionCtx);
-    // If onboard failed, restore the claim so it can be retried (#36)
+    // If onboard failed, restore the claim and release lock so it can be retried
     if (!response.ok) {
-      await c.env.FUNDED.put(`claim:${id}`, raw, { expirationTtl: 86400 });
+      await c.env.FUNDED.put(`claim:${id}`, rawAfterLock, { expirationTtl: 86400 });
+      await releaseClaimLock(c.env, id);
     }
   } else if (claim.type === "receive") {
     // Transfer funds to the claimer using funder relay (sender pre-authorized at creation)
     const body = await c.req.json<{ address?: string }>().catch(() => ({}));
     if (!body.address || !/^0x[0-9a-fA-F]{40}$/.test(body.address)) {
+      await releaseClaimLock(c.env, id);
       return c.json({
         ok: false,
         reason: "address_required",
@@ -4753,6 +4820,7 @@ app.post("/claim/:id", async (c) => {
 
     const claimAmount = BigInt(claim.amount || "0");
     if (claimAmount === 0n) {
+      await releaseClaimLock(c.env, id);
       return c.json({ ok: false, reason: "invalid_claim", hint: "Claim has no amount." }, 400);
     }
 
@@ -4768,6 +4836,7 @@ app.post("/claim/:id", async (c) => {
     // Only disburse if the paylink has been funded (sender transferred to funder SA)
     const fundProof = await c.env.FUNDED.get(`claim-funded:${id}`);
     if (!fundProof) {
+      await releaseClaimLock(c.env, id);
       return c.json({
         ok: false,
         reason: "not_funded",
@@ -4775,10 +4844,7 @@ app.post("/claim/:id", async (c) => {
       }, 402);
     }
 
-    // ── Race-condition mitigation (#36): burn BEFORE transfer ──
-    // KV doesn't have CAS, so we burn optimistically and restore on failure.
-    // This narrows the double-claim window from ~5s (transfer time) to ~10ms
-    // (KV write propagation). A proper lock requires Durable Objects.
+    // Burn in KV (DO lock prevents concurrent claims)
     await c.env.FUNDED.put(`claim:${id}`, "burned", { expirationTtl: 300 });
 
     // Send from funder SA to claimer (sender already pre-funded the funder)
@@ -4806,8 +4872,9 @@ app.post("/claim/:id", async (c) => {
         note: claim.note || undefined,
       }), { status: 200, headers: { "Content-Type": "application/json" } });
     } catch (e) {
-      // Transfer failed — restore the claim so sender can retry (#36)
-      await c.env.FUNDED.put(`claim:${id}`, raw, { expirationTtl: 86400 });
+      // Transfer failed — restore the claim and release lock so sender can retry
+      await c.env.FUNDED.put(`claim:${id}`, rawAfterLock, { expirationTtl: 86400 });
+      await releaseClaimLock(c.env, id);
       return c.json({
         ok: false,
         reason: "transfer_failed",
@@ -4816,10 +4883,10 @@ app.post("/claim/:id", async (c) => {
       }, 500);
     }
   } else {
+    await releaseClaimLock(c.env, id);
     return c.json({ ok: false, reason: "unknown_claim_type" }, 400);
   }
 
-  // Claim already burned before action (#36 race mitigation).
   // Clean up sponsor index on success.
   if (response.ok && claim.type === "escrow" && claim.sponsor) {
     await c.env.FUNDED.delete(`claim-by-sponsor:${claim.sponsor}`);
