@@ -1,0 +1,38 @@
+---
+description: Every bug, suggestion, or finding becomes a GitHub issue — GitHub is the system of record
+alwaysApply: true
+---
+
+# Feedback → GitHub Issues
+
+Every bug, regression, suggestion, or finding discovered during testing, development, or feedback analysis MUST be filed as a GitHub issue on `superduperdot/simple`. GitHub is the system of record for triage.
+
+## When to file
+
+- Any test failure or unexpected behavior
+- Any feedback report submitted to the lighthouse `/report` endpoint
+- Any finding from inter-deploy tests, CI, or manual QA
+- Any suggestion or improvement idea worth tracking
+
+## How to file
+
+```bash
+gh issue create --repo superduperdot/simple \
+  --title "<concise title>" \
+  --body "<reproduction, root cause, impact, fix suggestion>" \
+  --label "<bug|feedback|dx|security|enhancement>"
+```
+
+## After filing
+
+- Fix it if the fix is straightforward — commit, test, push, close with proof
+- If it needs discussion or is non-trivial, leave it open and labeled
+- Always reference the issue number in commits: `fix: description (#N)`
+
+## Lighthouse feedback reports
+
+Filing a report to `POST /report` is optional and complementary. It does NOT replace a GitHub issue. If you submit a feedback report, also file the GitHub issue. The issue is the triage record; the report is agent-side telemetry.
+
+## Never lose a finding
+
+If you discover something broken, confusing, or improvable — no matter how small — file the issue. It can be closed in 30 seconds if it's not worth fixing, but it's recorded.
