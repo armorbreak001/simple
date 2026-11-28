@@ -273,6 +273,7 @@ export default defineBackground(() => {
     pollBalance();
     pollActivity();
     setTimeout(tryAutoSettle, 5_000);
+    verifyDirectoryRegistration();
   });
 });
 
@@ -491,6 +492,7 @@ async function handleUnlock(password: string) {
       pollBalance();
       pollActivity();
       tryAutoSettle();
+      verifyDirectoryRegistration();
 
       const needsUpgrade = isLegacyPasswordLength(password);
       return { ok: true, passwordUpgradeRequired: needsUpgrade };
@@ -860,6 +862,31 @@ async function handleRegisterUsername(username: string) {
     return { ok: true };
   } catch (e) {
     return { ok: false, error: "Could not reach directory — check connection" };
+  }
+}
+
+/**
+ * Verify that the stored username still resolves to this wallet in the directory.
+ * If the registration is missing (e.g. KV wipe), silently re-register.
+ * Fire-and-forget — runs after unlock, never blocks the user.
+ */
+async function verifyDirectoryRegistration() {
+  try {
+    const { username, addresses } = await chrome.storage.local.get(["username", "addresses"]);
+    if (!username || !addresses?.eoa) return;
+
+    const res = await _originalFetch(`${SIMPLE_DIRECTORY_URL}/resolve/${encodeURIComponent(username)}`);
+    if (res.ok) {
+      const data = await res.json() as { routes?: { destination: string }[] };
+      const dest = data.routes?.[0]?.destination?.toLowerCase();
+      if (dest === addresses.eoa.toLowerCase()) return; // correct — nothing to do
+    }
+
+    // Registration missing or points to wrong address — re-register
+    console.warn("[Simple] Directory registration stale, re-registering @" + username);
+    await handleRegisterUsername(username);
+  } catch (e) {
+    console.warn("[Simple] Directory verify failed:", (e as Error).message?.slice(0, 80));
   }
 }
 

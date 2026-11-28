@@ -31,7 +31,7 @@ export function Settings({
 
   const validationError = usernameInput ? validateUsername(usernameInput) : null;
   const hasChanged = usernameInput !== (username ?? "");
-  const canSave = hasChanged && usernameInput.length >= USERNAME_MIN && !validationError;
+  const canSave = usernameInput.length >= USERNAME_MIN && !validationError;
 
   const handleSave = useCallback(async () => {
     if (!canSave) return;
