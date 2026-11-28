@@ -30,3 +30,7 @@ Gasless dollar wallets for AI agents on Radius (chain 723487). Monorepo with CLI
 - Denylist blocks sends to SBC, EntryPoint, factory, zero address
 - Never hardcode keys — use env vars or wrangler secrets
 - SECURITY-DISCLOSURE.md stays gitignored
+
+## Infrastructure Migration Risks
+
+Cloudflare account/domain moves break more than DNS. KV namespaces start empty — directory registrations, funded records, OAuth state, and reports are all lost. On-chain state (wallets, balances, SAs) is unaffected. After any move: re-set wrangler secrets, verify KV data, test directory resolve, check extension CSP/host_permissions match new domains, verify Brale API access (may be x402 paywalled), and run the full inter-deploy test matrix. The extension now auto-heals stale directory registrations on unlock. Never register test wallets to production usernames.
