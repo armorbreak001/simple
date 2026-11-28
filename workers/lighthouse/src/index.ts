@@ -5503,7 +5503,7 @@ fetch(relayUrl, {
   method: "POST",
   headers: {
     "Content-Type": "application/json",
-    "X-Simple-Address": saAddress,
+    "X-Simple-Address": eoaAddress, // your EOA, NOT the SA
     "X-Simple-Timestamp": ts,
     "X-Simple-Signature": sig,
   },
