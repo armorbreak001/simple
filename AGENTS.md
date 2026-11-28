@@ -71,13 +71,8 @@ Secrets are already set via `wrangler secret put`. The relay and auth workers ra
 
 ## Open Issues
 
-Check [github.com/superdupersimple/simple/issues](https://github.com/superdupersimple/simple/issues) — 6 remain open:
-- #36 Payment-link race (needs Durable Objects)
-- #37 Paymaster calldata validation (needs relay changes)
-- #41 Extension bugs (separate codebase)
-- #34 Stale test services in directory (cleanup)
-- #19 Directory only has 2 peers (growth)
-- #9 Landing page needed (design/content)
+Check [github.com/superdupersimple/simple/issues](https://github.com/superdupersimple/simple/issues) for current issues.
+- #1 Surface review remaining items (OpenAPI schemas, brand identity, consent limits)
 
 ## Rules
 
