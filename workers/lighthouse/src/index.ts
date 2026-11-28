@@ -4629,6 +4629,9 @@ app.post("/claim/:id", async (c) => {
   let response: Response;
 
   if (claim.type === "escrow") {
+    // ── Race-condition mitigation (#36): burn BEFORE onboard ──
+    await c.env.FUNDED.put(`claim:${id}`, "burned", { expirationTtl: 300 });
+
     // Create a one-time internal token so /onboard accepts this request
     const internalToken = crypto.randomUUID();
     await c.env.FUNDED.put(`onboard-token:${internalToken}`, "1", { expirationTtl: 60 });
@@ -4650,6 +4653,10 @@ app.post("/claim/:id", async (c) => {
       body: JSON.stringify(onboardBody),
     });
     response = await app.fetch(req, c.env, c.executionCtx);
+    // If onboard failed, restore the claim so it can be retried (#36)
+    if (!response.ok) {
+      await c.env.FUNDED.put(`claim:${id}`, raw, { expirationTtl: 86400 });
+    }
   } else if (claim.type === "receive") {
     // Transfer funds to the claimer using funder relay (sender pre-authorized at creation)
     const body = await c.req.json<{ address?: string }>().catch(() => ({}));
@@ -4685,6 +4692,12 @@ app.post("/claim/:id", async (c) => {
       }, 402);
     }
 
+    // ── Race-condition mitigation (#36): burn BEFORE transfer ──
+    // KV doesn't have CAS, so we burn optimistically and restore on failure.
+    // This narrows the double-claim window from ~5s (transfer time) to ~10ms
+    // (KV write propagation). A proper lock requires Durable Objects.
+    await c.env.FUNDED.put(`claim:${id}`, "burned", { expirationTtl: 300 });
+
     // Send from funder SA to claimer (sender already pre-funded the funder)
     try {
       const funderSA = await getFunderSA(c.env);
@@ -4693,7 +4706,6 @@ app.post("/claim/:id", async (c) => {
       // Mark the claimer as funded (non-blocking — not needed for the response)
       c.executionCtx.waitUntil(c.env.FUNDED.put(`funded:${body.address.toLowerCase()}`, new Date().toISOString()));
 
-      // Clear the sender's balance hold and funding proof
       // Clear holds and funding proof (non-blocking cleanup)
       if (claim.holdKey) {
         c.executionCtx.waitUntil(c.env.FUNDED.delete(claim.holdKey));
@@ -4711,6 +4723,8 @@ app.post("/claim/:id", async (c) => {
         note: claim.note || undefined,
       }), { status: 200, headers: { "Content-Type": "application/json" } });
     } catch (e) {
+      // Transfer failed — restore the claim so sender can retry (#36)
+      await c.env.FUNDED.put(`claim:${id}`, raw, { expirationTtl: 86400 });
       return c.json({
         ok: false,
         reason: "transfer_failed",
@@ -4722,14 +4736,10 @@ app.post("/claim/:id", async (c) => {
     return c.json({ ok: false, reason: "unknown_claim_type" }, 400);
   }
 
-  // Only burn the claim code if the action succeeded
-  // Overwrite with "burned" instead of deleting — KV deletes are eventually
-  // consistent and a racing second request could still read the old value
-  if (response.ok) {
-    await c.env.FUNDED.put(`claim:${id}`, "burned", { expirationTtl: 300 });
-    if (claim.type === "escrow" && claim.sponsor) {
-      await c.env.FUNDED.delete(`claim-by-sponsor:${claim.sponsor}`);
-    }
+  // Claim already burned before action (#36 race mitigation).
+  // Clean up sponsor index on success.
+  if (response.ok && claim.type === "escrow" && claim.sponsor) {
+    await c.env.FUNDED.delete(`claim-by-sponsor:${claim.sponsor}`);
   }
 
   return response;
