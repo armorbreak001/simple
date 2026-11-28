@@ -1,5 +1,5 @@
 /**
- * @simple/agent package tests.
+ * @superdupersimple/agent package tests.
  *
  * Tests the core primitives: constants, types, wallet generation,
  * signed relay fetch, receipt polling, and exports.
@@ -54,7 +54,7 @@ vi.mock("viem/account-abstraction", () => ({
 // Mock fetch for receipt polling tests
 const mockFetch = vi.fn();
 
-describe("@simple/agent constants", () => {
+describe("@superdupersimple/agent constants", () => {
   it("exports all required constants", async () => {
     const c = await import("./constants");
     expect(c.CHAIN_ID).toBe(723487);
@@ -72,7 +72,7 @@ describe("@simple/agent constants", () => {
   });
 });
 
-describe("@simple/agent types", () => {
+describe("@superdupersimple/agent types", () => {
   it("AgentCredentials shape is importable", async () => {
     const { generateWallet } = await import("./wallet");
     const creds = await generateWallet();
@@ -89,7 +89,7 @@ describe("@simple/agent types", () => {
   });
 });
 
-describe("@simple/agent wallet", () => {
+describe("@superdupersimple/agent wallet", () => {
   it("generateWallet returns credentials without filesystem access", async () => {
     const { generateWallet } = await import("./wallet");
     const creds = await generateWallet();
@@ -115,7 +115,7 @@ describe("@simple/agent wallet", () => {
   });
 });
 
-describe("@simple/agent relay", () => {
+describe("@superdupersimple/agent relay", () => {
   it("createSignedFetch adds auth headers with EOA address", async () => {
     let capturedHeaders: Record<string, string> = {};
     const capturingFetch = vi.fn().mockImplementation(async (_input: unknown, init?: RequestInit) => {
@@ -179,7 +179,7 @@ describe("@simple/agent relay", () => {
   });
 });
 
-describe("@simple/agent receipts", () => {
+describe("@superdupersimple/agent receipts", () => {
   beforeEach(() => {
     vi.clearAllMocks();
   });
@@ -244,7 +244,7 @@ describe("@simple/agent receipts", () => {
   });
 });
 
-describe("@simple/agent sweep nonce uniqueness", () => {
+describe("@superdupersimple/agent sweep nonce uniqueness", () => {
   it("crypto.getRandomValues produces unique nonces each call", () => {
     const nonces = new Set<string>();
     for (let i = 0; i < 100; i++) {
@@ -257,7 +257,7 @@ describe("@simple/agent sweep nonce uniqueness", () => {
   });
 });
 
-describe("@simple/agent parallel send nonces", () => {
+describe("@superdupersimple/agent parallel send nonces", () => {
   it("random uint192 nonce keys are unique", () => {
     const keys = new Set<bigint>();
     for (let i = 0; i < 50; i++) {
@@ -282,7 +282,7 @@ describe("@simple/agent parallel send nonces", () => {
   });
 });
 
-describe("@simple/agent receipt polling interval", () => {
+describe("@superdupersimple/agent receipt polling interval", () => {
   it("waitForReceipt uses 200ms polling interval by default", async () => {
     let callCount = 0;
     const fakeFetch = vi.fn().mockImplementation(async () => {
@@ -317,7 +317,7 @@ describe("@simple/agent receipt polling interval", () => {
 // ══════════════════════════════════════════════════════════════
 // Regression: receipt timeout now returns timedOut (not same as revert)
 // ══════════════════════════════════════════════════════════════
-describe("@simple/agent receipts regression: timedOut flag", () => {
+describe("@superdupersimple/agent receipts regression: timedOut flag", () => {
   it("timeout returns timedOut: true (not just success: false)", async () => {
     // Always return null receipt → forces timeout
     const fakeFetch = vi.fn().mockResolvedValue({
@@ -383,7 +383,7 @@ describe("@simple/agent receipts regression: timedOut flag", () => {
 // ══════════════════════════════════════════════════════════════
 // Regression: SendResult.pending field exists
 // ══════════════════════════════════════════════════════════════
-describe("@simple/agent types regression: SendResult.pending", () => {
+describe("@superdupersimple/agent types regression: SendResult.pending", () => {
   it("SendResult type includes pending field", async () => {
     // Verify the type is importable and the shape is correct
     const result: import("./types").SendResult = {
@@ -399,7 +399,7 @@ describe("@simple/agent types regression: SendResult.pending", () => {
 // ══════════════════════════════════════════════════════════════
 // Regression: ReceiptResult.timedOut field exists
 // ══════════════════════════════════════════════════════════════
-describe("@simple/agent types regression: ReceiptResult.timedOut", () => {
+describe("@superdupersimple/agent types regression: ReceiptResult.timedOut", () => {
   it("ReceiptResult type includes timedOut field", async () => {
     const result: import("./receipts").ReceiptResult = {
       success: false,
@@ -410,7 +410,7 @@ describe("@simple/agent types regression: ReceiptResult.timedOut", () => {
   });
 });
 
-describe("@simple/agent index exports", () => {
+describe("@superdupersimple/agent index exports", () => {
   it("re-exports all public API", async () => {
     const pkg = await import("./index");
 

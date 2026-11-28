@@ -7,7 +7,7 @@
  * Children are stored in <store>/children/ as individual JSON files.
  */
 import { parseArgs } from "node:util";
-import { generateWallet, LIGHTHOUSE_URL, type AgentCredentials } from "@simple/agent";
+import { generateWallet, LIGHTHOUSE_URL, type AgentCredentials } from "@superdupersimple/agent";
 import { resolveStore, loadCredentials, saveCredentials } from "../store.js";
 import { fail, succeed } from "../output.js";
 import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync, chmodSync } from "node:fs";

@@ -54,7 +54,7 @@ Your human authorizes once through OAuth. After that, you have tools like `check
 ### Path D: SDK (programmatic, in-process)
 
 ```typescript
-import { generateWallet, sendSbc } from "@simple/agent";
+import { generateWallet, sendSbc } from "@superdupersimple/agent";
 const wallet = await generateWallet();
 ```
 
@@ -197,7 +197,7 @@ simple swarm drain
 Or programmatically via the SDK:
 
 ```typescript
-import { generateWallet, sendSbc } from "@simple/agent";
+import { generateWallet, sendSbc } from "@superdupersimple/agent";
 
 const children = await Promise.all(
   Array.from({ length: 5 }, () => generateWallet())

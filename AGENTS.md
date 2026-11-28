@@ -8,7 +8,7 @@
 packages/
   core/       SDK — sendSbc(), balance, deriveSmartAccount
   cli/        CLI — `simple <command>` (12 commands)
-  agent/      @simple/agent — re-exports core + constants
+  agent/      @superdupersimple/agent — re-exports core + constants
   extension/  Browser extension (WXT + React)
 
 workers/

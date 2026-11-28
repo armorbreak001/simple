@@ -1,7 +1,14 @@
 {
-  "name": "@simple/agent",
+  "name": "@superdupersimple/agent",
   "version": "0.9.0",
-  "private": true,
+  "description": "SDK for AI agents using Simple wallets on Radius",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/superdupersimple/simple.git",
+    "directory": "packages/agent"
+  },
+  "license": "MIT",
+  "keywords": ["simple", "wallet", "ai", "agent", "radius", "stablecoin", "sdk"],
   "type": "module",
   "main": "src/index.ts",
   "types": "src/index.ts",

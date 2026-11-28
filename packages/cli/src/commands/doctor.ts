@@ -5,7 +5,7 @@
  * and rate-limit headroom. Reports all checks in one pass.
  */
 import { parseArgs } from "node:util";
-import { LIGHTHOUSE_URL, RELAY_URL, DIRECTORY_URL, SBC, RADIUS_RPC } from "@simple/agent";
+import { LIGHTHOUSE_URL, RELAY_URL, DIRECTORY_URL, SBC, RADIUS_RPC } from "@superdupersimple/agent";
 import { resolveStore, loadCredentials, storageMode } from "../store.js";
 import { keychainAvailable, keychainBackend } from "../keychain.js";
 import { fail, succeed } from "../output.js";
@@ -108,7 +108,7 @@ export async function doctor(args: string[]): Promise<void> {
   if (creds) {
     t0 = Date.now();
     try {
-      const { createSignedFetch } = await import("@simple/agent");
+      const { createSignedFetch } = await import("@superdupersimple/agent");
       const signedFetch = createSignedFetch(RELAY_URL, creds.privateKey, creds.eoa);
       // RELAY_URL already includes /rpc/radius — use it directly
       const res = await signedFetch(RELAY_URL, {
@@ -172,7 +172,7 @@ export async function doctor(args: string[]): Promise<void> {
   if (creds) {
     t0 = Date.now();
     try {
-      const { createSignedFetch } = await import("@simple/agent");
+      const { createSignedFetch } = await import("@superdupersimple/agent");
       const signedFetch = createSignedFetch(RELAY_URL, creds.privateKey, creds.eoa);
       // RELAY_URL already includes /rpc/radius — use it directly
       const res = await signedFetch(RELAY_URL, {

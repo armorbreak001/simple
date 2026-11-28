@@ -37,7 +37,7 @@ POST /agent/register
 
 ---
 
-## Issue #3 — Ship `@simple/agent` package
+## Issue #3 — Ship `@superdupersimple/agent` package
 
 **Problem**: The working swarm code is scattered across `agent/swarm-batch.ts`, `agent/lib/signed-fetch.ts`, `agent/lib/agent-wallet.ts`, and `agent/send.ts`. Each script duplicates constants, relay auth, gas ceilings, and receipt polling.
 
@@ -53,7 +53,7 @@ POST /agent/register
 **Package structure**:
 ```
 packages/agent/
-  package.json        # @simple/agent, type: module, exports
+  package.json        # @superdupersimple/agent, type: module, exports
   src/
     index.ts          # Re-exports everything
     wallet.ts         # generateWallet(), deriveAddress() — from agent-wallet.ts
@@ -99,7 +99,7 @@ const sweep = await sweepEoaToSa(wallet);
 const receipt = await waitForReceipt(signedFetch, opHash);
 ```
 
-**Migration**: The existing `agent/` scripts become thin CLI wrappers that import from `@simple/agent`. The `agent/agent.test.ts` tests move to `packages/agent/src/__tests__/`.
+**Migration**: The existing `agent/` scripts become thin CLI wrappers that import from `@superdupersimple/agent`. The `agent/agent.test.ts` tests move to `packages/agent/src/__tests__/`.
 
 **Files**: New `packages/agent/` directory. Refactor `agent/send.ts`, `agent/swarm-batch.ts`, `agent/lib/signed-fetch.ts`, `agent/lib/agent-wallet.ts`.
 **Complexity**: Medium — mostly reorganization, not new logic. ~200 lines of package code, ~150 lines of test updates.
@@ -269,7 +269,7 @@ Add paths for:
 | 2 | **#6 — Document relay auth** | Docs only, unblocks agent developers | 30 min |
 | 3 | **#1/#2 — Register-without-drip** | Small feature, unblocks parent-funded swarms | 45 min |
 | 4 | **#4 — fund_agents MCP tool** | Medium feature, depends on #1 (auto-registers children) | 1.5 hr |
-| 5 | **#3 — @simple/agent package** | Reorganization, benefits from #1–#6 being done first | 2 hr |
+| 5 | **#3 — @superdupersimple/agent package** | Reorganization, benefits from #1–#6 being done first | 2 hr |
 
 **Total estimated**: ~5 hours for all 5 issues.
 
@@ -281,7 +281,7 @@ Issues #5 and #6 can be done in parallel. Issue #4 depends on #1 (register-witho
 
 ```
 #5 (consolidate fix) ──────────────────────┐
-                                            ├──→ #3 (@simple/agent package)
+                                            ├──→ #3 (@superdupersimple/agent package)
 #6 (relay docs) ───────────────────────────┤
                                             │
 #1/#2 (register-without-drip) ──→ #4 (fund_agents) ──┘

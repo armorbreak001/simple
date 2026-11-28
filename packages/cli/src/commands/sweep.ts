@@ -5,7 +5,7 @@
  * Falls back to SDK sweepEoaToSa (EIP-3009) on paymaster error.
  */
 import { parseArgs } from "node:util";
-import { LIGHTHOUSE_URL } from "@simple/agent";
+import { LIGHTHOUSE_URL } from "@superdupersimple/agent";
 import { privateKeyToAccount } from "viem/accounts";
 import { resolveStore, loadCredentials } from "../store.js";
 import { fail, succeed } from "../output.js";
@@ -84,7 +84,7 @@ export async function sweep(args: string[]): Promise<void> {
     // Fallback: try SDK EIP-3009 path
     if (!json) console.log("   ⚠️  Lighthouse sweep failed, trying SDK EIP-3009 fallback...");
     try {
-      const { sweepEoaToSa } = await import("@simple/agent");
+      const { sweepEoaToSa } = await import("@superdupersimple/agent");
       const result = await sweepEoaToSa(creds!);
       if (result.confirmed) {
         succeed(json, { swept: true, amount: result.amount.toString(), txHash: result.txHash, method: "eip3009" });

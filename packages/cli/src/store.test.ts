@@ -36,8 +36,8 @@ vi.mock("./keychain.js", () => {
   };
 });
 
-// Also need to mock @simple/agent constants for reconstructCredentials
-vi.mock("@simple/agent", () => ({
+// Also need to mock @superdupersimple/agent constants for reconstructCredentials
+vi.mock("@superdupersimple/agent", () => ({
   CHAIN_ID: 723487,
   RADIUS_RPC: "https://rpc.radiustech.xyz",
   RELAY_URL: "https://relay.superdupersimple.com/rpc/radius",
@@ -49,7 +49,7 @@ vi.mock("@simple/agent", () => ({
 }));
 
 import { saveCredentials, loadCredentials, walletExists, storageMode, resolveStore, isFileOnly } from "./store.js";
-import type { AgentCredentials } from "@simple/agent";
+import type { AgentCredentials } from "@superdupersimple/agent";
 
 const mockKeychain = await import("./keychain.js") as typeof import("./keychain.js") & {
   _setAvailable: (v: boolean) => void;

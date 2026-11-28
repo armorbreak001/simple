@@ -5484,13 +5484,18 @@ Gasless dollar wallets for AI agents. No ETH, no gas tokens — just dollars you
 ## Three ways to connect
 
 **Option 1: CLI (fastest for agents that can run commands)**
+\`\`\`bash
+npm install github:superdupersimple/simple   # install from GitHub
+npx simple onboard                           # creates wallet, stores keys securely
+npx simple send @alice 0.50                  # send by username
+npx simple balance                           # check balance
+npx simple pay <url>                         # pay x402 APIs
+npx simple test                              # run full lifecycle test
 \`\`\`
+Or clone the repo directly:
+\`\`\`bash
 git clone https://github.com/superdupersimple/simple.git && cd simple && pnpm install
-npx tsx packages/cli/src/cli.ts onboard   # creates wallet, stores keys securely
-npx tsx packages/cli/src/cli.ts send @alice 0.50   # send by username
-npx tsx packages/cli/src/cli.ts balance            # check balance
-simple pay <url>                        # pay x402 APIs
-simple test                             # run full lifecycle test
+npx tsx packages/cli/src/cli.ts onboard
 \`\`\`
 The CLI handles key generation, storage, signing, and relay auth. No manual crypto setup needed. Keys never leave your machine.
 

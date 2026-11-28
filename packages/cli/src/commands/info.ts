@@ -2,7 +2,7 @@
  * simple info [--json]
  */
 import { parseArgs } from "node:util";
-import { CHAIN_ID, LIGHTHOUSE_URL, RELAY_URL, DIRECTORY_URL, SBC, ENTRY_POINT, FACTORY } from "@simple/agent";
+import { CHAIN_ID, LIGHTHOUSE_URL, RELAY_URL, DIRECTORY_URL, SBC, ENTRY_POINT, FACTORY } from "@superdupersimple/agent";
 import { resolveStore, walletExists, storageMode } from "../store.js";
 import { succeed } from "../output.js";
 

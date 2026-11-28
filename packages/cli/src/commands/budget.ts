@@ -5,7 +5,7 @@
  * Request a spending budget from a sponsor. The sponsor gets a link to approve.
  */
 import { parseArgs } from "node:util";
-import { LIGHTHOUSE_URL } from "@simple/agent";
+import { LIGHTHOUSE_URL } from "@superdupersimple/agent";
 import { resolveStore, loadCredentials } from "../store.js";
 import { fail, succeed } from "../output.js";
 

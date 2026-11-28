@@ -9,7 +9,7 @@
 #   6. CLI command (simple info --json)
 #
 # Usage: bash workers/lighthouse/canary.sh [--store <path>]
-# Requires: npx tsx available, @simple/agent importable
+# Requires: npx tsx available, @superdupersimple/agent importable
 #
 # The canary wallet is stored at ~/.simple-canary/ (override with --store).
 # It costs $0.001 per run (the test send amount).

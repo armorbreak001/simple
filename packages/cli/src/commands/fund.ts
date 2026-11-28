@@ -2,7 +2,7 @@
  * simple fund <addr1> [addr2 ...] <amount> [--json]
  */
 import { parseArgs } from "node:util";
-import { LIGHTHOUSE_URL } from "@simple/agent";
+import { LIGHTHOUSE_URL } from "@superdupersimple/agent";
 import { resolveStore, loadCredentials } from "../store.js";
 import { fail, succeed } from "../output.js";
 

@@ -148,7 +148,7 @@ Put it in the same batch as an SA transfer and one UserOp empties both balances.
 | # | Item | Status |
 |---|------|--------|
 | 1 | Register-without-drip path for parent-funded children | Open |
-| 2 | Ship `@simple/agent` package (key mgmt, relay signing, batch builder, EIP-3009 sweep, 200ms receipts — ~150 lines) | Open |
+| 2 | Ship `@superdupersimple/agent` package (key mgmt, relay signing, batch builder, EIP-3009 sweep, 200ms receipts — ~150 lines) | Open |
 | 3 | `fund_agents` MCP tool — batch fund from caller's SA in one UserOp | Open |
 | 4 | Fix `/consolidate/execute` (`paymaster_error: not a valid hex address at [0].sender`) | Open |
 | 5 | Document relay auth scheme and allowed calls in `/skill` and `/openapi.json` | Open (openapi exists as of v0.9.0, relay auth not yet documented) |

@@ -151,7 +151,7 @@ Record what you find: how many bounties, peers, services.
 Pick the lighthouse funder SA as a safe recipient: `0x63f7A6D3Ae4f9Fe7769e8b306EE7b795A815D3C1`
 
 #### Option A: Direct relay (fastest, 2-3s)
-Use the `@simple/agent` SDK's `sendSbc()` function which signs and submits through the relay directly.
+Use the `@superdupersimple/agent` SDK's `sendSbc()` function which signs and submits through the relay directly.
 
 #### Option B: Propose Flow (lighthouse managed)
 ```
