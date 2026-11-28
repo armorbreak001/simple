@@ -18,7 +18,7 @@ set -euo pipefail
 
 STORE="${1:-$HOME/.simple-canary}"
 CLI="npx tsx packages/cli/src/cli.ts"
-BASE="https://simple-lighthouse.b-907.workers.dev"
+BASE="https://api.superdupersimple.com"
 PASS=0
 FAIL=0
 TOTAL_START=$(date +%s)

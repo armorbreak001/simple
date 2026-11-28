@@ -9,7 +9,7 @@
  * SIMPLE_DIRECTORY_URL is a single constant — change it when we move to a custom domain.
  */
 
-export const SIMPLE_DIRECTORY_URL = "https://simple-directory.b-907.workers.dev";
+export const SIMPLE_DIRECTORY_URL = "https://directory.superdupersimple.com";
 
 export interface DirectoryResult {
   /** Resolved on-chain destination address */

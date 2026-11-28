@@ -221,7 +221,7 @@ The relay enforces a calldata allowlist (relay `index.ts` lines 155–196):
 **Batch format**: `SimpleAccount.executeBatch(address[],uint256[],bytes[])` — each `dest` must be an allowed token, each `func` must be an allowed selector.
 
 ### C. Relay URL
-`https://simple-relay.b-907.workers.dev/rpc/radius`
+`https://relay.superdupersimple.com/rpc/radius`
 
 ### D. Rate limits
 - 60 requests per address per minute (relay-side)
@@ -245,8 +245,8 @@ Every request to the relay must include three headers:
 ```json
 {
   "servers": [
-    { "url": "https://simple-lighthouse.b-907.workers.dev" },
-    { "url": "https://simple-relay.b-907.workers.dev", "description": "Relay (bundler + paymaster)" }
+    { "url": "https://api.superdupersimple.com" },
+    { "url": "https://relay.superdupersimple.com", "description": "Relay (bundler + paymaster)" }
   ]
 }
 ```

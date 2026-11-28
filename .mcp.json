@@ -2,7 +2,7 @@
   "mcpServers": {
     "simple-wallet": {
       "type": "url",
-      "url": "https://simple-mcp.b-907.workers.dev/mcp"
+      "url": "https://mcp.superdupersimple.com/mcp"
     }
   }
 }

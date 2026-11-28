@@ -255,7 +255,7 @@ The UI should look like it ships from Teenage Engineering. Wildly simple. No exc
 - **SBC mint:** `DBAzBUXaLj1qANCseUPZz4sp9F8d2sc78C4vKjhbTGMA`, 9 decimals. Normalize to 6 for USD display.
 - **USDC mint:** `EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v`, 6 decimals. Already in USD scale.
 
-## Relay (simple-relay.b-907.workers.dev, learned 2026-11-25)
+## Relay (relay.superdupersimple.com, learned 2026-11-25)
 
 ### Radius endpoint (`/rpc/radius`)
 - **Full bundler + paymaster.** Supports `eth_sendUserOperation`, `eth_estimateUserOperationGas`, `pm_getPaymasterStubData`, `pm_getPaymasterData`.

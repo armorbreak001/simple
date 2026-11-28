@@ -33,7 +33,7 @@ function parseArgs(): { store: string; sponsor?: string } {
   return { store, sponsor };
 }
 
-const LIGHTHOUSE_URL = "https://simple-lighthouse.b-907.workers.dev";
+const LIGHTHOUSE_URL = "https://api.superdupersimple.com";
 
 async function main() {
   const { store, sponsor } = parseArgs();

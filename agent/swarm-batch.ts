@@ -14,11 +14,11 @@ import { toSimpleSmartAccount } from "permissionless/accounts";
 import { createBundlerClient, createPaymasterClient } from "viem/account-abstraction";
 import { writeFileSync, readFileSync, existsSync } from "node:fs";
 
-const LIGHTHOUSE = "https://simple-lighthouse.b-907.workers.dev";
-const DIRECTORY = "https://simple-directory.b-907.workers.dev";
+const LIGHTHOUSE = "https://api.superdupersimple.com";
+const DIRECTORY = "https://directory.superdupersimple.com";
 const BRALE_API = "https://brale.network/api";
 const RADIUS_RPC = "https://rpc.radiustech.xyz";
-const RELAY_URL = "https://simple-relay.b-907.workers.dev/rpc/radius";
+const RELAY_URL = "https://relay.superdupersimple.com/rpc/radius";
 const SBC = "0x33ad9e4BD16B69B5BFdED37D8B5D9fF9aba014Fb" as const;
 const ENTRY_POINT = "0xfA15FF1e8e3a66737fb161e4f9Fa8935daD7B04F" as const;
 const FACTORY = "0x7d8fB3E53d345601a02C3214e314f28668510b03" as const;

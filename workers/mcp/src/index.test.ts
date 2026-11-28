@@ -34,10 +34,10 @@ function createMockEnv(
 ): Env {
   return {
     AUTH_SERVER: {} as Env["AUTH_SERVER"],
-    AUTH_SERVER_URL: "https://simple-auth.b-907.workers.dev",
-    MCP_SERVER_URL: "https://simple-mcp.b-907.workers.dev/mcp",
-    LIGHTHOUSE_URL: "https://simple-lighthouse.b-907.workers.dev",
-    DIRECTORY_URL: "https://simple-directory.b-907.workers.dev",
+    AUTH_SERVER_URL: "https://auth.superdupersimple.com",
+    MCP_SERVER_URL: "https://mcp.superdupersimple.com/mcp",
+    LIGHTHOUSE_URL: "https://api.superdupersimple.com",
+    DIRECTORY_URL: "https://directory.superdupersimple.com",
     LIGHTHOUSE_SERVICE: createMockLighthouseService(lighthouseResponses) as unknown as Fetcher,
     MCP_INTERNAL_SECRET: "test-mcp-secret",
   };
@@ -63,7 +63,7 @@ function buildHandler(
   const handler = createMcpHandler(factory);
 
   return async (body: unknown) => {
-    const request = new Request("https://simple-mcp.b-907.workers.dev/mcp", {
+    const request = new Request("https://mcp.superdupersimple.com/mcp", {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -505,7 +505,7 @@ describe("Phase 7 validation: EOA default and approval status", () => {
       "POST /send/propose": {
         mode: "approval",
         proposalId: "abc123",
-        approveUrl: "https://simple-lighthouse.b-907.workers.dev/approve/abc123",
+        approveUrl: "https://api.superdupersimple.com/approve/abc123",
       },
     });
     const fetchMcp = buildHandler(DEFAULT_PROPS, env, ["mcp:read", "mcp:send"]);

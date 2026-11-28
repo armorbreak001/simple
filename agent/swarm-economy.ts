@@ -33,9 +33,9 @@ import { writeFileSync, mkdirSync } from "node:fs";
 
 const RADIUS_RPC = "https://rpc.radiustech.xyz";
 const RELAY_URL =
-  "https://simple-relay.b-907.workers.dev/rpc/radius";
-const LIGHTHOUSE = "https://simple-lighthouse.b-907.workers.dev";
-const DIRECTORY = "https://simple-directory.b-907.workers.dev";
+  "https://relay.superdupersimple.com/rpc/radius";
+const LIGHTHOUSE = "https://api.superdupersimple.com";
+const DIRECTORY = "https://directory.superdupersimple.com";
 const BRALE_API = "https://brale.network/api";
 const SBC = "0x33ad9e4BD16B69B5BFdED37D8B5D9fF9aba014Fb" as const;
 const ENTRY_POINT =

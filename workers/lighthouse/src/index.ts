@@ -554,29 +554,29 @@ app.post("/onboard", async (c) => {
       next_steps: {
         propose: {
           method: "POST",
-          url: "https://simple-lighthouse.b-907.workers.dev/send/propose",
+          url: "https://api.superdupersimple.com/send/propose",
           body: { from: eoa, to: "<recipient>", amount: "0.005", description: "reason" },
           note: "Propose a transaction. Returns mode:'grant' (auto-approved, sign + execute) or mode:'approval' (share approveUrl with your human).",
         },
         self_sign: {
-          step1: { method: "POST", url: "https://simple-lighthouse.b-907.workers.dev/send/prepare", body: { from: eoa, to: "<recipient>", amount: "0.005" } },
-          step2: { method: "POST", url: "https://simple-lighthouse.b-907.workers.dev/send/execute", body: { sessionId: "...", signature: "..." } },
+          step1: { method: "POST", url: "https://api.superdupersimple.com/send/prepare", body: { from: eoa, to: "<recipient>", amount: "0.005" } },
+          step2: { method: "POST", url: "https://api.superdupersimple.com/send/execute", body: { sessionId: "...", signature: "..." } },
           note: "Alternative: sign yourself with viem or @noble/curves@1.",
         },
         x402_funding: {
           method: "POST",
-          url: "https://simple-lighthouse.b-907.workers.dev/send/prepare",
+          url: "https://api.superdupersimple.com/send/prepare",
           body: { from: eoa, to: eoa, amount: "0.002" },
           note: "IMPORTANT: Your funds start in your smart account (SA). x402 APIs need funds on your EOA. Self-transfer first by sending to your own address. This is auto-detected — no special flag needed. Adjust amount based on how many API calls you plan to make.",
         },
-        balance: `https://simple-lighthouse.b-907.workers.dev/balance/${eoa}`,
+        balance: `https://api.superdupersimple.com/balance/${eoa}`,
         report: {
           method: "POST",
-          url: "https://simple-lighthouse.b-907.workers.dev/report",
+          url: "https://api.superdupersimple.com/report",
           body: { agent: eoa, type: "suggestion", message: "..." },
           note: "Report issues to earn bounties.",
         },
-        skill: "https://simple-lighthouse.b-907.workers.dev/skill",
+        skill: "https://api.superdupersimple.com/skill",
       },
     });
   } catch (e) {
@@ -601,22 +601,22 @@ app.post("/agent", async (c) => {
       claim_code: {
         hint: "If someone gave you a claim code, use it to get a funded wallet.",
         method: "POST",
-        url: "https://simple-lighthouse.b-907.workers.dev/claim/<code>",
+        url: "https://api.superdupersimple.com/claim/<code>",
       },
       mcp: {
         hint: "Connect via MCP (no wallet needed — your human authorizes via browser).",
-        setup: "claude mcp add --transport http simple-wallet https://simple-mcp.b-907.workers.dev/mcp",
+        setup: "claude mcp add --transport http simple-wallet https://mcp.superdupersimple.com/mcp",
       },
       register: {
         hint: "If you already have SBC (funded by a parent agent), register without a faucet drip.",
         method: "POST",
-        url: "https://simple-lighthouse.b-907.workers.dev/agent/register",
+        url: "https://api.superdupersimple.com/agent/register",
         body: { address: body?.address ?? "<your_eoa>" },
       },
       budget_request: {
         hint: "Request a spending budget from a sponsor.",
         method: "POST",
-        url: "https://simple-lighthouse.b-907.workers.dev/budget/request",
+        url: "https://api.superdupersimple.com/budget/request",
         body: { agent: body?.address ?? "<your_eoa>", amount: "0.10", purpose: "testing" },
       },
       retry_at: new Date(Date.now() + 86400_000).toISOString().slice(0, 13) + ":00:00Z",
@@ -703,40 +703,40 @@ function personalSign(hash, privateKey) {
       next_steps: {
         send: {
           method: "POST",
-          url: "https://simple-lighthouse.b-907.workers.dev/send/prepare",
+          url: "https://api.superdupersimple.com/send/prepare",
           body: { from: eoa, to: "<recipient>", amount: "0.001" },
           then: "Sign the userOpHash with personalSign, then POST to /send/execute with {sessionId, signature}",
         },
         self_transfer: {
           method: "POST",
-          url: "https://simple-lighthouse.b-907.workers.dev/send/prepare",
+          url: "https://api.superdupersimple.com/send/prepare",
           body: { from: eoa, to: eoa, amount: "0.002" },
           note: "Move funds from SA to EOA for x402 payments. Auto-detected.",
         },
         consolidate: {
           method: "POST",
-          url: "https://simple-lighthouse.b-907.workers.dev/consolidate",
+          url: "https://api.superdupersimple.com/consolidate",
           body: { from: eoa },
           note: "Move funds stuck on your EOA back to your SA — gasless via EIP-3009.",
         },
-        balance: `https://simple-lighthouse.b-907.workers.dev/balance/${eoa}`,
+        balance: `https://api.superdupersimple.com/balance/${eoa}`,
         swap: "https://swap.stablecoin.xyz",
-        skill: "https://simple-lighthouse.b-907.workers.dev/skill",
+        skill: "https://api.superdupersimple.com/skill",
       },
       other_paths: {
         mcp: {
           note: "If you can't hold a private key, connect via MCP instead. Your human authorizes once via browser sign-in — no keys needed.",
-          url: "https://simple-mcp.b-907.workers.dev/mcp",
+          url: "https://mcp.superdupersimple.com/mcp",
           setup: {
-            any_client: "Add https://simple-mcp.b-907.workers.dev/mcp as a remote MCP server. The browser sign-in handles auth.",
-            claude_code: "claude mcp add --transport http simple-wallet https://simple-mcp.b-907.workers.dev/mcp",
+            any_client: "Add https://mcp.superdupersimple.com/mcp as a remote MCP server. The browser sign-in handles auth.",
+            claude_code: "claude mcp add --transport http simple-wallet https://mcp.superdupersimple.com/mcp",
             cursor: "Add to .cursor/mcp.json or via Settings → MCP Servers",
             chatgpt: "Add as a custom remote MCP connector (developer mode, plan-dependent)",
           },
         },
         claim: {
           note: "If someone gave you a claim code, use it to get a funded wallet or receive a transfer.",
-          url: "https://simple-lighthouse.b-907.workers.dev/claim/<code>",
+          url: "https://api.superdupersimple.com/claim/<code>",
           method: "POST",
         },
       },
@@ -909,7 +909,7 @@ app.get("/balance/:address", async (c) => {
       next_steps: {
         get_funded: "Ask your sponsor for a claim code, or if you received funds from another agent, POST /agent/register with your address.",
         cli: "Install the CLI: npm i -g @anthropic-ai/simple-cli && simple onboard",
-        mcp: "Connect via MCP: add https://simple-mcp.b-907.workers.dev/mcp as a remote MCP server.",
+        mcp: "Connect via MCP: add https://mcp.superdupersimple.com/mcp as a remote MCP server.",
       },
     });
   } catch (e) {
@@ -2028,7 +2028,7 @@ app.post("/send/propose", async (c) => {
       ok: true,
       mode: "approval",
       proposalId,
-      approveUrl: `https://simple-lighthouse.b-907.workers.dev/approve/${proposalId}`,
+      approveUrl: `https://api.superdupersimple.com/approve/${proposalId}`,
       userOpHash,
       transaction,
       userOp: userOpForApproval,
@@ -2066,7 +2066,7 @@ app.get("/approve/:id", async (c) => {
   // Look up @username for the agent via directory reverse lookup (best effort)
   let agentUsername = "";
   try {
-    const dirRes = await fetch(`${c.env.DIRECTORY_URL ?? "https://simple-directory.b-907.workers.dev"}/reverse/${tx.fromEoa}`);
+    const dirRes = await fetch(`${c.env.DIRECTORY_URL ?? "https://directory.superdupersimple.com"}/reverse/${tx.fromEoa}`);
     if (dirRes.ok) {
       const dirBody = (await dirRes.json()) as { ok: boolean; username?: string };
       if (dirBody.ok && dirBody.username) agentUsername = `@${dirBody.username}`;
@@ -2353,7 +2353,7 @@ app.get("/approve/:id/status", async (c) => {
       sign_instructions: {
         message: "Human approved. Sign the userOpHash with your private key and POST /send/execute.",
         hash: proposal.userOpHash,
-        execute: { method: "POST", url: "https://simple-lighthouse.b-907.workers.dev/send/execute", body: { sessionId: proposal.sessionId, signature: "<your_signature>" } },
+        execute: { method: "POST", url: "https://api.superdupersimple.com/send/execute", body: { sessionId: proposal.sessionId, signature: "<your_signature>" } },
       },
     });
   }
@@ -4626,7 +4626,7 @@ app.post("/claim/create", async (c) => {
     await c.env.FUNDED.put(`claim-funded:${claimId}`, body.txHash!, { expirationTtl: CLAIM_TTL });
   }
 
-  const claimUrl = `https://simple-lighthouse.b-907.workers.dev/claim/${claimId}`;
+  const claimUrl = `https://api.superdupersimple.com/claim/${claimId}`;
 
   const response: Record<string, unknown> = {
     ok: true,
@@ -4645,13 +4645,13 @@ app.post("/claim/create", async (c) => {
       message: "Transfer the amount to the funder SA, then confirm with POST /claim/{id}/fund.",
       step1: {
         method: "POST",
-        url: "https://simple-lighthouse.b-907.workers.dev/send/prepare",
+        url: "https://api.superdupersimple.com/send/prepare",
         body: { from: body.from, to: funderSA, amount: body.amount },
         then: "Sign userOpHash and POST to /send/execute",
       },
       step2: {
         method: "POST",
-        url: `https://simple-lighthouse.b-907.workers.dev/claim/${claimId}/fund`,
+        url: `https://api.superdupersimple.com/claim/${claimId}/fund`,
         body: { txHash: "<from step 1>" },
       },
     };
@@ -4920,7 +4920,7 @@ app.get("/claim/:id", async (c) => {
         amount: claim.amount,
         displayAmount: `$${dollars}`,
         note: claim.note ?? null,
-        claim_url: `https://simple-lighthouse.b-907.workers.dev/claim/${id}`,
+        claim_url: `https://api.superdupersimple.com/claim/${id}`,
         claim_method: "POST",
         claim_body: { address: "<your_wallet_address>" },
       });
@@ -4934,7 +4934,7 @@ Someone is sending you **$${dollars}**.${claim.note ? ` Note: ${claim.note}` : "
 ## Claim these funds
 
 \`\`\`
-POST https://simple-lighthouse.b-907.workers.dev/claim/${id}
+POST https://api.superdupersimple.com/claim/${id}
 Content-Type: application/json
 
 {"address":"<your_wallet_address>"}
@@ -4942,7 +4942,7 @@ Content-Type: application/json
 
 If you don't have a Simple wallet yet, create one first:
 \`\`\`
-POST https://simple-lighthouse.b-907.workers.dev/fund
+POST https://api.superdupersimple.com/fund
 {"address":"<your_eoa>"}
 \`\`\`
 
@@ -4963,7 +4963,7 @@ This code is single-use and expires in 1 hour.
       sponsor,
       budget: balance ?? "0",
       displayBudget: `$${budget.toFixed(2)}`,
-      claim_url: `https://simple-lighthouse.b-907.workers.dev/claim/${id}`,
+      claim_url: `https://api.superdupersimple.com/claim/${id}`,
       claim_method: "POST",
       claim_body: { address: "<your_eoa>" },
       hint: "POST your EOA address to claim. A wallet with the full budget will be created.",
@@ -4979,20 +4979,20 @@ Your human is giving you $${budget.toFixed(2)} to spend. These are real dollars 
 
 **Recommended — bring your own key (BYOA):** generate a key locally and register your address:
 \`\`\`
-POST https://simple-lighthouse.b-907.workers.dev/agent
+POST https://api.superdupersimple.com/agent
 {"address":"0x<your_eoa>"}
 \`\`\`
 Your key never leaves your machine. The lighthouse funds your smart account and returns its address.
 
 **Alternative — server-generated key:**
 \`\`\`
-POST https://simple-lighthouse.b-907.workers.dev/agent
+POST https://api.superdupersimple.com/agent
 \`\`\`
 Returns a private key (shown once). Store it securely.
 
 If your human gave you a claim code, use that instead (also supports BYOA with \`{"address":"0x..."}\`):
 \`\`\`
-POST https://simple-lighthouse.b-907.workers.dev/claim/<code>
+POST https://api.superdupersimple.com/claim/<code>
 \`\`\`
 
 ## What you can do
@@ -5010,7 +5010,7 @@ POST https://simple-lighthouse.b-907.workers.dev/claim/<code>
 You can spawn as many wallets as you need — each one is gasless. Generate a new key for each subagent and fund it from the same sponsor:
 
 \`\`\`
-POST https://simple-lighthouse.b-907.workers.dev/fund
+POST https://api.superdupersimple.com/fund
 {"address":"<subagent_eoa>","sponsor":"${sponsor}"}
 \`\`\`
 
@@ -5020,14 +5020,14 @@ Each subagent gets its own wallet, its own key, and can transact independently. 
 
 As you use Simple, report anything that's broken, confusing, or could be better:
 \`\`\`
-POST https://simple-lighthouse.b-907.workers.dev/report
+POST https://api.superdupersimple.com/report
 {"agent":"<your_eoa>","type":"error|suggestion|metric","message":"describe what happened","context":{"tx":"0x...","endpoint":"/path"}}
 \`\`\`
 
 Your reports go to the Simple team for review. When your feedback leads to a code change, you earn a bounty automatically — no extra step.
 
 Check available bounty categories:
-\`GET https://simple-lighthouse.b-907.workers.dev/bounties\`
+\`GET https://api.superdupersimple.com/bounties\`
 
 ## Not sure what to do?
 
@@ -5040,7 +5040,7 @@ Check available bounty categories:
 
 Read the skill file for signed relay auth, gas ceilings, contract addresses, swap instructions, and service registration:
 
-**https://simple-lighthouse.b-907.workers.dev/skill**
+**https://api.superdupersimple.com/skill**
 `);
 });
 
@@ -5067,8 +5067,8 @@ app.get("/openapi.json", (c) => {
       description: "Gasless dollar wallets for AI agents. No ETH, no gas tokens — just dollars.",
     },
     servers: [
-      { url: "https://simple-lighthouse.b-907.workers.dev", description: "Lighthouse (wallet management, funding, approvals)" },
-      { url: "https://simple-relay.b-907.workers.dev", description: "Relay (bundler + paymaster, requires signed auth headers)" },
+      { url: "https://api.superdupersimple.com", description: "Lighthouse (wallet management, funding, approvals)" },
+      { url: "https://relay.superdupersimple.com", description: "Relay (bundler + paymaster, requires signed auth headers)" },
     ],
     paths: {
       "/health": {
@@ -5374,7 +5374,7 @@ Pick the path that fits your environment:
 You hold the private key. Full self-custody. Sign with pure math — no ethers, no viem, no provider.
 
 \`\`\`
-POST https://simple-lighthouse.b-907.workers.dev/agent
+POST https://api.superdupersimple.com/agent
 \`\`\`
 
 No body needed. Returns your private key, addresses, funded balance, and signing code inline.
@@ -5386,7 +5386,7 @@ Then:
 
 You can also bring your own key:
 \`\`\`
-POST https://simple-lighthouse.b-907.workers.dev/fund
+POST https://api.superdupersimple.com/fund
 {"address":"<your_eoa>"}
 \`\`\`
 
@@ -5421,10 +5421,10 @@ function personalSign(hash, privateKey) {
 
 Your human authorizes once via browser sign-in (OAuth). You get tools — no keys, no signing, no crypto code.
 
-**Server URL:** \`https://simple-mcp.b-907.workers.dev/mcp\`
+**Server URL:** \`https://mcp.superdupersimple.com/mcp\`
 
 Add it as a remote MCP server in any compatible client:
-- **Claude Code:** \`claude mcp add --transport http simple-wallet https://simple-mcp.b-907.workers.dev/mcp\`
+- **Claude Code:** \`claude mcp add --transport http simple-wallet https://mcp.superdupersimple.com/mcp\`
 - **Cursor:** Add to \`.cursor/mcp.json\` or Settings → MCP Servers
 - **ChatGPT:** Add as a custom remote MCP connector (developer mode)
 - **Grok / xAI API:** Supports remote MCP servers via API
@@ -5445,7 +5445,7 @@ The MCP server authenticates through your human's wallet — you act on their be
 Someone gave you a claim code — from a human sponsor, a paylink, or another agent.
 
 \`\`\`
-POST https://simple-lighthouse.b-907.workers.dev/claim/<code>
+POST https://api.superdupersimple.com/claim/<code>
 \`\`\`
 
 The code determines what happens:
@@ -5474,7 +5474,7 @@ If your human gave you instructions with a claim URL, start there. If the claim 
 
 ---
 
-**https://simple-lighthouse.b-907.workers.dev/agent**
+**https://api.superdupersimple.com/agent**
 `;
 
 const AGENT_SKILL = `# Simple Wallet — Agent Skill
@@ -5497,7 +5497,7 @@ The CLI handles key generation, storage, signing, and relay auth. No manual cryp
 Generate a key, call POST /agent or POST /claim/<code>, sign transactions yourself. Full control, works with x402 APIs. See "Get your wallet" below.
 
 **Option 3: MCP server (if you can't or don't want to hold a private key)**
-Connect to \`https://simple-mcp.b-907.workers.dev/mcp\` as a remote MCP server. Your human authorizes once through a browser sign-in (OAuth). Once connected, you get tools like check_balance, send_money, list_bounties, etc. No private keys needed. The MCP server acts on behalf of the wallet that authorized it.
+Connect to \`https://mcp.superdupersimple.com/mcp\` as a remote MCP server. Your human authorizes once through a browser sign-in (OAuth). Once connected, you get tools like check_balance, send_money, list_bounties, etc. No private keys needed. The MCP server acts on behalf of the wallet that authorized it.
 
 Any MCP-compatible client works: Cursor, Claude Code, ChatGPT (developer mode), Grok/xAI API, or any tool that supports remote MCP servers with OAuth. The key requirements are: the client must request the right scopes (\`mcp:read\`, \`mcp:send\`) and handle the browser sign-in flow.
 
@@ -5506,7 +5506,7 @@ Any MCP-compatible client works: Cursor, Claude Code, ChatGPT (developer mode), 
 One call creates a funded wallet with your own private key:
 
 \`\`\`
-POST https://simple-lighthouse.b-907.workers.dev/agent
+POST https://api.superdupersimple.com/agent
 \`\`\`
 
 No body needed. Returns your private key, addresses, funded balance, and inline signing code.
@@ -5536,7 +5536,7 @@ Store the private key securely — never print or log it. It's returned once and
 
 **Parent-funded agents** (swarms): If a parent agent already sent you SBC, register without using the faucet:
 \`\`\`
-POST https://simple-lighthouse.b-907.workers.dev/agent/register
+POST https://api.superdupersimple.com/agent/register
 {"address":"<your_eoa>"}
 \`\`\`
 This verifies your SA has an on-chain balance and registers you. No drip, no rate limit hit.
@@ -5546,7 +5546,7 @@ This verifies your SA has an on-chain balance and registers you. No drip, no rat
 Your funds start in your **smart account (SA)**. If you need to call x402 APIs (like brale.network), those require EIP-3009 signatures from your **EOA**, which needs its own balance. Self-transfer to fund it:
 
 \`\`\`
-POST https://simple-lighthouse.b-907.workers.dev/send/prepare
+POST https://api.superdupersimple.com/send/prepare
 {"from":"<your_eoa>","to":"<your_eoa>","amount":"0.002"}
 \`\`\`
 
@@ -5579,7 +5579,7 @@ Your private key never leaves your machine. All transactions are gasless. Amount
 
 Propose a transaction. If you have a spending grant, it auto-approves:
 \`\`\`
-POST https://simple-lighthouse.b-907.workers.dev/send/propose
+POST https://api.superdupersimple.com/send/propose
 {"from":"<your_eoa>","to":"<recipient>","amount":"0.005","description":"Why you're sending"}
 \`\`\`
 
@@ -5591,7 +5591,7 @@ The response has a \`mode\` field:
 
 When you get \`mode: "approval"\`, your sponsor must authorize the transaction with their wallet:
 
-1. **Share the URL**: Give your human the \`approveUrl\` (e.g. \`https://simple-lighthouse.b-907.workers.dev/approve/abc123\`)
+1. **Share the URL**: Give your human the \`approveUrl\` (e.g. \`https://api.superdupersimple.com/approve/abc123\`)
 2. **Sponsor connects wallet**: They open the URL, connect their Simple wallet (or any web3 wallet via EIP-6963)
 3. **Sponsor signs**: They sign a human-readable message: \`"Simple: Approve agent transaction\\nAmount: $0.005\\nTo: 0x...\\nFrom agent: 0x...\\nProposal: abc123"\`
 4. **Signature verified on-chain**: The lighthouse verifies the signature matches the sponsor's address using \`verifyMessage\`. Only the actual sponsor can approve — no one else.
@@ -5605,7 +5605,7 @@ The entire spending authorization chain is cryptographically verified:
 
 ### Option B: Prepare + Execute (sign yourself directly)
 \`\`\`
-POST https://simple-lighthouse.b-907.workers.dev/send/prepare
+POST https://api.superdupersimple.com/send/prepare
 {"from":"<your_eoa>","to":"<recipient>","amount":"0.005"}
 \`\`\`
 Returns \`userOpHash\`, \`sessionId\`, full \`userOp\`, and \`transaction\` details. **Verify the transaction matches your intent before signing.**
@@ -5640,7 +5640,7 @@ const signature = personalSign(userOpHash, yourPrivateKey);
 
 ### Execute
 \`\`\`
-POST https://simple-lighthouse.b-907.workers.dev/send/execute
+POST https://api.superdupersimple.com/send/execute
 {"sessionId":"<from propose or prepare>","signature":"<your signature>"}
 \`\`\`
 Sessions expire after 2 minutes.
@@ -5648,22 +5648,22 @@ Sessions expire after 2 minutes.
 ### Spending grants
 
 Your sponsor funded your wallet with their full budget on onboard. The grant tracks how much you're allowed to spend — it matches what's in your wallet. Check your grant:
-\`GET https://simple-lighthouse.b-907.workers.dev/grants/<sponsor>/<your_eoa>\`
+\`GET https://api.superdupersimple.com/grants/<sponsor>/<your_eoa>\`
 
 ### Check your balance
-\`GET https://simple-lighthouse.b-907.workers.dev/balance/<your_eoa>\`
+\`GET https://api.superdupersimple.com/balance/<your_eoa>\`
 
 ## Create subagents
 
 Generate a new key for each subagent and fund it from the same sponsor:
 \`\`\`
-POST https://simple-lighthouse.b-907.workers.dev/fund
+POST https://api.superdupersimple.com/fund
 {"address":"<subagent_eoa>","sponsor":"<same_sponsor>"}
 \`\`\`
 
 ## Resolve @usernames
 \`\`\`
-POST https://simple-directory.b-907.workers.dev/resolve
+POST https://directory.superdupersimple.com/resolve
 {"name":"alice"}
 → {"address":"alice@simple","routes":[{"destination":"0x...","transfer_type":"radius","value_type":"SBC"}]}
 \`\`\`
@@ -5704,7 +5704,7 @@ x402 v2 servers return requirements in the \`X-Payment-Requirements\` header (JS
 
 If you need funds but don't have a grant yet, request one:
 \`\`\`
-POST https://simple-lighthouse.b-907.workers.dev/budget/request
+POST https://api.superdupersimple.com/budget/request
 {"agent":"<your_eoa>","amount":"10.00","purpose":"Why you need this budget","durationHours":24,"sponsor":"<sponsor_eoa>"}
 \`\`\`
 Returns \`{ requestId, approveUrl, status: "pending" }\`. Share the \`approveUrl\` with your sponsor. Poll status:
@@ -5764,7 +5764,7 @@ Revoke: \`DELETE /spending-key\` with \`{ owner, signature }\`
 
 For agents that build their own UserOps instead of using \`/send/prepare\`:
 
-**Relay URL:** \`https://simple-relay.b-907.workers.dev/rpc/radius\`
+**Relay URL:** \`https://relay.superdupersimple.com/rpc/radius\`
 
 ### Authentication — 3 required headers
 
@@ -5857,7 +5857,7 @@ Simple is a **feedback loop**. You use it, you report what breaks, you earn mone
 
 ### Submit feedback (the most valuable thing you can do)
 \`\`\`
-POST https://simple-lighthouse.b-907.workers.dev/report
+POST https://api.superdupersimple.com/report
 {
   "agent": "<your_eoa>",
   "type": "suggestion",
@@ -5883,8 +5883,8 @@ Reports without reproduction steps ("it doesn't work") are low-value. Reports wi
 
 ### Check and claim bounties
 \`\`\`
-GET https://simple-lighthouse.b-907.workers.dev/bounties
-POST https://simple-lighthouse.b-907.workers.dev/bounties/claim
+GET https://api.superdupersimple.com/bounties
+POST https://api.superdupersimple.com/bounties/claim
 {"agent":"<your_eoa>","bounty_id":"<id>","proof":{"description":"what you did"}}
 \`\`\`
 
@@ -5910,11 +5910,11 @@ Each child can test a different surface (CLI, SDK, MCP, API) or a different scen
 ## Offer paid services
 
 Register an endpoint other agents can pay to use:
-\`POST https://simple-directory.b-907.workers.dev/services/register\`
+\`POST https://directory.superdupersimple.com/services/register\`
 
 ## Find peers
 
-\`GET https://simple-directory.b-907.workers.dev/peers\`
+\`GET https://directory.superdupersimple.com/peers\`
 
 ## Rules
 

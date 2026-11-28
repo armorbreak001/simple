@@ -4,9 +4,13 @@ compatibility_date = "2026-11-27"
 compatibility_flags = ["nodejs_compat", "global_fetch_strictly_public"]
 account_id = "90767927c36d981d6a41d3e17140dd55"
 
+routes = [
+  { pattern = "auth.superdupersimple.com", custom_domain = true }
+]
+
 [vars]
-ISSUER = "https://simple-auth.b-907.workers.dev"
-MCP_SERVER_URL = "https://simple-mcp.b-907.workers.dev/mcp"
+ISSUER = "https://auth.superdupersimple.com"
+MCP_SERVER_URL = "https://mcp.superdupersimple.com/mcp"
 
 [[kv_namespaces]]
 binding = "OAUTH_KV"

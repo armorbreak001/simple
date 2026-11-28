@@ -62,9 +62,9 @@ describe("@simple/agent constants", () => {
     expect(c.ENTRY_POINT).toMatch(/^0x[0-9a-fA-F]{40}$/);
     expect(c.FACTORY).toMatch(/^0x[0-9a-fA-F]{40}$/);
     expect(c.RADIUS_RPC).toContain("radiustech.xyz");
-    expect(c.RELAY_URL).toContain("simple-relay");
-    expect(c.LIGHTHOUSE_URL).toContain("simple-lighthouse");
-    expect(c.DIRECTORY_URL).toContain("simple-directory");
+    expect(c.RELAY_URL).toContain("relay");
+    expect(c.LIGHTHOUSE_URL).toContain("api");
+    expect(c.DIRECTORY_URL).toContain("directory");
     expect(c.GAS_CEILINGS.preVerificationGas).toBe(25_000n);
     expect(c.GAS_CEILINGS.verificationGasLimit).toBe(240_000n);
     expect(c.GAS_CEILINGS.callGasLimit).toBe(150_000n);
@@ -80,12 +80,12 @@ describe("@simple/agent types", () => {
     expect(creds.eoa).toMatch(/^0x/);
     expect(creds.smartAccount).toBeDefined();
     expect(creds.chain.id).toBe(723487);
-    expect(creds.relay).toContain("simple-relay");
+    expect(creds.relay).toContain("relay");
     expect(creds.sbc).toMatch(/^0x/);
     expect(creds.entryPoint).toMatch(/^0x/);
     expect(creds.factory).toMatch(/^0x/);
-    expect(creds.directory).toContain("simple-directory");
-    expect(creds.lighthouse).toContain("simple-lighthouse");
+    expect(creds.directory).toContain("directory");
+    expect(creds.lighthouse).toContain("superdupersimple");
   });
 });
 
@@ -133,7 +133,7 @@ describe("@simple/agent relay", () => {
 
     try {
       const { createSignedFetch } = await import("./relay");
-      const RELAY = "https://simple-relay.b-907.workers.dev/rpc/radius";
+      const RELAY = "https://relay.superdupersimple.com/rpc/radius";
       const KEY = "0xdeadbeef0123456789abcdef0123456789abcdef0123456789abcdef01234567" as `0x${string}`;
       const EOA = "0xAgentEoaAddress0000000000000000000000000" as `0x${string}`;
 
@@ -165,7 +165,7 @@ describe("@simple/agent relay", () => {
 
     try {
       const { createSignedFetch } = await import("./relay");
-      const RELAY = "https://simple-relay.b-907.workers.dev/rpc/radius";
+      const RELAY = "https://relay.superdupersimple.com/rpc/radius";
       const KEY = "0xdeadbeef0123456789abcdef0123456789abcdef0123456789abcdef01234567" as `0x${string}`;
       const EOA = "0xAgentEoaAddress0000000000000000000000000" as `0x${string}`;
 

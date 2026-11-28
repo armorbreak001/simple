@@ -4,11 +4,15 @@ compatibility_date = "2026-11-27"
 compatibility_flags = ["nodejs_compat"]
 account_id = "90767927c36d981d6a41d3e17140dd55"
 
+routes = [
+  { pattern = "mcp.superdupersimple.com", custom_domain = true }
+]
+
 [vars]
-AUTH_SERVER_URL = "https://simple-auth.b-907.workers.dev"
-MCP_SERVER_URL = "https://simple-mcp.b-907.workers.dev/mcp"
-LIGHTHOUSE_URL = "https://simple-lighthouse.b-907.workers.dev"
-DIRECTORY_URL = "https://simple-directory.b-907.workers.dev"
+AUTH_SERVER_URL = "https://auth.superdupersimple.com"
+MCP_SERVER_URL = "https://mcp.superdupersimple.com/mcp"
+LIGHTHOUSE_URL = "https://api.superdupersimple.com"
+DIRECTORY_URL = "https://directory.superdupersimple.com"
 
 [[services]]
 binding = "AUTH_SERVER"

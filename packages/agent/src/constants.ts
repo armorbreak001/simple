@@ -6,9 +6,9 @@ import type { Hex } from "viem";
 
 export const CHAIN_ID = 723487;
 export const RADIUS_RPC = "https://rpc.radiustech.xyz";
-export const RELAY_URL = "https://simple-relay.b-907.workers.dev/rpc/radius";
-export const LIGHTHOUSE_URL = "https://simple-lighthouse.b-907.workers.dev";
-export const DIRECTORY_URL = "https://simple-directory.b-907.workers.dev";
+export const RELAY_URL = "https://relay.superdupersimple.com/rpc/radius";
+export const LIGHTHOUSE_URL = "https://api.superdupersimple.com";
+export const DIRECTORY_URL = "https://directory.superdupersimple.com";
 
 export const SBC: Hex = "0x33ad9e4BD16B69B5BFdED37D8B5D9fF9aba014Fb";
 export const ENTRY_POINT: Hex = "0xfA15FF1e8e3a66737fb161e4f9Fa8935daD7B04F";

@@ -21,9 +21,9 @@ export default defineConfig({
     },
     host_permissions: [
       "https://brale.network/*",
-      "https://simple-relay.b-907.workers.dev/*",
-      "https://simple-directory.b-907.workers.dev/*",
-      "https://simple-lighthouse.b-907.workers.dev/*",
+      "https://relay.superdupersimple.com/*",
+      "https://directory.superdupersimple.com/*",
+      "https://api.superdupersimple.com/*",
       "https://rpc.radiustech.xyz/*",
       "https://mainnet.base.org/*",
       "https://swap.stablecoin.xyz/*",

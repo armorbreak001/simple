@@ -64,7 +64,7 @@ describe("Agent self-onboarding (Mode B)", () => {
 
     const eoa = "0xAgentEoaAddress0000000000000000000000000";
     const sponsor = "0xSponsorSA0000000000000000000000000000000";
-    const res = await fetch("https://simple-lighthouse.b-907.workers.dev/fund", {
+    const res = await fetch("https://api.superdupersimple.com/fund", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ address: eoa, sponsor }),
@@ -74,7 +74,7 @@ describe("Agent self-onboarding (Mode B)", () => {
     expect(body.ok).toBe(true);
     expect(body.txHash).toBe("0xmocktx");
     expect(mockFetch).toHaveBeenCalledWith(
-      "https://simple-lighthouse.b-907.workers.dev/fund",
+      "https://api.superdupersimple.com/fund",
       expect.objectContaining({ method: "POST" }),
     );
 
@@ -90,7 +90,7 @@ describe("Agent self-onboarding (Mode B)", () => {
     });
 
     const eoa = "0xAgentEoaAddress0000000000000000000000000";
-    const res = await fetch("https://simple-lighthouse.b-907.workers.dev/fund", {
+    const res = await fetch("https://api.superdupersimple.com/fund", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ address: eoa }),
@@ -107,7 +107,7 @@ describe("Agent self-onboarding (Mode B)", () => {
       json: async () => ({ ok: false, reason: "already_funded" }),
     });
 
-    const res = await fetch("https://simple-lighthouse.b-907.workers.dev/fund", {
+    const res = await fetch("https://api.superdupersimple.com/fund", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ address: "0x1234" }),
@@ -123,7 +123,7 @@ describe("Agent self-onboarding (Mode B)", () => {
       json: async () => ({ ok: false, reason: "sponsor_budget_exhausted" }),
     });
 
-    const res = await fetch("https://simple-lighthouse.b-907.workers.dev/fund", {
+    const res = await fetch("https://api.superdupersimple.com/fund", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ address: "0x1234", sponsor: "0xSponsor" }),
@@ -139,7 +139,7 @@ describe("Agent self-onboarding (Mode B)", () => {
       json: async () => ({ ok: false, reason: "depleted" }),
     });
 
-    const res = await fetch("https://simple-lighthouse.b-907.workers.dev/fund", {
+    const res = await fetch("https://api.superdupersimple.com/fund", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ address: "0x5678" }),
@@ -161,7 +161,7 @@ describe("Escrow budget lifecycle", () => {
       json: async () => ({ ok: true, sponsor: "0xsponsor", budget: "5000000", displayBudget: "$5.00" }),
     });
 
-    const res = await fetch("https://simple-lighthouse.b-907.workers.dev/escrow", {
+    const res = await fetch("https://api.superdupersimple.com/escrow", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ sponsor: "0xSponsor", amount: "5000000" }),
@@ -177,7 +177,7 @@ describe("Escrow budget lifecycle", () => {
       json: async () => ({ ok: true, budget: "4890000", displayBudget: "$4.89", agentsFunded: 1 }),
     });
 
-    const res = await fetch("https://simple-lighthouse.b-907.workers.dev/escrow/0xSponsor");
+    const res = await fetch("https://api.superdupersimple.com/escrow/0xSponsor");
     const body = (await res.json()) as { ok: boolean; agentsFunded: number };
     expect(body.ok).toBe(true);
     expect(body.agentsFunded).toBe(1);
@@ -189,7 +189,7 @@ describe("Escrow budget lifecycle", () => {
       json: async () => ({ ok: true, returned: "4890000", displayReturned: "$4.89", txHash: "0xtx" }),
     });
 
-    const res = await fetch("https://simple-lighthouse.b-907.workers.dev/escrow/close", {
+    const res = await fetch("https://api.superdupersimple.com/escrow/close", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ sponsor: "0xSponsor" }),
@@ -213,7 +213,7 @@ describe("No private key exposure", () => {
     });
 
     // Agent calls /fund with only its public address
-    await fetch("https://simple-lighthouse.b-907.workers.dev/fund", {
+    await fetch("https://api.superdupersimple.com/fund", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ address: "0xAgentEoaAddress0000000000000000000000000" }),
@@ -229,7 +229,7 @@ describe("Agent signed relay fetch", () => {
   // The signed fetch wrapper is tested against the mocked viem/accounts.
   // The mock's signMessage returns "0xsig" — we verify the wrapper wires it into headers.
 
-  const RELAY = "https://simple-relay.b-907.workers.dev/rpc/radius";
+  const RELAY = "https://relay.superdupersimple.com/rpc/radius";
   const FAKE_KEY = "0xdeadbeef0123456789abcdef0123456789abcdef0123456789abcdef01234567";
   const FAKE_SA = "0x1234567890123456789012345678901234567890" as `0x${string}`;
 
@@ -326,7 +326,7 @@ describe("Directory resolution for agents", () => {
       }),
     });
 
-    const res = await fetch("https://simple-directory.b-907.workers.dev/resolve", {
+    const res = await fetch("https://directory.superdupersimple.com/resolve", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ name: "alice" }),
@@ -381,9 +381,9 @@ describe("Agent prompt consistency", () => {
     const src = readFileSync(new URL(SETTINGS_PATH, import.meta.url), "utf-8");
 
     // The AGENT_URL constant should point to /agent
-    expect(src).toContain('https://simple-lighthouse.b-907.workers.dev/agent');
+    expect(src).toContain('https://api.superdupersimple.com/agent');
     // MCP fallback should be present
-    expect(src).toContain('simple-mcp.b-907.workers.dev/mcp');
+    expect(src).toContain('mcp.superdupersimple.com/mcp');
     // /onboard should NOT appear in any agent prompt (it's internal-only now)
     const promptMatch = src.match(/`I'm giving you a wallet.*?AGENT_URL.*?`/s);
     const prompt = promptMatch![0];

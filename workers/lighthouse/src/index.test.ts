@@ -162,7 +162,7 @@ describe("Lighthouse /fund", () => {
       REPORTS: createMockKV() as unknown as KVNamespace,
       LIGHTHOUSE_KEY: "0x0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
       RADIUS_RPC: "https://rpc.radiustech.xyz",
-      RELAY_URL: "https://simple-relay.b-907.workers.dev/rpc/radius",
+      RELAY_URL: "https://relay.superdupersimple.com/rpc/radius",
       CLAIM_LOCK: createMockClaimLock(),
     };
   }
@@ -247,7 +247,7 @@ describe("Lighthouse /health", () => {
       REPORTS: createMockKV() as unknown as KVNamespace,
       LIGHTHOUSE_KEY: "0x0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
       RADIUS_RPC: "https://rpc.radiustech.xyz",
-      RELAY_URL: "https://simple-relay.b-907.workers.dev/rpc/radius",
+      RELAY_URL: "https://relay.superdupersimple.com/rpc/radius",
       CLAIM_LOCK: createMockClaimLock(),
     };
     const res = await app.fetch(req, env as never);
@@ -283,7 +283,7 @@ describe("Lighthouse /escrow", () => {
       REPORTS: createMockKV() as unknown as KVNamespace,
       LIGHTHOUSE_KEY: "0x0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
       RADIUS_RPC: "https://rpc.radiustech.xyz",
-      RELAY_URL: "https://simple-relay.b-907.workers.dev/rpc/radius",
+      RELAY_URL: "https://relay.superdupersimple.com/rpc/radius",
       CLAIM_LOCK: createMockClaimLock(),
     };
   }
@@ -498,7 +498,7 @@ describe("Lighthouse /report", () => {
       REPORTS: reportsKV as unknown as KVNamespace,
       LIGHTHOUSE_KEY: "0x0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
       RADIUS_RPC: "https://rpc.radiustech.xyz",
-      RELAY_URL: "https://simple-relay.b-907.workers.dev/rpc/radius",
+      RELAY_URL: "https://relay.superdupersimple.com/rpc/radius",
       CLAIM_LOCK: createMockClaimLock(),
     };
   }
@@ -1666,7 +1666,7 @@ describe("Lighthouse /consolidate", () => {
       REPORTS: createMockKV() as unknown as KVNamespace,
       LIGHTHOUSE_KEY: "0x0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
       RADIUS_RPC: "https://rpc.radiustech.xyz",
-      RELAY_URL: "https://simple-relay.b-907.workers.dev/rpc/radius",
+      RELAY_URL: "https://relay.superdupersimple.com/rpc/radius",
       CLAIM_LOCK: createMockClaimLock(),
     };
   }
@@ -2433,7 +2433,7 @@ describe("Regression: report round 2 fixes", () => {
       REPORTS: reportsKV as unknown as KVNamespace,
       LIGHTHOUSE_KEY: "0x0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
       RADIUS_RPC: "https://rpc.radiustech.xyz",
-      RELAY_URL: "https://simple-relay.b-907.workers.dev/rpc/radius",
+      RELAY_URL: "https://relay.superdupersimple.com/rpc/radius",
       CLAIM_LOCK: createMockClaimLock(),
     };
   }

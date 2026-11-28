@@ -18,7 +18,7 @@
 import { execSync } from "node:child_process";
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
 
-const LIGHTHOUSE_URL = "https://simple-lighthouse.b-907.workers.dev";
+const LIGHTHOUSE_URL = "https://api.superdupersimple.com";
 const DRY_RUN = process.argv.includes("--dry-run");
 const MAX_CONSECUTIVE_FAILURES = 3;
 
