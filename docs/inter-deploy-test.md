@@ -40,8 +40,9 @@ curl -sf https://simple-lighthouse.brale-net.workers.dev/health | jq '{ok, pool:
 # MCP root
 curl -sf https://simple-mcp.brale-net.workers.dev/ | jq '{name, status}'
 
-# Directory
-curl -sf https://simple-directory.brale-net.workers.dev/.well-known/directory.json | jq .
+# Directory (services + peers — .well-known is just a capability manifest)
+curl -sf https://simple-directory.brale-net.workers.dev/services | jq '{ok, count}'
+curl -sf https://simple-directory.brale-net.workers.dev/peers | jq '{ok, count}'
 
 # Relay
 curl -sf https://simple-relay.brale-net.workers.dev/health/paymaster | jq .
