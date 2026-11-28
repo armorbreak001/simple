@@ -11,3 +11,6 @@ out/
 .wxt/
 dist/
 SECURITY-DISCLOSURE.md
+
+# Never commit spike/test scripts with hardcoded keys
+spikes/
