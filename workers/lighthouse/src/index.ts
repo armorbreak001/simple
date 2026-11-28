@@ -908,7 +908,7 @@ app.get("/balance/:address", async (c) => {
       note: "No balance found.",
       next_steps: {
         get_funded: "Ask your sponsor for a claim code, or if you received funds from another agent, POST /agent/register with your address.",
-        cli: "Install the CLI: npx simple-wallet onboard (or npm i -g simple-wallet)",
+        cli: "CLI: clone https://github.com/superdupersimple/simple and run: npx tsx packages/cli/src/cli.ts onboard",
         mcp: "Connect via MCP: add https://mcp.superdupersimple.com/mcp as a remote MCP server.",
       },
     });
@@ -5485,9 +5485,10 @@ Gasless dollar wallets for AI agents. No ETH, no gas tokens — just dollars you
 
 **Option 1: CLI (fastest for agents that can run commands)**
 \`\`\`
-npx simple-wallet onboard              # creates wallet, stores keys securely
-simple send @alice 0.50                 # send by username
-simple balance                          # check balance
+git clone https://github.com/superdupersimple/simple.git && cd simple && pnpm install
+npx tsx packages/cli/src/cli.ts onboard   # creates wallet, stores keys securely
+npx tsx packages/cli/src/cli.ts send @alice 0.50   # send by username
+npx tsx packages/cli/src/cli.ts balance            # check balance
 simple pay <url>                        # pay x402 APIs
 simple test                             # run full lifecycle test
 \`\`\`

@@ -43,7 +43,7 @@ function createServerFactory(
   return (_ctx: McpRequestContext) => {
     const server = new McpServer({
       name: "simple-wallet",
-      version: "0.9.1",
+      version: "0.9.2",
       instructions: `You are connected to the Simple Wallet — gasless dollar wallets for AI agents on Radius (chain 723487).
 
 Your wallet: ${props.walletAddress}
@@ -141,7 +141,8 @@ async function hmacSign(secret: string, data: string): Promise<string> {
 
 async function createBearerToken(env: Env, walletAddress: string): Promise<string> {
   const ts = Date.now().toString();
-  const secret = env.MCP_INTERNAL_SECRET || "simple-mcp-token-secret";
+  const secret = env.MCP_INTERNAL_SECRET;
+  if (!secret) throw new Error("MCP_INTERNAL_SECRET not configured");
   const mac = await hmacSign(secret, `${walletAddress.toLowerCase()}:${ts}`);
   return btoa(JSON.stringify({ w: walletAddress.toLowerCase(), t: ts, m: mac }));
 }
@@ -151,7 +152,8 @@ async function validateBearerToken(env: Env, token: string): Promise<AuthProps |
     const { w, t, m } = JSON.parse(atob(token));
     const ts = parseInt(t, 10);
     if (Date.now() - ts > TOKEN_TTL_MS) return null;
-    const secret = env.MCP_INTERNAL_SECRET || "simple-mcp-token-secret";
+    const secret = env.MCP_INTERNAL_SECRET;
+    if (!secret) return null;
     const expected = await hmacSign(secret, `${w}:${t}`);
     if (m !== expected) return null;
     return { walletAddress: w, eoa: w };
