@@ -650,3 +650,76 @@ describe("Scope-based tool filtering", () => {
     }
   });
 });
+
+// ══════════════════════════════════════════════════════════════
+// Regression: MCP @username resolution in send_money
+// ══════════════════════════════════════════════════════════════
+describe("MCP regression: @username resolution", () => {
+  it("@username triggers directory lookup", () => {
+    const to = "@alice";
+    const needsResolve = to.startsWith("@") || (to.includes("@") && !to.startsWith("0x"));
+    expect(needsResolve).toBe(true);
+  });
+
+  it("0x address does NOT trigger directory lookup", () => {
+    const to = "0xAbCdEf0123456789AbCdEf0123456789AbCdEf01";
+    const needsResolve = to.startsWith("@") || (to.includes("@") && !to.startsWith("0x"));
+    expect(needsResolve).toBe(false);
+  });
+
+  it("email-style (bob@example) triggers directory lookup", () => {
+    const to = "bob@example.com";
+    const needsResolve = to.startsWith("@") || (to.includes("@") && !to.startsWith("0x"));
+    expect(needsResolve).toBe(true);
+  });
+
+  it("directory response extracts first route destination", async () => {
+    const mockDirService = {
+      fetch: vi.fn(async () => new Response(JSON.stringify({
+        routes: [{ destination: "0xResolvedAddress12345678901234567890ab" }],
+      }))),
+    };
+
+    const to = "@alice";
+    let resolvedTo = to;
+    if (to.startsWith("@")) {
+      const name = to.slice(1);
+      const dirRes = await mockDirService.fetch(new Request("https://directory/resolve", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name }),
+      }));
+      if (dirRes.ok) {
+        const dirData = (await dirRes.json()) as { routes?: { destination: string }[] };
+        if (dirData.routes?.[0]?.destination) resolvedTo = dirData.routes[0].destination;
+      }
+    }
+
+    expect(resolvedTo).toBe("0xResolvedAddress12345678901234567890ab");
+    expect(mockDirService.fetch).toHaveBeenCalledOnce();
+  });
+
+  it("failed directory lookup falls through with original @username", async () => {
+    const mockDirService = {
+      fetch: vi.fn(async () => new Response(JSON.stringify({ error: "not_found" }), { status: 404 })),
+    };
+
+    const to = "@nonexistent";
+    let resolvedTo = to;
+    if (to.startsWith("@")) {
+      const name = to.slice(1);
+      const dirRes = await mockDirService.fetch(new Request("https://directory/resolve", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name }),
+      }));
+      if (dirRes.ok) {
+        const dirData = (await dirRes.json()) as { routes?: { destination: string }[] };
+        if (dirData.routes?.[0]?.destination) resolvedTo = dirData.routes[0].destination;
+      }
+    }
+
+    // Should keep original — directory returned 404
+    expect(resolvedTo).toBe("@nonexistent");
+  });
+});

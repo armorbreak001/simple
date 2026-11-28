@@ -314,6 +314,102 @@ describe("@simple/agent receipt polling interval", () => {
   });
 });
 
+// ══════════════════════════════════════════════════════════════
+// Regression: receipt timeout now returns timedOut (not same as revert)
+// ══════════════════════════════════════════════════════════════
+describe("@simple/agent receipts regression: timedOut flag", () => {
+  it("timeout returns timedOut: true (not just success: false)", async () => {
+    // Always return null receipt → forces timeout
+    const fakeFetch = vi.fn().mockResolvedValue({
+      json: () => Promise.resolve({ result: null }),
+    });
+
+    const { waitForReceipt } = await import("./receipts");
+    const result = await waitForReceipt(
+      fakeFetch as unknown as typeof fetch,
+      "https://relay.test/rpc",
+      "0xophash",
+      300, // very short timeout
+      100,
+    );
+
+    expect(result.success).toBe(false);
+    expect(result.timedOut).toBe(true);
+    expect(result.txHash).toBeUndefined();
+  });
+
+  it("success does NOT have timedOut flag", async () => {
+    const fakeFetch = vi.fn().mockResolvedValue({
+      json: () => Promise.resolve({
+        result: { success: true, receipt: { transactionHash: "0xabc" } },
+      }),
+    });
+
+    const { waitForReceipt } = await import("./receipts");
+    const result = await waitForReceipt(
+      fakeFetch as unknown as typeof fetch,
+      "https://relay.test/rpc",
+      "0xophash",
+      5000,
+      100,
+    );
+
+    expect(result.success).toBe(true);
+    expect(result.timedOut).toBeUndefined();
+  });
+
+  it("on-chain revert does NOT have timedOut flag", async () => {
+    const fakeFetch = vi.fn().mockResolvedValue({
+      json: () => Promise.resolve({
+        result: { success: false, receipt: { transactionHash: "0xreverted" } },
+      }),
+    });
+
+    const { waitForReceipt } = await import("./receipts");
+    const result = await waitForReceipt(
+      fakeFetch as unknown as typeof fetch,
+      "https://relay.test/rpc",
+      "0xophash",
+      5000,
+      100,
+    );
+
+    expect(result.success).toBe(false);
+    expect(result.timedOut).toBeUndefined();
+    expect(result.txHash).toBe("0xreverted");
+  });
+});
+
+// ══════════════════════════════════════════════════════════════
+// Regression: SendResult.pending field exists
+// ══════════════════════════════════════════════════════════════
+describe("@simple/agent types regression: SendResult.pending", () => {
+  it("SendResult type includes pending field", async () => {
+    // Verify the type is importable and the shape is correct
+    const result: import("./types").SendResult = {
+      userOpHash: "0xabc" as `0x${string}`,
+      confirmed: false,
+      pending: true,
+    };
+    expect(result.pending).toBe(true);
+    expect(result.confirmed).toBe(false);
+  });
+});
+
+// ══════════════════════════════════════════════════════════════
+// Regression: ReceiptResult.timedOut field exists
+// ══════════════════════════════════════════════════════════════
+describe("@simple/agent types regression: ReceiptResult.timedOut", () => {
+  it("ReceiptResult type includes timedOut field", async () => {
+    const result: import("./receipts").ReceiptResult = {
+      success: false,
+      timedOut: true,
+    };
+    expect(result.timedOut).toBe(true);
+    expect(result.success).toBe(false);
+  });
+});
+
 describe("@simple/agent index exports", () => {
   it("re-exports all public API", async () => {
     const pkg = await import("./index");

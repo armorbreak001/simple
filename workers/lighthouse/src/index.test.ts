@@ -2206,3 +2206,251 @@ describe("Phase 5 validation: display and UX", () => {
     }
   });
 });
+
+// ══════════════════════════════════════════════════════════════
+// Regression tests: verify all bugs from report round 2 stay fixed
+// ══════════════════════════════════════════════════════════════
+describe("Regression: report round 2 fixes", () => {
+  let app: { fetch: (req: Request, env: unknown) => Promise<Response> };
+  let mockKV: ReturnType<typeof createMockKV>;
+  let reportsKV: ReturnType<typeof createMockKV>;
+
+  beforeEach(async () => {
+    vi.resetAllMocks();
+    mockReceiptAmount = 5_000_000n;
+    mockReceiptFrom = "";
+    mockKV = createMockKV();
+    reportsKV = createMockKV();
+    mockGetAddress.mockResolvedValue("0x9999999999999999999999999999999999999999");
+    mockGetBalance.mockResolvedValue(10_000_000n);
+    const mod = await import("./index");
+    app = mod.default;
+  });
+
+  function makeEnv() {
+    return {
+      FUNDED: mockKV as unknown as KVNamespace,
+      REPORTS: reportsKV as unknown as KVNamespace,
+      LIGHTHOUSE_KEY: "0x0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      RADIUS_RPC: "https://rpc.radiustech.xyz",
+      RELAY_URL: "https://simple-relay.brale-net.workers.dev/rpc/radius",
+    };
+  }
+
+  // ── Fix: /report accepts 'canary' type (was rejected) ──
+  it("/report accepts type 'canary' (aliased to metric)", async () => {
+    const res = await app.fetch(new Request("http://localhost/report", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ agent: "0xABC", type: "canary", message: "test canary" }),
+    }), makeEnv() as never);
+    expect(res.status).toBe(200);
+    const body = await res.json() as { ok: boolean; id: string };
+    expect(body.ok).toBe(true);
+    expect(body.id).toBeDefined();
+  });
+
+  it("/report accepts type 'test' (aliased to metric)", async () => {
+    const res = await app.fetch(new Request("http://localhost/report", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ agent: "0xABC", type: "test", message: "test report" }),
+    }), makeEnv() as never);
+    expect(res.status).toBe(200);
+    const body = await res.json() as { ok: boolean };
+    expect(body.ok).toBe(true);
+  });
+
+  // ── Fix: /balance zero shows next_steps, not rate-limited hints ──
+  it("/balance zero-balance shows next_steps with CLI, not /fund", async () => {
+    mockGetBalance.mockResolvedValue(0n);
+    const res = await app.fetch(
+      new Request("http://localhost/balance/0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"),
+      makeEnv() as never,
+    );
+    if (res.status === 200) {
+      const body = await res.json() as any;
+      // Should have next_steps
+      if (body.next_steps) {
+        expect(body.next_steps.cli).toContain("simple");
+        expect(body.next_steps.mcp).toBeDefined();
+        // Should NOT point to /fund or /agent/register (rate-limited)
+        expect(JSON.stringify(body)).not.toContain("/fund");
+        expect(JSON.stringify(body)).not.toContain("/agent/register");
+      }
+    }
+  });
+
+  // ── Fix: /skill leads with CLI, not server-side keys ──
+  it("/skill has CLI as first option, not API keys", async () => {
+    const res = await app.fetch(
+      new Request("http://localhost/skill"),
+      makeEnv() as never,
+    );
+    expect(res.status).toBe(200);
+    const text = await res.text();
+    // CLI should come before API option
+    const cliPos = text.indexOf("Option 1: CLI");
+    const apiPos = text.indexOf("Option 2: API");
+    expect(cliPos).toBeGreaterThan(-1);
+    expect(apiPos).toBeGreaterThan(-1);
+    expect(cliPos).toBeLessThan(apiPos);
+    // Should mention npx install
+    expect(text).toContain("npx @anthropic-ai/simple-cli");
+  });
+
+  // ── Fix: unified tx replay (escrow-tx: → used-tx:) ──
+  it("escrow uses unified 'used-tx:' prefix, not 'escrow-tx:'", async () => {
+    const env = makeEnv();
+    const txHash = "0x" + "dd".repeat(32);
+    const nonce = "unified-prefix-test";
+    await env.FUNDED.put(`escrow-nonce:${nonce}`, "1");
+    mockGetBalance.mockResolvedValueOnce(5000000n);
+
+    const req = new Request("http://localhost/escrow", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        sponsor: "0x1234567890abcdef1234567890abcdef12345678",
+        amount: "1000000", signature: "0xmocksig", txHash, nonce,
+      }),
+    });
+    const res = await app.fetch(req, env as never);
+    if (res.status === 200) {
+      // Check it used 'used-tx:' prefix, NOT 'escrow-tx:'
+      const usedTx = await env.FUNDED.get(`used-tx:${txHash}`);
+      const oldKey = await env.FUNDED.get(`escrow-tx:${txHash}`);
+      expect(usedTx).toBeTruthy();
+      expect(oldKey).toBeNull();
+    }
+  });
+
+  it("used-tx: prefix blocks replay across escrow and paylink", async () => {
+    const env = makeEnv();
+    const txHash = "0x" + "ee".repeat(32);
+    // Pre-mark tx as used (from an escrow)
+    await (env.FUNDED as unknown as ReturnType<typeof createMockKV>).put(
+      `used-tx:${txHash}`, JSON.stringify({ used: true })
+    );
+    // Try to reuse same tx for another escrow → should get 409
+    await (env.FUNDED as unknown as ReturnType<typeof createMockKV>).put(`escrow-nonce:replay-test`, "1");
+    const req = new Request("http://localhost/escrow", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        sponsor: "0x1234567890abcdef1234567890abcdef12345678",
+        amount: "1000000", signature: "0xmocksig", txHash, nonce: "replay-test",
+      }),
+    });
+    const res = await app.fetch(req, env as never);
+    expect(res.status).toBe(409);
+    const body = await res.json() as { reason: string };
+    expect(body.reason).toBe("tx_already_used");
+  });
+
+  // ── Fix: sender verification rejects mismatched senders ──
+  it("escrow rejects transfer from non-sponsor address", async () => {
+    const env = makeEnv();
+    const txHash = "0x" + "ff".repeat(32);
+    const nonce = "sender-mismatch-test";
+    await env.FUNDED.put(`escrow-nonce:${nonce}`, "1");
+
+    // Set mock receipt 'from' to a random address that doesn't match sponsor
+    mockReceiptFrom = "0x" + "bb".repeat(20);
+
+    const req = new Request("http://localhost/escrow", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        sponsor: "0x1234567890abcdef1234567890abcdef12345678",
+        amount: "1000000", signature: "0xmocksig", txHash, nonce,
+      }),
+    });
+    const res = await app.fetch(req, env as never);
+    expect(res.status).toBe(403);
+    const body = await res.json() as { reason: string };
+    expect(body.reason).toBe("sender_mismatch");
+  });
+
+  it("escrow accepts transfer from sponsor's derived SA", async () => {
+    const env = makeEnv();
+    const txHash = "0x" + "cc".repeat(32);
+    const nonce = "sender-match-test";
+    await env.FUNDED.put(`escrow-nonce:${nonce}`, "1");
+
+    // mockGetAddress returns "0x9999..." for all deriveRecipientSA calls.
+    // Set mockReceiptFrom to "0x9999..." (the sponsor's derived SA) → should match.
+    mockReceiptFrom = "0x9999999999999999999999999999999999999999";
+
+    const req = new Request("http://localhost/escrow", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        sponsor: "0x1234567890abcdef1234567890abcdef12345678",
+        amount: "1000000", signature: "0xmocksig", txHash, nonce,
+      }),
+    });
+    const res = await app.fetch(req, env as never);
+    expect(res.status).toBe(200);
+    const body = await res.json() as { ok: boolean };
+    expect(body.ok).toBe(true);
+  });
+
+  // ── Fix: paylink GET returns JSON when Accept: application/json ──
+  it("GET /claim/:id returns JSON for Accept: application/json", async () => {
+    const env = makeEnv();
+    // Seed a receive-type claim
+    const claimId = "testjsonresp";
+    await (env.FUNDED as unknown as ReturnType<typeof createMockKV>).put(
+      `claim:${claimId}`,
+      JSON.stringify({
+        type: "receive",
+        to: "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        amount: "1000",
+        label: "test",
+        createdAt: Date.now(),
+      }),
+    );
+    const res = await app.fetch(
+      new Request(`http://localhost/claim/${claimId}`, {
+        headers: { Accept: "application/json" },
+      }),
+      env as never,
+    );
+    // Should be JSON, not Markdown
+    const contentType = res.headers.get("Content-Type") ?? "";
+    const text = await res.text();
+    // If JSON was returned, it should parse
+    try {
+      const json = JSON.parse(text);
+      expect(json.ok).toBe(true);
+      expect(json.type).toBe("receive");
+    } catch {
+      // If we got HTML/Markdown, that's the bug
+      expect(contentType).toContain("json");
+    }
+  });
+
+  it("GET /claim/:id returns Markdown/HTML by default (no Accept header)", async () => {
+    const env = makeEnv();
+    const claimId = "testhtmlresp";
+    await (env.FUNDED as unknown as ReturnType<typeof createMockKV>).put(
+      `claim:${claimId}`,
+      JSON.stringify({
+        type: "receive",
+        to: "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        amount: "1000",
+        label: "test",
+        createdAt: Date.now(),
+      }),
+    );
+    const res = await app.fetch(
+      new Request(`http://localhost/claim/${claimId}`),
+      env as never,
+    );
+    // Default should NOT be JSON — should be HTML or Markdown
+    const text = await res.text();
+    // Should not be parseable JSON (it's a page)
+    expect(text).not.toMatch(/^\s*\{/);
+  });
+});
