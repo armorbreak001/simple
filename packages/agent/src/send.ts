@@ -83,6 +83,27 @@ export async function sendSbc(
   amount: bigint,
   awaitReceipt: boolean = true,
 ): Promise<SendResult> {
+  // Pre-check SA balance to avoid burning paymaster gas on a guaranteed revert
+  const chain = defineChain({
+    id: creds.chain.id,
+    name: "Radius",
+    nativeCurrency: { name: "RUSD", symbol: "RUSD", decimals: 18 },
+    rpcUrls: { default: { http: [creds.chain.rpc] } },
+  });
+  const preClient = createPublicClient({ chain, transport: http(creds.chain.rpc) });
+  const saBalance = await preClient.readContract({
+    address: SBC,
+    abi: erc20Abi,
+    functionName: "balanceOf",
+    args: [creds.smartAccount],
+  });
+  if (saBalance < amount) {
+    throw new Error(
+      `insufficient_balance: SA has $${(Number(saBalance) / 1e6).toFixed(6)}, need $${(Number(amount) / 1e6).toFixed(6)}. ` +
+      (saBalance === 0n ? "Funds may be on your EOA — run sweep first." : ""),
+    );
+  }
+
   const { bundler, signedFetch } = await makeBundler(creds);
 
   const callData = encodeFunctionData({
@@ -111,8 +132,16 @@ export async function sendSbc(
     // Estimation failed (new account, paymaster issue) — use hardcoded ceilings
   }
 
+  // Use a random nonce key so parallel sends don't block each other.
+  // EntryPoint v0.7 nonces are 2D: (key: uint192, seq: uint64).
+  // Each unique key has its own sequence counter.
+  const nonceKeyBytes = new Uint8Array(24); // uint192 = 24 bytes
+  crypto.getRandomValues(nonceKeyBytes);
+  const nonceKey = BigInt("0x" + [...nonceKeyBytes].map(b => b.toString(16).padStart(2, "0")).join(""));
+
   const userOpHash = await bundler.sendUserOperation({
     calls: [{ to: SBC, data: callData, value: 0n }],
+    nonce: nonceKey << 64n, // shift to key position (upper 192 bits), seq = 0
     ...gasOverrides,
   });
 
@@ -121,10 +150,15 @@ export async function sendSbc(
   }
 
   const receipt = await waitForReceipt(signedFetch, creds.relay, userOpHash);
+  if (!receipt.success) {
+    throw new Error(
+      `send_reverted: UserOp ${userOpHash} confirmed but reverted on-chain (tx ${receipt.txHash})`,
+    );
+  }
   return {
     userOpHash: userOpHash as Hex,
     txHash: receipt.txHash,
-    confirmed: receipt.success,
+    confirmed: true,
   };
 }
 

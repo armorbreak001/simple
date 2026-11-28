@@ -65,7 +65,8 @@ export async function onboard(args: string[]): Promise<void> {
     if (body.ok) {
       funded = body.funded;
       if (!json) {
-        const amt = body.funded ? `$${(Number(body.funded) / 1e6).toFixed(2)}` : "";
+        // body.funded is already a formatted dollar string like "$0.50"
+        const amt = body.funded ?? "";
         console.log(`✅ Registered and funded${amt ? ` (${amt})` : ""}`);
       }
     } else if (body.reason === "already_funded") {

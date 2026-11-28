@@ -17,3 +17,7 @@ service = "simple-auth"
 [[services]]
 binding = "LIGHTHOUSE_SERVICE"
 service = "simple-lighthouse"
+
+[[services]]
+binding = "DIRECTORY_SERVICE"
+service = "simple-directory"

@@ -135,6 +135,27 @@ async function getPaylinkHolds(env: Env, address: string): Promise<bigint> {
   return total;
 }
 
+/**
+ * Smart dollar display: trims trailing zeros, uses 4+ decimals for sub-cent amounts.
+ * $1.50 → "$1.50", $0.001234 → "$0.001234", $0.00 → "$0.00"
+ */
+function displayUsd(rawMicro: bigint | number): string {
+  const n = typeof rawMicro === "bigint" ? Number(rawMicro) : rawMicro;
+  const dollars = n / 1e6;
+  if (dollars === 0) return "$0.00";
+  if (dollars >= 0.01) {
+    // ≥ 1 cent: use 2 decimals, but keep more if the value has sub-cent precision
+    const s = dollars.toFixed(6);
+    const trimmed = s.replace(/0+$/, "").replace(/\.$/, "");
+    const parts = trimmed.split(".");
+    if (!parts[1] || parts[1].length < 2) return `$${parts[0]}.${(parts[1] ?? "").padEnd(2, "0")}`;
+    return `$${trimmed}`;
+  }
+  // Sub-cent: show enough decimals to see the value (minimum 4)
+  const s = dollars.toFixed(6).replace(/0+$/, "").replace(/\.$/, "");
+  return `$${s}`;
+}
+
 // ── Grant discovery ──
 // Shared helper: find the active spending grant for an agent EOA.
 // Performs a 3-tier scan: escrow-agent mapping, escrow-prefix fallback, grant-prefix fallback.
@@ -650,8 +671,9 @@ app.post("/agent/register", async (c) => {
   return c.json({
     ok: true,
     wallet: { eoa, smartAccount: sa },
-    funded: `$${(Number(totalBalance) / 1e6).toFixed(2)}`,
-    path: "register-without-drip",
+    balance: displayUsd(totalBalance),
+    registered: true,
+    hint: "Registered without faucet drip. Your existing balance was detected on-chain.",
   });
 });
 
@@ -680,7 +702,7 @@ app.get("/balance/:address", async (c) => {
         address,
         type: "smart_account",
         balance: balance.toString(),
-        displayBalance: `$${(Number(balance) / 1e6).toFixed(4)}`,
+        displayBalance: displayUsd(balance),
       });
     }
 
@@ -710,7 +732,7 @@ app.get("/balance/:address", async (c) => {
           address,
           type: "smart_account",
           balance: addressBalance.toString(),
-          displayBalance: `$${(Number(addressBalance) / 1e6).toFixed(4)}`,
+          displayBalance: displayUsd(addressBalance),
           note: "This address is itself a smart account.",
         });
       }
@@ -728,7 +750,7 @@ app.get("/balance/:address", async (c) => {
           total: totalRaw.toString(),
           ...(holds > 0n ? { paylinkHolds: holds.toString(), available: available.toString() } : {}),
         },
-        displayTotal: `$${(Number(available) / 1e6).toFixed(4)}`,
+        displayTotal: displayUsd(available),
         ...((() => {
           const notes: string[] = [];
           if (holds > 0n) notes.push(`$${(Number(holds) / 1e6).toFixed(4)} held for pending paylinks.`);
@@ -748,7 +770,7 @@ app.get("/balance/:address", async (c) => {
         sa: "0",
         total: "0",
       },
-      displayTotal: "$0.0000",
+      displayTotal: "$0.00",
       note: "No balance found. If this is an SA address from /onboard, try the EOA address instead.",
     });
   } catch (e) {
@@ -810,6 +832,15 @@ app.post("/send/prepare", async (c) => {
         hint: "Use /send/propose for amounts exceeding your grant (requires sponsor approval).",
       }, 400);
     }
+    // Check allowedRecipients — empty array means any recipient is OK
+    const ar = grantResult.grant.allowedRecipients;
+    if (ar && ar.length > 0 && !ar.includes(body.to.toLowerCase())) {
+      return c.json({
+        ok: false,
+        reason: "recipient_not_allowed",
+        hint: `Grant restricts sends to: ${ar.join(", ")}`,
+      }, 403);
+    }
     grantKvKey = grantResult.kvKey;
   }
 
@@ -832,8 +863,18 @@ app.post("/send/prepare", async (c) => {
     const recipientHasCode = recipientCode !== undefined && recipientCode !== "0x";
     const sendDirectToEoa = isSelfTransfer || body.toEoa === true;
     // Only remap to SA for known Simple wallet users — prevents fund loss for
-    // x402 payTo addresses, exchanges, and other non-Simple recipients
-    const isKnownSimpleUser = !!(await c.env.FUNDED.get(`funded:${body.to.toLowerCase()}`));
+    // x402 payTo addresses, exchanges, and other non-Simple recipients.
+    // Check funded: key, then fallback: check if the recipient's SA has on-chain balance.
+    let isKnownSimpleUser = !!(await c.env.FUNDED.get(`funded:${body.to.toLowerCase()}`));
+    if (!isKnownSimpleUser && !sendDirectToEoa && !recipientHasCode) {
+      const recipientSA = await deriveRecipientSA(body.to as Hex, c.env);
+      const recipientSaBalance = await getSbcBalance(recipientSA, c.env.RADIUS_RPC);
+      if (recipientSaBalance > 0n) {
+        isKnownSimpleUser = true;
+        // Backfill the funded: key so future lookups are fast
+        c.executionCtx.waitUntil(c.env.FUNDED.put(`funded:${body.to.toLowerCase()}`, new Date().toISOString()));
+      }
+    }
     const recipientAddress = (recipientHasCode || sendDirectToEoa || !isKnownSimpleUser)
       ? body.to as Hex
       : await deriveRecipientSA(body.to as Hex, c.env);
@@ -843,14 +884,22 @@ app.post("/send/prepare", async (c) => {
     const paylinkHolds = await getPaylinkHolds(c.env, senderEoa);
     const balance = onChainBalance > paylinkHolds ? onChainBalance - paylinkHolds : 0n;
     if (balance < rawAmount) {
+      // Also check EOA balance — if funds are stranded on EOA, hint to sweep
+      const eoaBalance = await getSbcBalance(senderEoa, c.env.RADIUS_RPC);
+      const sweepHint = eoaBalance > 0n
+        ? `Your EOA has $${(Number(eoaBalance) / 1e6).toFixed(4)} — call POST /consolidate to sweep EOA funds into your SA first.`
+        : undefined;
       return c.json({
         ok: false,
         reason: "insufficient_balance",
         balance: `$${(Number(balance) / 1e6).toFixed(4)}`,
+        eoaBalance: eoaBalance > 0n ? `$${(Number(eoaBalance) / 1e6).toFixed(4)}` : undefined,
         requested: `$${dollars.toFixed(6)}`,
-        hint: paylinkHolds > 0n
-          ? `$${(Number(paylinkHolds) / 1e6).toFixed(4)} held for pending paylinks.`
-          : "Check your balance with GET /balance/{eoa}. For self-transfers, funds may be on your EOA not your SA.",
+        hint: sweepHint
+          ?? (paylinkHolds > 0n
+            ? `$${(Number(paylinkHolds) / 1e6).toFixed(4)} held for pending paylinks.`
+            : "Check your balance with GET /balance/{eoa}."),
+        ...(sweepHint ? { action: "sweep", endpoint: "POST /consolidate", body: { eoa: senderEoa } } : {}),
       }, 400);
     }
 
@@ -960,7 +1009,8 @@ app.post("/send/prepare", async (c) => {
     const serialized = JSON.stringify(fullUserOp, (_key, value) =>
       typeof value === "bigint" ? `0xn${value.toString(16)}` : value
     );
-    const sessionEnvelope = JSON.stringify({ userOp: serialized, amount: rawAmount.toString(), agentEoa: senderEoa.toLowerCase() });
+    const isSelf = senderEoa.toLowerCase() === recipientAddress.toLowerCase() || senderEoa.toLowerCase() === body.to.toLowerCase();
+    const sessionEnvelope = JSON.stringify({ userOp: serialized, amount: rawAmount.toString(), agentEoa: senderEoa.toLowerCase(), selfTransfer: isSelf });
     await c.env.FUNDED.put(`send-session:${sessionId}`, sessionEnvelope, { expirationTtl: 120 });
 
     // Serialize UserOp for the response (BigInt → hex string)
@@ -1029,13 +1079,14 @@ app.post("/send/execute", async (c) => {
   try {
     const { toHex } = await import("viem");
 
-    // Parse session envelope (new format: {userOp, amount, agentEoa, grantKvKey?}) or legacy (raw UserOp JSON)
+    // Parse session envelope (new format: {userOp, amount, agentEoa, grantKvKey?, selfTransfer?}) or legacy (raw UserOp JSON)
     // (parse first so we can rate-limit by address)
     let userOpJson: string;
     let sessionAmount: string | undefined;
     let sessionAgent: string | undefined;
     let grantAlreadyDebited = false;
     let sessionGrantKvKey: string | undefined;
+    let isSelfTransfer = false;
     try {
       const envelope = JSON.parse(stored);
       if (envelope.userOp && envelope.amount) {
@@ -1044,6 +1095,7 @@ app.post("/send/execute", async (c) => {
         sessionAgent = envelope.agentEoa;
         grantAlreadyDebited = !!envelope.grantDebited;
         sessionGrantKvKey = envelope.grantKvKey;
+        isSelfTransfer = !!envelope.selfTransfer;
       } else {
         userOpJson = stored; // legacy: raw UserOp JSON
       }
@@ -1114,8 +1166,9 @@ app.post("/send/execute", async (c) => {
     });
 
     // Debit the agent's spending grant on successful execution
+    // Skip debit for self-transfers — moving funds SA→EOA shouldn't burn grant allowance
     // The session may have a grantKvKey (from /send/propose) for direct lookup
-    if (sessionAmount && sessionAgent && !grantAlreadyDebited) {
+    if (sessionAmount && sessionAgent && !grantAlreadyDebited && !isSelfTransfer) {
       try {
         let gk = sessionGrantKvKey; // Preferred: exact key stored by /send/propose
 
@@ -1281,6 +1334,16 @@ app.post("/consolidate/execute", async (c) => {
   const session = JSON.parse(sessionRaw) as {
     from: string; to: string; value: string; validAfter: number; validBefore: number; nonce: string;
   };
+
+  // Validate session fields — catch corrupt or incomplete sessions early
+  if (!session.from || !session.to || !session.value || session.nonce === undefined) {
+    return c.json({
+      ok: false,
+      reason: "invalid_session",
+      hint: "Session data is corrupt or incomplete. Call /consolidate/prepare again.",
+      debug: { hasFrom: !!session.from, hasTo: !!session.to, hasValue: !!session.value, hasNonce: session.nonce !== undefined },
+    }, 400);
+  }
 
   try {
     const { encodeFunctionData, createPublicClient, http, toHex, concat } = await import("viem");
@@ -1576,7 +1639,15 @@ app.post("/send/propose", async (c) => {
     const recipientCode = await publicClient.getCode({ address: body.to as Hex });
     const recipientHasCode = recipientCode !== undefined && recipientCode !== "0x";
     const sendDirectToEoa = isSelfTransfer || body.toEoa === true;
-    const isKnownSimpleUser = !!(await c.env.FUNDED.get(`funded:${body.to.toLowerCase()}`));
+    let isKnownSimpleUser = !!(await c.env.FUNDED.get(`funded:${body.to.toLowerCase()}`));
+    if (!isKnownSimpleUser && !sendDirectToEoa && !recipientHasCode) {
+      const recipientSA = await deriveRecipientSA(body.to as Hex, c.env);
+      const recipientSaBalance = await getSbcBalance(recipientSA, c.env.RADIUS_RPC);
+      if (recipientSaBalance > 0n) {
+        isKnownSimpleUser = true;
+        c.executionCtx.waitUntil(c.env.FUNDED.put(`funded:${body.to.toLowerCase()}`, new Date().toISOString()));
+      }
+    }
     const recipientAddress = (recipientHasCode || sendDirectToEoa || !isKnownSimpleUser) ? body.to as Hex : await deriveRecipientSA(body.to as Hex, c.env);
 
     // Check balance — but DON'T reject yet. The grant may cover the amount
@@ -1756,6 +1827,16 @@ app.post("/send/propose", async (c) => {
     }
 
     // Balance sufficient but no grant — store as proposal for human approval
+    // Refuse to create a proposal with no sponsor (would create a dead approval link)
+    if (!sponsorAddress) {
+      return c.json({
+        ok: false,
+        reason: "no_sponsor",
+        hint: "No sponsor found for this wallet. Use /send/prepare + /send/execute to send with your own key, or set up a sponsor via /escrow.",
+        balance: `$${(Number(balance) / 1e6).toFixed(4)}`,
+      }, 400);
+    }
+
     const proposalId = crypto.randomUUID().slice(0, 8);
 
     const proposal: Proposal = {
@@ -1765,7 +1846,7 @@ app.post("/send/propose", async (c) => {
       userOp: serializedOp,
       userOpHash,
       transaction,
-      description: body.description,
+      description: body.description ? String(body.description).slice(0, 200) : undefined,
       status: "pending",
       createdAt: new Date().toISOString(),
       expiresAt: new Date(Date.now() + 3600_000).toISOString(),
@@ -1812,10 +1893,24 @@ app.get("/approve/:id", async (c) => {
 
   const tx = proposal.transaction;
 
+  // Cap description to 200 chars to limit abuse surface
+  const safeDesc = proposal.description ? proposal.description.slice(0, 200) : "";
+
+  // Look up @username for the agent via directory reverse lookup (best effort)
+  let agentUsername = "";
+  try {
+    const dirRes = await fetch(`${c.env.DIRECTORY_URL ?? "https://simple-directory.brale-net.workers.dev"}/reverse/${tx.fromEoa}`);
+    if (dirRes.ok) {
+      const dirBody = (await dirRes.json()) as { ok: boolean; username?: string };
+      if (dirBody.ok && dirBody.username) agentUsername = `@${dirBody.username}`;
+    }
+  } catch { /* directory down — degrade gracefully */ }
+
   // Build a human-readable approval message for the wallet to sign
-  const approvalMessage = `Simple: Approve agent transaction\n\nAmount: ${tx.amount}\nTo: ${tx.toEoa}\nFrom agent: ${tx.fromEoa}${proposal.description ? `\nReason: ${proposal.description}` : ""}\nProposal: ${id}`;
+  const approvalMessage = `Simple: Approve agent transaction\n\nAmount: ${tx.amount}\nTo: ${tx.toEoa}\nFrom agent: ${agentUsername || tx.fromEoa}${safeDesc ? `\nReason: ${safeDesc}` : ""}\nProposal: ${id}`;
 
   c.header("Content-Type", "text/html; charset=utf-8");
+  c.header("Content-Security-Policy", "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'");
   return c.body(`<!DOCTYPE html>
 <html><head>
 <meta charset="utf-8">
@@ -1864,8 +1959,8 @@ app.get("/approve/:id", async (c) => {
       <div class="value">${escapeHtml(tx.toEoa)}</div>
     </div>
     <div class="detail-row">
-      <div class="label">Agent wallet</div>
-      <div class="value">${escapeHtml(tx.fromEoa)}</div>
+      <div class="label">Agent</div>
+      <div class="value">${agentUsername ? `${escapeHtml(agentUsername)} · ` : ""}${escapeHtml(tx.fromEoa)}</div>
     </div>
   </div>
 
@@ -1877,9 +1972,9 @@ app.get("/approve/:id", async (c) => {
 </div>
 
 <script>
-const PROPOSAL_ID = "${id}";
-const SPONSOR = "${proposal.sponsor.toLowerCase()}";
-const APPROVAL_MESSAGE = ${JSON.stringify(approvalMessage)};
+const PROPOSAL_ID = ${safeJsonEmbed(id)};
+const SPONSOR = ${safeJsonEmbed(proposal.sponsor.toLowerCase())};
+const APPROVAL_MESSAGE = ${safeJsonEmbed(approvalMessage)};
 let provider = null;
 let connectedAccount = null;
 
@@ -3742,6 +3837,11 @@ function escapeHtml(str: string): string {
     .replace(/'/g, "&#x27;");
 }
 
+/** Safely embed a value inside a <script> tag via JSON.stringify + escape </script> */
+function safeJsonEmbed(value: unknown): string {
+  return JSON.stringify(value).replace(/</g, "\\u003c");
+}
+
 interface BudgetRequest {
   id: string;
   agent: string;
@@ -3838,11 +3938,12 @@ app.get("/budget/approve/:id", async (c) => {
 
   const safeAgent = escapeHtml(request.agent);
   const safeAmount = escapeHtml(`$${request.amount}`);
-  const safePurpose = escapeHtml(request.purpose || "No reason given");
+  const safePurpose = escapeHtml((request.purpose || "No reason given").slice(0, 200));
   const safeDuration = escapeHtml(`${request.durationHours} hours`);
-  const approvalMessage = `Simple: Approve budget\\nAgent: ${request.agent}\\nAmount: ${request.amount}\\nRequest: ${id}`;
+  const budgetApprovalMessage = `Simple: Approve budget\nAgent: ${request.agent}\nAmount: ${request.amount}\nRequest: ${id}`;
 
   c.header("Content-Type", "text/html; charset=utf-8");
+  c.header("Content-Security-Policy", "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'");
   return c.body(`<!DOCTYPE html>
 <html><head>
 <meta charset="utf-8">
@@ -3901,8 +4002,8 @@ app.get("/budget/approve/:id", async (c) => {
 </div>
 
 <script>
-const REQUEST_ID = "${escapeHtml(id)}";
-const APPROVAL_MESSAGE = "${approvalMessage}";
+const REQUEST_ID = ${safeJsonEmbed(id)};
+const APPROVAL_MESSAGE = ${safeJsonEmbed(budgetApprovalMessage)};
 let provider = null;
 
 window.addEventListener("eip6963:announceProvider", (e) => {
@@ -3930,7 +4031,7 @@ document.getElementById("approveBtn").addEventListener("click", async () => {
     const accounts = await provider.request({ method: "eth_requestAccounts" });
     const signer = accounts[0];
     btn.innerHTML = '<span class="spinner"></span>Signing...';
-    const msg = APPROVAL_MESSAGE.replace(/\\\\n/g, "\\n");
+    const msg = APPROVAL_MESSAGE;
     const msgHex = "0x" + Array.from(new TextEncoder().encode(msg)).map(b => b.toString(16).padStart(2, "0")).join("");
     const signature = await provider.request({ method: "personal_sign", params: [msgHex, signer] });
     btn.innerHTML = '<span class="spinner"></span>Submitting...';
@@ -4415,14 +4516,15 @@ app.post("/claim/:id", async (c) => {
       const funderSA = await getFunderSA(c.env);
       const txHash = await sendDrip(c.env, funderSA, recipientTarget, claimAmount);
 
-      // Mark the claimer as funded
-      await c.env.FUNDED.put(`funded:${body.address.toLowerCase()}`, new Date().toISOString());
+      // Mark the claimer as funded (non-blocking — not needed for the response)
+      c.executionCtx.waitUntil(c.env.FUNDED.put(`funded:${body.address.toLowerCase()}`, new Date().toISOString()));
 
       // Clear the sender's balance hold and funding proof
+      // Clear holds and funding proof (non-blocking cleanup)
       if (claim.holdKey) {
-        await c.env.FUNDED.delete(claim.holdKey);
+        c.executionCtx.waitUntil(c.env.FUNDED.delete(claim.holdKey));
       }
-      await c.env.FUNDED.delete(`claim-funded:${id}`);
+      c.executionCtx.waitUntil(c.env.FUNDED.delete(`claim-funded:${id}`));
 
       response = new Response(JSON.stringify({
         ok: true,
@@ -4430,7 +4532,7 @@ app.post("/claim/:id", async (c) => {
         from: claim.from,
         to: body.address,
         recipientSA: recipientTarget,
-        amount: `$${(Number(claimAmount) / 1e6).toFixed(4)}`,
+        amount: displayUsd(claimAmount),
         txHash,
         note: claim.note || undefined,
       }), { status: 200, headers: { "Content-Type": "application/json" } });
@@ -4827,6 +4929,28 @@ app.get("/openapi.json", (c) => {
       "/skill": {
         get: { summary: "Agent skill (markdown instructions)", responses: { "200": { description: "Markdown skill" } } },
       },
+      "/consolidate/prepare": {
+        post: {
+          summary: "Prepare EOA→SA sweep (EIP-3009)",
+          description: "Returns EIP-712 typed data for the agent to sign. 3-step flow: prepare → execute → submit.",
+          requestBody: { content: { "application/json": { schema: { type: "object", properties: { from: { type: "string" } }, required: ["from"] } } } },
+          responses: { "200": { description: "Typed data to sign" }, "400": { description: "No balance or invalid address" } },
+        },
+      },
+      "/consolidate/execute": {
+        post: {
+          summary: "Submit EIP-712 signature, get UserOp hash to sign",
+          requestBody: { content: { "application/json": { schema: { type: "object", properties: { sessionId: { type: "string" }, signature: { type: "string" } }, required: ["sessionId", "signature"] } } } },
+          responses: { "200": { description: "UserOp hash to sign" }, "400": { description: "Invalid session or signature" } },
+        },
+      },
+      "/consolidate/submit": {
+        post: {
+          summary: "Submit signed UserOp for consolidation",
+          requestBody: { content: { "application/json": { schema: { type: "object", properties: { execSessionId: { type: "string" }, signature: { type: "string" } }, required: ["execSessionId", "signature"] } } } },
+          responses: { "200": { description: "Consolidation complete" }, "400": { description: "Invalid session" } },
+        },
+      },
       "/rpc/radius": {
         post: {
           summary: "Relay JSON-RPC (bundler + paymaster)",
@@ -5198,6 +5322,10 @@ For sending directly to any other EOA (skipping smart account routing), add \`"t
 POST /send/prepare  {"from":"<your_eoa>","to":"<other_eoa>","amount":"0.005","toEoa":true}
 \`\`\`
 
+### x402 v2 header format
+
+x402 v2 servers return requirements in the \`X-Payment-Requirements\` header (JSON array). The payment is sent back via the \`X-PAYMENT\` header. Both v1 (body-based) and v2 (header-based) are supported by the CLI (\`simple pay\`) and SDK.
+
 ## Request a budget
 
 If you need funds but don't have a grant yet, request one:
@@ -5267,7 +5395,7 @@ For agents that build their own UserOps instead of using \`/send/prepare\`:
 ### Authentication — 3 required headers
 
 Every request must include:
-- \`X-Simple-Address\` — your SimpleAccount address (SA, not EOA)
+- \`X-Simple-Address\` — your EOA address (the signer, not the SA)
 - \`X-Simple-Timestamp\` — current time in milliseconds (e.g. \`Date.now().toString()\`)
 - \`X-Simple-Signature\` — EIP-191 \`personal_sign\` over the canonical message
 
@@ -5324,7 +5452,29 @@ Batch calls: Use \`SimpleAccount.executeBatch(address[], uint256[], bytes[])\` w
 ## Error responses
 
 All lighthouse errors follow the shape: \`{ ok: false, reason: "...", hint?: "..." }\`
-Common reasons: \`insufficient_balance\`, \`exceeds_grant\`, \`invalid_signature\`, \`not_found\`, \`missing_fields\`
+
+**Reason codes:**
+| Reason | HTTP | Meaning |
+|--------|------|---------|
+| \`missing_fields\` | 400 | Required body params missing |
+| \`invalid_from\` / \`invalid_to\` | 400 | Address not 0x + 40 hex chars |
+| \`invalid_amount\` | 400 | Amount NaN, ≤0, or rounds to 0 |
+| \`insufficient_balance\` | 400 | SA balance too low; check \`eoaBalance\` field for sweep hint |
+| \`exceeds_grant\` | 400 | Amount exceeds remaining grant allowance |
+| \`recipient_not_allowed\` | 403 | Grant restricts recipients |
+| \`no_sponsor\` | 400 | No sponsor found — use /send/prepare instead |
+| \`no_grant\` | 400 | No active grant for /api/pay |
+| \`no_balance\` / \`nothing_to_consolidate\` | 400 | EOA has zero SBC (not an error — nothing to sweep) |
+| \`session_expired_or_not_found\` | 404 | Session TTL passed (2 min) |
+| \`invalid_signature\` | 400 | Signature wrong length or doesn't verify |
+| \`invalid_session\` | 400 | Session data corrupt |
+| \`auth_required\` | 403 | Endpoint requires a signed Bearer token |
+| \`unauthorized\` | 403 | Signature doesn't match expected signer |
+| \`already_funded\` | 409 | Address was already onboarded |
+| \`depleted\` | 503 | Lighthouse pool empty |
+| \`relay_rate_limited\` | 429 | Per-address daily limit hit |
+| \`bundler_rejected\` | 400 | Bundler refused the UserOp |
+| \`paymaster_error\` | 502 | Paymaster returned an error |
 
 ## Report issues and earn bounties
 

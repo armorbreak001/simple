@@ -468,6 +468,144 @@ describe("Admin tools", () => {
 
 /* ---------- Scope filtering tests ---------- */
 
+/* ---------- Phase 7 Validation: EOA default, approval status, service binding ---------- */
+
+describe("Phase 7 validation: EOA default and approval status", () => {
+  it("send_money without 'from' defaults to props.eoa", async () => {
+    const env = createMockEnv({
+      "POST /send/propose": {
+        status: "auto_approved",
+        txHash: "0xmocktx",
+      },
+    });
+    const fetchMcp = buildHandler(DEFAULT_PROPS, env, ["mcp:read", "mcp:send"]);
+
+    await fetchMcp({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: {
+        name: "send_money",
+        arguments: {
+          to: "0xRecipient",
+          amount: "0.005",
+        },
+      },
+    });
+
+    const service = env.LIGHTHOUSE_SERVICE as unknown as { fetch: ReturnType<typeof vi.fn> };
+    const calledReq = service.fetch.mock.calls[0][0] as Request;
+    const body = await calledReq.clone().json() as Record<string, unknown>;
+    expect(body.from).toBe("0xSponsorEOA");
+  });
+
+  it("send_money for pending approval returns ok:false with hint", async () => {
+    const env = createMockEnv({
+      "POST /send/propose": {
+        mode: "approval",
+        proposalId: "abc123",
+        approveUrl: "https://simple-lighthouse.brale-net.workers.dev/approve/abc123",
+      },
+    });
+    const fetchMcp = buildHandler(DEFAULT_PROPS, env, ["mcp:read", "mcp:send"]);
+
+    const res = await fetchMcp({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: {
+        name: "send_money",
+        arguments: {
+          to: "0xRecipient",
+          amount: "5.00",
+        },
+      },
+    });
+
+    const text = await res.text();
+    // Parse SSE or JSON
+    let content: string;
+    if (text.startsWith("{")) {
+      const data = JSON.parse(text);
+      content = data.result?.content?.[0]?.text ?? "";
+    } else {
+      const events = text.split("\n").filter((l: string) => l.startsWith("data: ")).map((l: string) => JSON.parse(l.slice(6)));
+      const resultEvt = events.find((e: Record<string, unknown>) => (e as { result?: unknown }).result);
+      content = (resultEvt as { result?: { content?: { text?: string }[] } })?.result?.content?.[0]?.text ?? "";
+    }
+
+    const parsed = JSON.parse(content);
+    expect(parsed.ok).toBe(false);
+    expect(parsed.hint).toContain("sponsor approval");
+  });
+
+  it("prepare_send without 'from' defaults to props.eoa", async () => {
+    const env = createMockEnv({
+      "POST /send/prepare": {
+        sessionId: "sess456",
+        userOpHash: "0xhash",
+      },
+    });
+    const fetchMcp = buildHandler(DEFAULT_PROPS, env, ["mcp:read", "mcp:send"]);
+
+    await fetchMcp({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: {
+        name: "prepare_send",
+        arguments: {
+          to: "0xRecipient",
+          amount: "0.50",
+        },
+      },
+    });
+
+    const service = env.LIGHTHOUSE_SERVICE as unknown as { fetch: ReturnType<typeof vi.fn> };
+    const calledReq = service.fetch.mock.calls[0][0] as Request;
+    const body = await calledReq.clone().json() as Record<string, unknown>;
+    expect(body.from).toBe("0xSponsorEOA");
+  });
+});
+
+describe("Phase 7 validation: service binding", () => {
+  it("directoryFetch uses DIRECTORY_SERVICE binding when available", async () => {
+    const mockDirectoryService = {
+      fetch: vi.fn(async () => new Response(JSON.stringify({ ok: true, name: "@testuser" }), {
+        headers: { "Content-Type": "application/json" },
+      })),
+    };
+
+    const env = createMockEnv({
+      "GET /balance/0xSponsorEOA": {
+        eoa: "0xSponsorEOA",
+        smartAccount: "0xSponsorSA",
+        saBalance: "1.00",
+      },
+    });
+    // Add directory service binding
+    (env as Record<string, unknown>).DIRECTORY_SERVICE = mockDirectoryService;
+
+    const fetchMcp = buildHandler(DEFAULT_PROPS, env, ["mcp:read"]);
+
+    // Call resolve_name which uses directoryFetch
+    await fetchMcp({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: {
+        name: "resolve_name",
+        arguments: { name: "@testuser" },
+      },
+    });
+
+    // The directory service binding should have been called
+    expect(mockDirectoryService.fetch).toHaveBeenCalled();
+    const calledReq = mockDirectoryService.fetch.mock.calls[0][0] as Request;
+    expect(new URL(calledReq.url).hostname).toBe("directory");
+  });
+});
+
 describe("Scope-based tool filtering", () => {
   it("mcp:read only → no send/admin tools", async () => {
     const env = createMockEnv({});

@@ -411,4 +411,161 @@ describe("relay", () => {
       expect(res.status).toBe(400);
     });
   });
+
+  describe("dust threshold", () => {
+    it("rejects zero-value transfer(to, 0)", async () => {
+      // execute(dest=SBC, value=0, func=transfer(to, 0))
+      const callData =
+        "0xb61d27f6" +
+        "00000000000000000000000033ad9e4bd16b69b5bfded37d8b5d9ff9aba014fb" +
+        "0000000000000000000000000000000000000000000000000000000000000000" +
+        "0000000000000000000000000000000000000000000000000000000000000060" +
+        "0000000000000000000000000000000000000000000000000000000000000044" +
+        "a9059cbb" +
+        "000000000000000000000000aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" +
+        "0000000000000000000000000000000000000000000000000000000000000000"; // amount = 0
+
+      const res = await req("/rpc/radius", {
+        method: "POST",
+        body: {
+          jsonrpc: "2.0",
+          method: "eth_sendUserOperation",
+          params: [{ callData }, "0x0"],
+          id: 1,
+        },
+      });
+      expect(res.status).toBe(400);
+      const body = await res.json() as { error?: { message?: string } };
+      expect(body.error?.message).toContain("Zero-value");
+    });
+
+    it("rejects sub-dust transfer (50 raw units)", async () => {
+      // execute(dest=SBC, value=0, func=transfer(to, 50))
+      const callData =
+        "0xb61d27f6" +
+        "00000000000000000000000033ad9e4bd16b69b5bfded37d8b5d9ff9aba014fb" +
+        "0000000000000000000000000000000000000000000000000000000000000000" +
+        "0000000000000000000000000000000000000000000000000000000000000060" +
+        "0000000000000000000000000000000000000000000000000000000000000044" +
+        "a9059cbb" +
+        "000000000000000000000000aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" +
+        "0000000000000000000000000000000000000000000000000000000000000032"; // 50 = 0x32
+
+      const res = await req("/rpc/radius", {
+        method: "POST",
+        body: {
+          jsonrpc: "2.0",
+          method: "eth_sendUserOperation",
+          params: [{ callData }, "0x0"],
+          id: 1,
+        },
+      });
+      expect(res.status).toBe(400);
+      const body = await res.json() as { error?: { message?: string } };
+      expect(body.error?.message).toContain("dust threshold");
+    });
+
+    it("rejects zero-value transferWithAuthorization", async () => {
+      // execute(dest=SBC, value=0, func=transferWithAuthorization(from, to, 0, ...))
+      const callData =
+        "0xb61d27f6" +
+        "00000000000000000000000033ad9e4bd16b69b5bfded37d8b5d9ff9aba014fb" +
+        "0000000000000000000000000000000000000000000000000000000000000000" +
+        "0000000000000000000000000000000000000000000000000000000000000060" +
+        "0000000000000000000000000000000000000000000000000000000000000044" +
+        "e3ee160e" +
+        "000000000000000000000000aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" + // from
+        "000000000000000000000000bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" + // to
+        "0000000000000000000000000000000000000000000000000000000000000000"; // value = 0
+
+      const res = await req("/rpc/radius", {
+        method: "POST",
+        body: {
+          jsonrpc: "2.0",
+          method: "eth_sendUserOperation",
+          params: [{ callData }, "0x0"],
+          id: 1,
+        },
+      });
+      expect(res.status).toBe(400);
+      const body = await res.json() as { error?: { message?: string } };
+      expect(body.error?.message).toContain("Zero-value");
+    });
+
+    it("allows approve(spender, 0) — zero-value approve is legitimate revoke", async () => {
+      // execute(dest=SBC, value=0, func=approve(spender, 0))
+      const callData =
+        "0xb61d27f6" +
+        "00000000000000000000000033ad9e4bd16b69b5bfded37d8b5d9ff9aba014fb" +
+        "0000000000000000000000000000000000000000000000000000000000000000" +
+        "0000000000000000000000000000000000000000000000000000000000000060" +
+        "0000000000000000000000000000000000000000000000000000000000000044" +
+        "095ea7b3" +
+        "000000000000000000000000aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" +
+        "0000000000000000000000000000000000000000000000000000000000000000"; // amount = 0
+
+      const res = await req("/rpc/radius", {
+        method: "POST",
+        body: {
+          jsonrpc: "2.0",
+          method: "eth_sendUserOperation",
+          params: [{ callData }, "0x0"],
+          id: 1,
+        },
+      });
+      // Should NOT be rejected — zero approve is legitimate (revoke)
+      expect(res.status).not.toBe(400);
+    });
+
+    it("rejects executeBatch with sub-dust transfers", async () => {
+      // executeBatch(address[] dest, uint256[] values, bytes[] func) with two 50-unit transfers
+      // Using the same encoding pattern as the existing passing batch test
+      const callData =
+        "0x47e1da2a" +
+        // offsets: dest=0x60, values=0xc0, funcs=0x120
+        "0000000000000000000000000000000000000000000000000000000000000060" +
+        "00000000000000000000000000000000000000000000000000000000000000c0" +
+        "0000000000000000000000000000000000000000000000000000000000000120" +
+        // dest array: count=2, SBC, SBC
+        "0000000000000000000000000000000000000000000000000000000000000002" +
+        "00000000000000000000000033ad9e4bd16b69b5bfded37d8b5d9ff9aba014fb" +
+        "00000000000000000000000033ad9e4bd16b69b5bfded37d8b5d9ff9aba014fb" +
+        // value array: count=2, 0, 0
+        "0000000000000000000000000000000000000000000000000000000000000002" +
+        "0000000000000000000000000000000000000000000000000000000000000000" +
+        "0000000000000000000000000000000000000000000000000000000000000000" +
+        // func array: count=2, offset0=0x40, offset1=0xc0
+        // func[0] data: 32 bytes (length 0x44) + 96 bytes (padded transfer calldata) = 128 bytes
+        // So func[1] offset = 0x40 + 128 = 0xc0
+        "0000000000000000000000000000000000000000000000000000000000000002" +
+        "0000000000000000000000000000000000000000000000000000000000000040" +
+        "00000000000000000000000000000000000000000000000000000000000000c0" +
+        // func[0]: len=0x44, transfer(to, 50)
+        "0000000000000000000000000000000000000000000000000000000000000044" +
+        "a9059cbb" +
+        "000000000000000000000000aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" +
+        "0000000000000000000000000000000000000000000000000000000000000032" + // 50 = 0x32
+        // padding to 32-byte boundary (68 bytes data → pad to 96)
+        "00000000000000000000000000000000000000000000000000000000" +
+        // func[1]: len=0x44, transfer(to, 50)
+        "0000000000000000000000000000000000000000000000000000000000000044" +
+        "a9059cbb" +
+        "000000000000000000000000aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" +
+        "0000000000000000000000000000000000000000000000000000000000000032" + // 50 = 0x32
+        "00000000000000000000000000000000000000000000000000000000";
+
+      const res = await req("/rpc/radius", {
+        method: "POST",
+        body: {
+          jsonrpc: "2.0",
+          method: "eth_sendUserOperation",
+          params: [{ callData }, "0x0"],
+          id: 1,
+        },
+      });
+      expect(res.status).toBe(400);
+      const body = await res.json() as { error?: { message?: string } };
+      expect(body.error?.message).toContain("dust threshold");
+    });
+  });
 });

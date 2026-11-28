@@ -244,6 +244,76 @@ describe("@simple/agent receipts", () => {
   });
 });
 
+describe("@simple/agent sweep nonce uniqueness", () => {
+  it("crypto.getRandomValues produces unique nonces each call", () => {
+    const nonces = new Set<string>();
+    for (let i = 0; i < 100; i++) {
+      const bytes = new Uint8Array(32);
+      crypto.getRandomValues(bytes);
+      const hex = [...bytes].map(b => b.toString(16).padStart(2, "0")).join("");
+      nonces.add(hex);
+    }
+    expect(nonces.size).toBe(100);
+  });
+});
+
+describe("@simple/agent parallel send nonces", () => {
+  it("random uint192 nonce keys are unique", () => {
+    const keys = new Set<bigint>();
+    for (let i = 0; i < 50; i++) {
+      const bytes = new Uint8Array(24);
+      crypto.getRandomValues(bytes);
+      const key = BigInt("0x" + [...bytes].map(b => b.toString(16).padStart(2, "0")).join(""));
+      keys.add(key);
+    }
+    expect(keys.size).toBe(50);
+  });
+
+  it("nonce key shifted left 64 bits produces different nonces", () => {
+    const nonces = new Set<string>();
+    for (let i = 0; i < 20; i++) {
+      const bytes = new Uint8Array(24);
+      crypto.getRandomValues(bytes);
+      const key = BigInt("0x" + [...bytes].map(b => b.toString(16).padStart(2, "0")).join(""));
+      const nonce = key << 64n;
+      nonces.add(nonce.toString());
+    }
+    expect(nonces.size).toBe(20);
+  });
+});
+
+describe("@simple/agent receipt polling interval", () => {
+  it("waitForReceipt uses 200ms polling interval by default", async () => {
+    let callCount = 0;
+    const fakeFetch = vi.fn().mockImplementation(async () => {
+      callCount++;
+      if (callCount >= 3) {
+        return {
+          json: () => Promise.resolve({
+            result: { success: true, receipt: { transactionHash: "0xdone" } },
+          }),
+        };
+      }
+      return { json: () => Promise.resolve({ result: null }) };
+    });
+
+    const start = Date.now();
+    const { waitForReceipt } = await import("./receipts");
+    await waitForReceipt(
+      fakeFetch as unknown as typeof fetch,
+      "https://relay.test/rpc",
+      "0xophash",
+    );
+    const elapsed = Date.now() - start;
+
+    // With 200ms default interval, 3 calls should take ~400ms (2 waits between 3 calls)
+    // Allow some slack for test runner overhead
+    expect(elapsed).toBeGreaterThanOrEqual(300);
+    expect(elapsed).toBeLessThan(2000);
+    expect(callCount).toBe(3);
+  });
+});
+
 describe("@simple/agent index exports", () => {
   it("re-exports all public API", async () => {
     const pkg = await import("./index");

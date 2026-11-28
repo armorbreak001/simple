@@ -11,7 +11,6 @@ import {
   encodeFunctionData,
   erc20Abi,
   http,
-  keccak256,
   toHex,
   type Hex,
 } from "viem";
@@ -81,8 +80,10 @@ export async function sweepEoaToSa(
     return { userOpHash: "0x" as Hex, amount: 0n, confirmed: true };
   }
 
-  // Build EIP-3009 authorization
-  const nonce = keccak256(toHex(Date.now()));
+  // Build EIP-3009 authorization — use cryptographically random nonce
+  const nonceBytes = new Uint8Array(32);
+  crypto.getRandomValues(nonceBytes);
+  const nonce = toHex(nonceBytes) as Hex;
   const validAfter = 0n;
   const validBefore = BigInt(Math.floor(Date.now() / 1000) + 3600); // 1 hour
 

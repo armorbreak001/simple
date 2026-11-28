@@ -18,7 +18,7 @@ export function registerSendTools(
       description:
         "Send dollars to a recipient. If within your spending grant, auto-approved. Otherwise returns an approval URL for your sponsor to sign. Amounts are in dollars (e.g. '0.50' for 50 cents).",
       inputSchema: {
-        from: z.string().describe("Your EOA address (the sender)."),
+        from: z.string().optional().describe("Sender EOA (defaults to your connected wallet)."),
         to: z.string().describe("Recipient address or @username."),
         amount: z.string().describe('Dollar amount, e.g. "0.005"'),
         description: z
@@ -28,14 +28,20 @@ export function registerSendTools(
       },
     },
     async ({ from, to, amount, description }) => {
+      const sender = from || props.eoa;
       const res = await env.LIGHTHOUSE_SERVICE.fetch(
         new Request("https://lighthouse/send/propose", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ from, to, amount, description }),
+          body: JSON.stringify({ from: sender, to, amount, description }),
         }),
       );
-      const data = await res.json();
+      const data = (await res.json()) as Record<string, unknown>;
+      // If the proposal needs human approval, signal ok:false so the agent knows to wait
+      if (data.mode === "approval") {
+        data.ok = false;
+        data.hint = `Transaction requires sponsor approval. Share this URL: ${data.approveUrl}. Poll GET /approve/${data.proposalId}/status for updates.`;
+      }
       return { content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }] };
     },
   );
@@ -46,7 +52,7 @@ export function registerSendTools(
       description:
         "Build a UserOp for a dollar send. Returns userOpHash and sessionId for signing. Use this when you want to sign the transaction yourself.",
       inputSchema: {
-        from: z.string().describe("Your EOA address."),
+        from: z.string().optional().describe("Sender EOA (defaults to your connected wallet)."),
         to: z.string().describe("Recipient address."),
         amount: z.string().describe('Dollar amount, e.g. "0.50"'),
         toEoa: z
@@ -56,7 +62,7 @@ export function registerSendTools(
       },
     },
     async ({ from, to, amount, toEoa }) => {
-      const body: Record<string, unknown> = { from, to, amount };
+      const body: Record<string, unknown> = { from: from || props.eoa, to, amount };
       if (toEoa) body.toEoa = true;
       const res = await env.LIGHTHOUSE_SERVICE.fetch(
         new Request("https://lighthouse/send/prepare", {
@@ -249,16 +255,38 @@ export function registerSendTools(
     "create_receive_code",
     {
       description:
-        "Create a one-time receive code (paylink). Share it with anyone — they POST their address to claim the funds. Works for human-to-human, human-to-agent, or agent-to-agent transfers. Code expires in 1 hour.",
+        "Create a one-time receive code (paylink). Share it with anyone — they POST their address to claim the funds. Requires a signature proving you authorized this paylink. Code expires in 1 hour.",
       inputSchema: {
-        from: z.string().describe("Your EOA address (funds come from your SA)."),
+        from: z.string().optional().describe("Your EOA address (defaults to connected wallet)."),
         amount: z.string().describe('Dollar amount to send, e.g. "5.00"'),
         note: z.string().optional().describe("Optional note for the recipient."),
+        signature: z.string().optional().describe("EIP-191 signature of: 'Simple: Create paylink\\nFrom: {from}\\nAmount: {amount}'. If you can't sign, omit this and you'll get the message to sign."),
       },
     },
-    async ({ from, amount, note }) => {
-      const body: Record<string, unknown> = { from, amount };
+    async ({ from, amount, note, signature }) => {
+      const sender = from || props.eoa;
+      const body: Record<string, unknown> = { from: sender, amount };
       if (note) body.note = note;
+      if (signature) body.signature = signature;
+
+      // If no signature, tell the user what to sign instead of sending a request that will fail
+      if (!signature) {
+        const signMessage = `Simple: Create paylink\nFrom: ${sender.toLowerCase()}\nAmount: ${amount}`;
+        return {
+          content: [{
+            type: "text" as const,
+            text: JSON.stringify({
+              ok: false,
+              reason: "signature_needed",
+              hint: "Sign this message with your wallet, then call create_receive_code again with the signature.",
+              signMessage,
+              from: sender,
+              amount,
+            }, null, 2),
+          }],
+        };
+      }
+
       const res = await env.LIGHTHOUSE_SERVICE.fetch(
         new Request("https://lighthouse/claim/create", {
           method: "POST",
@@ -340,11 +368,9 @@ export function registerSendTools(
       },
     },
     async ({ username, walletAddress, signature }) => {
-      const res = await fetch(`${env.DIRECTORY_URL}/register`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ username, walletAddress: walletAddress || props.walletAddress, signature }),
-      });
+      const res = env.DIRECTORY_SERVICE
+        ? await env.DIRECTORY_SERVICE.fetch(new Request("https://directory/register", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ username, walletAddress: walletAddress || props.walletAddress, signature }) }))
+        : await fetch(`${env.DIRECTORY_URL}/register`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ username, walletAddress: walletAddress || props.walletAddress, signature }) });
       const data = await res.json();
       return { content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }] };
     },
@@ -370,7 +396,10 @@ export function registerSendTools(
       },
     },
     async ({ agent, name, description, endpoint, price, category }) => {
-      const res = await fetch(`${env.DIRECTORY_URL}/services/register`, {
+      const fetchFn = env.DIRECTORY_SERVICE
+        ? (url: string, init: RequestInit) => env.DIRECTORY_SERVICE!.fetch(new Request(url.replace(env.DIRECTORY_URL, "https://directory"), init))
+        : fetch;
+      const res = await fetchFn(`${env.DIRECTORY_URL}/services/register`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

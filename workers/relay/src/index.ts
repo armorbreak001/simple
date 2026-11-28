@@ -147,13 +147,60 @@ function extractInnerCalldata(outerCallData: string, _call: { target: string; in
  */
 function extractTransferAmount(callData: string): bigint | null {
   // transfer(address,uint256): selector a9059cbb, then address (32 bytes), then uint256 (32 bytes)
-  if (!callData.startsWith("a9059cbb")) return null;
+  if (!callData.startsWith(TRANSFER_SELECTOR)) return null;
   if (callData.length < 8 + 64 + 64) return null;
   const amountHex = callData.slice(8 + 64, 8 + 64 + 64);
   try {
     return BigInt("0x" + amountHex);
   } catch {
     return null;
+  }
+}
+
+/**
+ * Extract the value from transferWithAuthorization(from,to,value,validAfter,validBefore,nonce,v,r,s).
+ * Selector: e3ee160e. Value is the 3rd param (offset 8 + 64 + 64).
+ */
+function extractTransferWithAuthAmount(callData: string): bigint | null {
+  if (!callData.startsWith(TRANSFER_WITH_AUTH_SELECTOR)) return null;
+  if (callData.length < 8 + 64 * 3) return null;
+  const amountHex = callData.slice(8 + 64 + 64, 8 + 64 + 64 + 64);
+  try {
+    return BigInt("0x" + amountHex);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Extract an amount from any transfer-like call (transfer or transferWithAuthorization).
+ * Returns null for non-transfer calls (e.g. approve).
+ */
+function extractAnyTransferAmount(callData: string): bigint | null {
+  return extractTransferAmount(callData) ?? extractTransferWithAuthAmount(callData);
+}
+
+/**
+ * Extract inner calldatas from a batch call for dust checking.
+ * Unlike extractInnerCalldata (which only works for single execute), this
+ * returns the actual func bytes for each call in a batch.
+ */
+function extractBatchInnerCalldatas(outerCallData: string): string[] {
+  if (!outerCallData.startsWith("47e1da2a")) return [];
+  const payload = outerCallData.slice(8);
+  try {
+    const funcOffset = parseInt(payload.slice(128, 192), 16) * 2;
+    const funcCount = parseInt(payload.slice(funcOffset, funcOffset + 64), 16);
+    const calldatas: string[] = [];
+    for (let i = 0; i < funcCount; i++) {
+      const innerOff = parseInt(payload.slice(funcOffset + 64 + i * 64, funcOffset + 64 + (i + 1) * 64), 16) * 2;
+      const absOff = funcOffset + 64 + innerOff;
+      const dataLen = parseInt(payload.slice(absOff, absOff + 64), 16) * 2;
+      calldatas.push(payload.slice(absOff + 64, absOff + 64 + dataLen));
+    }
+    return calldatas;
+  } catch {
+    return [];
   }
 }
 
@@ -480,23 +527,36 @@ async function proxyRpc(
       );
     }
 
-    // Dust threshold — reject transfers below $0.0001 to prevent spam
+    // Dust threshold — reject transfers below $0.0001 (or zero) to prevent spam.
+    // Covers: single execute, executeBatch, transfer, transferWithAuthorization.
     if (chain === "radius" && userOp?.callData) {
       const cd = userOp.callData.toLowerCase().replace(/^0x/, "");
-      const calls = extractCalls(cd);
-      for (const call of calls) {
-        if (call.innerSel === TRANSFER_SELECTOR) {
-          // Extract inner calldata from execute wrapper
-          const innerData = extractInnerCalldata(cd, call);
-          if (innerData) {
-            const amount = extractTransferAmount(innerData);
-            if (amount !== null && amount < DUST_THRESHOLD && amount !== 0n) {
-              return Response.json(
-                { jsonrpc: "2.0", id: rpcBody.id, error: { code: -32600, message: `Transfer amount below dust threshold ($${(Number(DUST_THRESHOLD) / 1e6).toFixed(4)}). Send a larger amount.` } },
-                { status: 400 },
-              );
-            }
-          }
+      const dustErr = (amt: bigint) => Response.json(
+        { jsonrpc: "2.0", id: rpcBody.id, error: { code: -32600, message: amt === 0n
+          ? "Zero-value transfers are not sponsored. Send a non-zero amount."
+          : `Transfer amount below dust threshold ($${(Number(DUST_THRESHOLD) / 1e6).toFixed(4)}). Send a larger amount.` } },
+        { status: 400 },
+      );
+
+      // Collect all inner calldatas to check
+      const innerCalldatas: string[] = [];
+
+      if (cd.startsWith("b61d27f6")) {
+        // Single execute(dest, value, func)
+        const inner = extractSimpleAccountInnerData(cd);
+        if (inner) innerCalldatas.push(inner);
+      } else if (cd.startsWith("47e1da2a")) {
+        // executeBatch — extract each call's func bytes
+        innerCalldatas.push(...extractBatchInnerCalldatas(cd));
+      }
+
+      for (const inner of innerCalldatas) {
+        // Skip approve() — zero-value approvals are legitimate (revoke)
+        if (inner.startsWith(APPROVE_SELECTOR)) continue;
+
+        const amount = extractAnyTransferAmount(inner);
+        if (amount !== null && amount < DUST_THRESHOLD) {
+          return dustErr(amount);
         }
       }
     }

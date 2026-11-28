@@ -38,10 +38,11 @@ export async function sweep(args: string[]): Promise<void> {
   };
 
   if (!prep.ok) {
-    // Nothing to sweep is not an error
-    if (prep.reason === "no_balance" || prep.hint?.includes("Nothing")) {
+    // Nothing to sweep is not an error — these reasons mean EOA has zero balance
+    const benignReasons = ["no_balance", "nothing_to_consolidate", "zero_balance"];
+    if (benignReasons.includes(prep.reason ?? "") || prep.hint?.includes("Nothing")) {
       succeed(json, { swept: false, reason: prep.reason ?? prep.hint });
-      console.log(`⚠️  ${prep.reason ?? prep.hint ?? "Nothing to sweep"}`);
+      if (!json) console.log(`⚠️  ${prep.reason ?? prep.hint ?? "Nothing to sweep"}`);
       return;
     }
     fail(json, prep.reason ?? prep.hint ?? "Prepare failed");

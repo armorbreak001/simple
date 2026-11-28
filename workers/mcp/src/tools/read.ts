@@ -7,6 +7,14 @@ import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import type { AuthProps, Env } from "../types.js";
 
+/** Fetch from directory — uses service binding if available, falls back to external URL */
+function directoryFetch(env: Env, path: string, init?: RequestInit): Promise<Response> {
+  if (env.DIRECTORY_SERVICE) {
+    return env.DIRECTORY_SERVICE.fetch(new Request(`https://directory${path}`, init));
+  }
+  return fetch(`${env.DIRECTORY_URL}${path}`, init);
+}
+
 export function registerReadTools(
   server: McpServer,
   props: AuthProps,
@@ -124,7 +132,7 @@ export function registerReadTools(
       },
     },
     async ({ name }) => {
-      const res = await fetch(`${env.DIRECTORY_URL}/resolve`, {
+      const res = await directoryFetch(env, "/resolve", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ name }),
@@ -144,7 +152,7 @@ export function registerReadTools(
       },
     },
     async ({ address }) => {
-      const res = await fetch(`${env.DIRECTORY_URL}/reverse/${address}`);
+      const res = await directoryFetch(env, `/reverse/${address}`);
       const data = await res.json();
       return { content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }] };
     },
@@ -157,7 +165,7 @@ export function registerReadTools(
         "List agent services registered in the directory. Shows what agents offer (APIs, skills, capabilities) and their pricing.",
     },
     async () => {
-      const res = await fetch(`${env.DIRECTORY_URL}/services`);
+      const res = await directoryFetch(env, "/services");
       const data = await res.json();
       return { content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }] };
     },
@@ -173,7 +181,7 @@ export function registerReadTools(
       },
     },
     async ({ address }) => {
-      const res = await fetch(`${env.DIRECTORY_URL}/services/agent/${address}`);
+      const res = await directoryFetch(env, `/services/agent/${address}`);
       const data = await res.json();
       return { content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }] };
     },

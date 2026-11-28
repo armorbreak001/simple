@@ -12,4 +12,5 @@ export interface Env {
   LIGHTHOUSE_URL: string;
   DIRECTORY_URL: string;
   LIGHTHOUSE_SERVICE: Fetcher;
+  DIRECTORY_SERVICE?: Fetcher;
 }

@@ -42,11 +42,11 @@ export async function waitForReceipt(
         result?: { success: boolean; receipt: { transactionHash: string } } | null;
       };
 
-      if (data.result?.success) {
-        return { success: true, txHash: data.result.receipt.transactionHash };
-      }
-      if (data.result && !data.result.success) {
-        return { success: false };
+      if (data.result) {
+        return {
+          success: data.result.success,
+          txHash: data.result.receipt?.transactionHash,
+        };
       }
     } catch {
       // Network hiccup — keep polling

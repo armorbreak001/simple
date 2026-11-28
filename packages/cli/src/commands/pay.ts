@@ -3,17 +3,87 @@
  *
  * x402 payment flow:
  *   1. Fetch the URL → expect a 402 Payment Required
- *   2. Parse the payment requirements from the response
+ *   2. Parse the payment requirements from headers (v2) or body (v1)
  *   3. Sign an EIP-3009 transferWithAuthorization
- *   4. Retry the request with the payment header
- *   5. Print the response body and settlement tx
+ *   4. Retry the request with the X-PAYMENT header
+ *   5. Print the response body
  */
 import { parseArgs } from "node:util";
-import { LIGHTHOUSE_URL, SBC, RADIUS_RPC, RELAY_URL } from "@simple/agent";
+import { SBC } from "@simple/agent";
 import { privateKeyToAccount } from "viem/accounts";
-import { createPublicClient, erc20Abi, http, keccak256, toHex, type Hex } from "viem";
+import { toHex, type Hex } from "viem";
 import { resolveStore, loadCredentials } from "../store.js";
 import { fail, succeed } from "../output.js";
+
+interface PaymentRequirements {
+  recipient: string;
+  amountMicro: number;
+  amountDollars: number;
+  version: 1 | 2;
+}
+
+/** Parse x402 payment requirements from a 402 response (v2 header first, v1 body fallback) */
+async function parsePaymentRequirements(res: Response): Promise<PaymentRequirements | null> {
+  // v2: X-Payment-Requirements header (JSON array of requirements)
+  const reqHeader = res.headers.get("X-Payment-Requirements") || res.headers.get("x-payment-requirements");
+  if (reqHeader) {
+    try {
+      const reqs = JSON.parse(reqHeader) as Array<{
+        scheme?: string;
+        payTo?: string;
+        maxAmountRequired?: string | number;
+        resource?: string;
+        // v2 fields
+        network?: string;
+        asset?: string;
+      }>;
+      const req = reqs[0]; // Use first requirement
+      if (req?.payTo && req?.maxAmountRequired) {
+        const raw = Number(req.maxAmountRequired);
+        return {
+          recipient: req.payTo,
+          amountMicro: raw,
+          amountDollars: raw / 1e6,
+          version: 2,
+        };
+      }
+    } catch { /* fall through to v1 */ }
+  }
+
+  // v1: X-Payment header or body JSON
+  const paymentHeader = res.headers.get("X-Payment") || res.headers.get("x-payment");
+  if (paymentHeader) {
+    try {
+      const parsed = JSON.parse(paymentHeader) as { recipient?: string; amount?: string | number };
+      if (parsed.recipient && parsed.amount) {
+        const dollars = Number(parsed.amount);
+        return {
+          recipient: parsed.recipient,
+          amountMicro: Math.round(dollars * 1e6),
+          amountDollars: dollars,
+          version: 1,
+        };
+      }
+    } catch { /* fall through */ }
+  }
+
+  // v1 body fallback
+  try {
+    const body = await res.json() as Record<string, unknown>;
+    const src = (body.accepts ?? body) as Record<string, unknown>;
+    if (src.recipient && src.amount) {
+      const dollars = Number(src.amount);
+      return {
+        recipient: src.recipient as string,
+        amountMicro: Math.round(dollars * 1e6),
+        amountDollars: dollars,
+        version: 1,
+      };
+    }
+  } catch { /* not JSON */ }
+
+  return null;
+}
 
 export async function pay(args: string[]): Promise<void> {
   const { values, positionals } = parseArgs({
@@ -43,55 +113,43 @@ export async function pay(args: string[]): Promise<void> {
   const initialRes = await fetch(url);
 
   if (initialRes.status !== 402) {
-    // No payment required — just return the content
     const body = await initialRes.text();
     succeed(json, { paid: false, status: initialRes.status, body: body.slice(0, 1000) });
-    console.log(`   ℹ️  No payment required (HTTP ${initialRes.status})`);
-    if (body.length > 0) console.log(`   ${body.slice(0, 200)}`);
+    if (!json) {
+      console.log(`   ℹ️  No payment required (HTTP ${initialRes.status})`);
+      if (body.length > 0) console.log(`   ${body.slice(0, 200)}`);
+    }
     return;
   }
 
-  // Step 2: Parse 402 response
+  // Step 2: Parse payment requirements (supports v1 and v2)
   if (!json) console.log("   Step 2: Parsing payment requirements...");
+  const payReq = await parsePaymentRequirements(initialRes);
 
-  // Try to parse x402 payment requirements from headers or body
-  const paymentHeader = initialRes.headers.get("X-Payment") || initialRes.headers.get("x-payment");
-  let paymentReq: { recipient: string; amount: string; token?: string; chain?: number; network?: string } | null = null;
-
-  if (paymentHeader) {
-    try { paymentReq = JSON.parse(paymentHeader); } catch { /* try body */ }
-  }
-
-  if (!paymentReq) {
-    try {
-      const body402 = await initialRes.json() as Record<string, unknown>;
-      if (body402.recipient || body402.accepts) {
-        paymentReq = ((body402.accepts ?? body402) as unknown) as typeof paymentReq;
-      }
-    } catch { /* not JSON */ }
-  }
-
-  if (!paymentReq?.recipient || !paymentReq?.amount) {
+  if (!payReq) {
     fail(json, "402 response does not contain parseable payment requirements");
+    return;
   }
 
-  const amountMicro = Math.round(Number(paymentReq!.amount) * 1e6);
-  const amountDollars = amountMicro / 1e6;
-
-  if (amountDollars > maxAmount) {
-    fail(json, `Price $${amountDollars} exceeds --max $${maxAmount}`, {
-      price: amountDollars,
+  if (payReq.amountDollars > maxAmount) {
+    fail(json, `Price $${payReq.amountDollars} exceeds --max $${maxAmount}`, {
+      price: payReq.amountDollars,
       max: maxAmount,
-      recipient: paymentReq!.recipient,
+      recipient: payReq.recipient,
     });
   }
 
-  if (!json) console.log(`   Price: $${amountDollars.toFixed(6)} → ${paymentReq!.recipient.slice(0, 12)}...`);
+  if (!json) console.log(`   Price: $${payReq.amountDollars.toFixed(6)} → ${payReq.recipient.slice(0, 12)}... (x402 v${payReq.version})`);
 
   // Step 3: Sign EIP-3009 transferWithAuthorization
   if (!json) console.log("   Step 3: Signing EIP-3009...");
   const account = privateKeyToAccount(creds!.privateKey as Hex);
-  const nonce = keccak256(toHex(Date.now()));
+
+  // Use crypto.getRandomValues for nonce (not keccak256(Date.now()))
+  const nonceBytes = new Uint8Array(32);
+  crypto.getRandomValues(nonceBytes);
+  const nonce = toHex(nonceBytes) as Hex;
+
   const validAfter = 0n;
   const validBefore = BigInt(Math.floor(Date.now() / 1000) + 3600);
 
@@ -115,20 +173,20 @@ export async function pay(args: string[]): Promise<void> {
     primaryType: "TransferWithAuthorization",
     message: {
       from: creds!.eoa,
-      to: paymentReq!.recipient as Hex,
-      value: BigInt(amountMicro),
+      to: payReq.recipient as Hex,
+      value: BigInt(payReq.amountMicro),
       validAfter,
       validBefore,
       nonce,
     },
   });
 
-  // Build the payment proof
+  // Build payment proof (compatible with both v1 and v2 servers)
   const paymentProof = JSON.stringify({
     type: "eip3009",
     from: creds!.eoa,
-    to: paymentReq!.recipient,
-    value: amountMicro.toString(),
+    to: payReq.recipient,
+    value: payReq.amountMicro.toString(),
     validAfter: "0",
     validBefore: validBefore.toString(),
     nonce,
@@ -140,7 +198,7 @@ export async function pay(args: string[]): Promise<void> {
   // Step 4: Retry with payment
   if (!json) console.log("   Step 4: Retrying with payment...");
   const paidRes = await fetch(url, {
-    headers: { "X-Payment": paymentProof },
+    headers: { "X-PAYMENT": paymentProof },
   });
 
   const paidBody = await paidRes.text();
@@ -148,17 +206,19 @@ export async function pay(args: string[]): Promise<void> {
   if (paidRes.ok) {
     succeed(json, {
       paid: true,
-      amount: amountDollars,
-      recipient: paymentReq!.recipient,
+      amount: payReq.amountDollars,
+      recipient: payReq.recipient,
       status: paidRes.status,
       body: paidBody.slice(0, 2000),
     });
-    console.log(`\n✅ Paid $${amountDollars.toFixed(6)} — access granted`);
-    console.log(`   ${paidBody.slice(0, 200)}`);
+    if (!json) {
+      console.log(`\n✅ Paid $${payReq.amountDollars.toFixed(6)} — access granted`);
+      console.log(`   ${paidBody.slice(0, 200)}`);
+    }
   } else {
     fail(json, `Payment sent but server returned ${paidRes.status}`, {
-      amount: amountDollars,
-      recipient: paymentReq!.recipient,
+      amount: payReq.amountDollars,
+      recipient: payReq.recipient,
       status: paidRes.status,
       body: paidBody.slice(0, 500),
     });

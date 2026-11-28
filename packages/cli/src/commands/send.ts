@@ -113,18 +113,28 @@ export async function send(args: string[]): Promise<void> {
   if (positionals.length < 2) fail(json, "Usage: simple send <to> <amount> [--desc \"reason\"]");
 
   const [rawTo, amountStr] = positionals;
-  const description = (values.desc as string | undefined) ?? `CLI send to ${rawTo}`;
+
+  // Validate amount before making any network calls
+  const dollars = parseFloat(amountStr);
+  if (isNaN(dollars) || dollars <= 0) fail(json, `Invalid amount: "${amountStr}". Must be a positive number.`);
+  if (dollars > 100) fail(json, `Amount $${amountStr} exceeds $100 single-send limit.`);
+
+  const description = (values.desc as string | undefined) ?? "";
 
   const to = await resolveRecipient(rawTo, json);
   if (!json) console.log(`📤 Sending $${amountStr} to ${to.slice(0, 10)}...`);
 
   // Try direct relay path first (fast, 2-3s)
+  const t0 = Date.now();
   const directResult = await sendDirect(creds!, to as Hex, amountStr, json);
+  const directMs = Date.now() - t0;
 
   if (directResult.ok) {
-    succeed(json, { to, amount: amountStr, txHash: directResult.txHash, method: "direct" });
-    console.log(`✅ Sent $${amountStr} (direct, ~2s)`);
-    if (directResult.txHash) console.log(`   Tx: ${directResult.txHash}`);
+    succeed(json, { to, amount: amountStr, txHash: directResult.txHash, method: "direct", ms: directMs });
+    if (!json) {
+      console.log(`✅ Sent $${amountStr} (direct, ${(directMs / 1000).toFixed(1)}s)`);
+      if (directResult.txHash) console.log(`   Tx: ${directResult.txHash}`);
+    }
     return;
   }
 
@@ -135,19 +145,25 @@ export async function send(args: string[]): Promise<void> {
 
   if (!json) console.log(`   ⚠️  Direct failed: ${directResult.error?.slice(0, 60)}`);
 
+  const t1 = Date.now();
   const lhResult = await sendViaLighthouse(creds!, to, amountStr, description, json);
+  const lhMs = Date.now() - t1;
 
   if (lhResult.mode === "approval") {
     succeed(json, { mode: "approval", sessionId: lhResult.sessionId, approveUrl: lhResult.approveUrl });
-    console.log(`\n⏳ Requires human approval.`);
-    console.log(`   Share this URL with your sponsor:`);
-    console.log(`   ${lhResult.approveUrl}`);
+    if (!json) {
+      console.log(`\n⏳ Requires human approval.`);
+      console.log(`   Share this URL with your sponsor:`);
+      console.log(`   ${lhResult.approveUrl}`);
+    }
     return;
   }
 
   if (!lhResult.ok) fail(json, lhResult.reason ?? "Send failed via both paths");
 
-  succeed(json, { to, amount: amountStr, txHash: lhResult.txHash, method: "lighthouse" });
-  console.log(`✅ Sent $${amountStr} (via lighthouse)`);
-  if (lhResult.txHash) console.log(`   Tx: ${lhResult.txHash}`);
+  succeed(json, { to, amount: amountStr, txHash: lhResult.txHash, method: "lighthouse", ms: lhMs });
+  if (!json) {
+    console.log(`✅ Sent $${amountStr} (via lighthouse, ${(lhMs / 1000).toFixed(1)}s)`);
+    if (lhResult.txHash) console.log(`   Tx: ${lhResult.txHash}`);
+  }
 }

@@ -310,7 +310,7 @@ app.get("/services/agent/:address", async (c) => {
   return c.json({ ok: true, count: services.length, services });
 });
 
-// Admin: prune test/example services
+// Admin: prune test/example/spam services
 app.post("/services/prune", async (c) => {
   const adminKey = c.req.header("X-Admin-Key");
   if (!adminKey || adminKey !== c.env.DIRECTORY_SIGNING_KEY) {
@@ -320,21 +320,39 @@ app.post("/services/prune", async (c) => {
     );
   }
 
+  const spamPatterns = [
+    /example\.com/i,
+    /test\.test/i,
+    /localhost/i,
+    /127\.0\.0\.1/i,
+    /^https?:\/\/$/,
+    /placeholder/i,
+  ];
+
   let pruned = 0;
+  const prunedIds: string[] = [];
   const keys = await c.env.DIRECTORY.list({ prefix: "service:" });
   for (const key of keys.keys) {
     const data = await c.env.DIRECTORY.get(key.name);
     if (data) {
       try {
-        const service = JSON.parse(data) as { url?: string };
-        if (service.url && service.url.includes("example.com")) {
+        const service = JSON.parse(data) as { id?: string; endpoint?: string; url?: string; name?: string; agent?: string };
+        const endpoint = service.endpoint ?? service.url ?? "";
+        const name = service.name ?? "";
+        const isSpam = spamPatterns.some(p => p.test(endpoint) || p.test(name));
+        if (isSpam) {
           await c.env.DIRECTORY.delete(key.name);
+          // Also clean up index keys
+          if (service.id && service.agent) {
+            await c.env.DIRECTORY.delete(`svc-agent:${service.agent}:${service.id}`);
+          }
+          prunedIds.push(service.id ?? key.name);
           pruned++;
         }
       } catch {}
     }
   }
-  return c.json({ ok: true, pruned });
+  return c.json({ ok: true, pruned, prunedIds });
 });
 
 export default app;
