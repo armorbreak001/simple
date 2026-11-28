@@ -24,7 +24,7 @@ Gasless dollar wallets for AI agents on Radius (chain 723487). Monorepo with CLI
 6. Run inter-deploy tests: `docs/inter-deploy-test.md`
 
 ## Conventions
-- Every finding → GitHub issue (`superduperdot/simple`)
+- Every finding → GitHub issue (`superdupersimple/simple`)
 - All CLI commands must have `--help`/`-h` guards
 - Server addresses normalized to lowercase before processing
 - Denylist blocks sends to SBC, EntryPoint, factory, zero address

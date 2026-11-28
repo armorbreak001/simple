@@ -71,7 +71,7 @@ Secrets are already set via `wrangler secret put`. The relay and auth workers ra
 
 ## Open Issues
 
-Check [github.com/superduperdot/simple/issues](https://github.com/superduperdot/simple/issues) — 6 remain open:
+Check [github.com/superdupersimple/simple/issues](https://github.com/superdupersimple/simple/issues) — 6 remain open:
 - #36 Payment-link race (needs Durable Objects)
 - #37 Paymaster calldata validation (needs relay changes)
 - #41 Extension bugs (separate codebase)

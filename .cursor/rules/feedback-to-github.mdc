@@ -5,7 +5,7 @@ alwaysApply: true
 
 # Feedback → GitHub Issues
 
-Every bug, regression, suggestion, or finding discovered during testing, development, or feedback analysis MUST be filed as a GitHub issue on `superduperdot/simple`. GitHub is the system of record for triage.
+Every bug, regression, suggestion, or finding discovered during testing, development, or feedback analysis MUST be filed as a GitHub issue on `superdupersimple/simple`. GitHub is the system of record for triage.
 
 ## When to file
 
@@ -17,7 +17,7 @@ Every bug, regression, suggestion, or finding discovered during testing, develop
 ## How to file
 
 ```bash
-gh issue create --repo superduperdot/simple \
+gh issue create --repo superdupersimple/simple \
   --title "<concise title>" \
   --body "<reproduction, root cause, impact, fix suggestion>" \
   --label "<bug|feedback|dx|security|enhancement>"

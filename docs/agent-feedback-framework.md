@@ -278,10 +278,10 @@ After two rounds of agent-driven testing (Nov 2026), here's what the feedback lo
 - Zero-balance hints pointed to rate-limited endpoints → rewritten
 
 ### Round 3 findings (from 5 parallel subagents)
-- CLI negative amount `-1` parsed as flag → [#21](https://github.com/superduperdot/simple/issues/21)
-- Zero amount takes 13s to reject → [#22](https://github.com/superduperdot/simple/issues/22)
-- Directory error doesn't echo username → [#23](https://github.com/superduperdot/simple/issues/23)
-- Directory `/resolve/:name` GET returns 404 → [#24](https://github.com/superduperdot/simple/issues/24)
+- CLI negative amount `-1` parsed as flag → [#21](https://github.com/superdupersimple/simple/issues/21)
+- Zero amount takes 13s to reject → [#22](https://github.com/superdupersimple/simple/issues/22)
+- Directory error doesn't echo username → [#23](https://github.com/superdupersimple/simple/issues/23)
+- Directory `/resolve/:name` GET returns 404 → [#24](https://github.com/superdupersimple/simple/issues/24)
 - 6 new MCP tests for `pay_api` and `create_receive_code`
 - *(more findings incoming from 3 running subagents)*
 
