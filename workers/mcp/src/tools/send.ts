@@ -486,4 +486,60 @@ export function registerSendTools(
       return { content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }] };
     },
   );
+
+  server.registerTool(
+    "register_agent",
+    {
+      description:
+        "Register an agent wallet that was funded by a parent (not by the faucet). Use this when you received funds from another agent and need to register without using a faucet drip.",
+      inputSchema: {
+        address: z.string().optional().describe("EOA address to register. Defaults to the connected wallet."),
+      },
+    },
+    async ({ address }) => {
+      const res = await env.LIGHTHOUSE_SERVICE.fetch(
+        new Request("https://lighthouse/agent/register", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ address: address || props.eoa }),
+        }),
+      );
+      const data = await res.json();
+      return { content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }] };
+    },
+  );
+
+  server.registerTool(
+    "fund_agents",
+    {
+      description:
+        "Fund multiple agent wallets from your balance. Sends the specified amount to each recipient's smart account. Each send is a separate transaction through /send/propose. For swarms: fund children from your wallet instead of the faucet.",
+      inputSchema: {
+        recipients: z.array(z.object({
+          address: z.string().describe("Child agent's EOA address."),
+          amount: z.string().describe('Dollar amount to send, e.g. "0.003"'),
+        })).describe("List of agents to fund with their amounts."),
+      },
+    },
+    async ({ recipients }) => {
+      const results: { address: string; ok: boolean; data: unknown }[] = [];
+      for (const r of recipients) {
+        const res = await env.LIGHTHOUSE_SERVICE.fetch(
+          new Request("https://lighthouse/send/propose", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              from: props.eoa,
+              to: r.address,
+              amount: r.amount,
+              description: `Fund agent ${r.address.slice(0, 10)}...`,
+            }),
+          }),
+        );
+        const data = await res.json();
+        results.push({ address: r.address, ok: res.ok, data });
+      }
+      return { content: [{ type: "text" as const, text: JSON.stringify({ ok: true, funded: results.filter(r => r.ok).length, total: results.length, results }, null, 2) }] };
+    },
+  );
 }

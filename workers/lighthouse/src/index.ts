@@ -596,6 +596,65 @@ app.get("/agent", (c) => {
   return c.body(AGENT_LANDING);
 });
 
+// ── Register without drip — for parent-funded agents ──
+// When a parent funds a child directly (batched UserOp), the child has SBC but isn't
+// registered in KV. This endpoint lets them register without pulling from the faucet.
+app.post("/agent/register", async (c) => {
+  const body = await c.req.json<{ address: string }>().catch(() => null);
+  if (!body?.address || !/^0x[0-9a-fA-F]{40}$/.test(body.address)) {
+    return c.json({ ok: false, reason: "invalid_address", hint: 'POST {"address":"0x<your_eoa>"}' }, 400);
+  }
+
+  const eoa = body.address.toLowerCase() as Hex;
+
+  // Already registered? Return success (idempotent)
+  const existing = await c.env.FUNDED.get(`funded:${eoa}`);
+  if (existing) {
+    const sa = await deriveRecipientSA(eoa, c.env);
+    const balance = await getSbcBalance(sa, c.env.RADIUS_RPC);
+    return c.json({
+      ok: true,
+      already_registered: true,
+      wallet: { eoa, smartAccount: sa },
+      funded: `$${(Number(balance) / 1e6).toFixed(2)}`,
+    });
+  }
+
+  // Verify the SA actually has funds (prevents abuse — can't register empty wallets)
+  const sa = await deriveRecipientSA(eoa, c.env);
+  const saBalance = await getSbcBalance(sa, c.env.RADIUS_RPC);
+  const eoaBalance = await getSbcBalance(eoa, c.env.RADIUS_RPC);
+  const totalBalance = saBalance + eoaBalance;
+
+  if (totalBalance === 0n) {
+    return c.json({
+      ok: false,
+      reason: "no_balance",
+      hint: "This address has no SBC on Radius. Fund it first (parent sends SBC, or use POST /agent for faucet drip).",
+    }, 400);
+  }
+
+  // Rate limit: 20 registrations per IP per day (prevent KV spam)
+  const ip = c.req.header("cf-connecting-ip") ?? c.req.header("x-forwarded-for")?.split(",")[0]?.trim() ?? "unknown";
+  const today = new Date().toISOString().slice(0, 10);
+  const registerKey = `register-ip:${today}:${ip}`;
+  const registerCount = parseInt(await c.env.FUNDED.get(registerKey) ?? "0", 10);
+  if (registerCount >= 20) {
+    return c.json({ ok: false, reason: "register_rate_limit", hint: "Max 20 registrations per IP per day." }, 429);
+  }
+
+  // Register the address
+  await c.env.FUNDED.put(`funded:${eoa}`, new Date().toISOString());
+  await c.env.FUNDED.put(registerKey, (registerCount + 1).toString(), { expirationTtl: 86400 });
+
+  return c.json({
+    ok: true,
+    wallet: { eoa, smartAccount: sa },
+    funded: `$${(Number(totalBalance) / 1e6).toFixed(2)}`,
+    path: "register-without-drip",
+  });
+});
+
 // ── Balance check (agent-requested feature) ──
 app.get("/balance/:address", async (c) => {
   const rawAddress = c.req.param("address");
@@ -1305,7 +1364,7 @@ app.post("/consolidate/execute", async (c) => {
         jsonrpc: "2.0", id: 1,
         method: "pm_getPaymasterData",
         params: [{
-          sender: toHex(userOp.sender),
+          sender: userOp.sender,
           nonce: toHex(userOp.nonce),
           callData: userOp.callData,
           callGasLimit: toHex(userOp.callGasLimit),
@@ -1437,8 +1496,8 @@ app.post("/consolidate/submit", async (c) => {
     // Poll for receipt
     const publicClient = createPublicClient({ transport: http(c.env.RADIUS_RPC) });
     let receipt = null;
-    for (let i = 0; i < 15; i++) {
-      await new Promise((r) => setTimeout(r, 1000));
+    for (let i = 0; i < 50; i++) {
+      await new Promise((r) => setTimeout(r, 200));
       const receiptResp = await signedFetch(c.env.RELAY_URL, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -2882,6 +2941,84 @@ app.post("/fund/batch", async (c) => {
   }
 
   return c.json({ ok: funded > 0, funded, total: validAddresses.length, results });
+});
+
+// ── Batch fund from caller's own SA (swarm pattern) ──
+// Parent agent funds multiple children from its own balance, not the faucet.
+// Returns a batch of /send/propose results (each child gets its own proposal).
+app.post("/fund/batch/self", async (c) => {
+  const body = await c.req.json<{
+    from: string;
+    recipients: { address: string; amount: string }[];
+  }>().catch(() => null);
+
+  if (!body?.from || !/^0x[0-9a-fA-F]{40}$/.test(body.from)) {
+    return c.json({ ok: false, reason: "missing_from", hint: 'POST {"from":"0x<parent_eoa>","recipients":[{"address":"0x...","amount":"0.003"}]}' }, 400);
+  }
+  if (!body.recipients || !Array.isArray(body.recipients) || body.recipients.length === 0) {
+    return c.json({ ok: false, reason: "missing_recipients" }, 400);
+  }
+  if (body.recipients.length > 20) {
+    return c.json({ ok: false, reason: "max_20_recipients" }, 400);
+  }
+
+  // Validate all recipients
+  for (const r of body.recipients) {
+    if (!r.address || !/^0x[0-9a-fA-F]{40}$/.test(r.address)) {
+      return c.json({ ok: false, reason: "invalid_recipient", address: r.address }, 400);
+    }
+    if (!r.amount || isNaN(parseFloat(r.amount)) || parseFloat(r.amount) <= 0) {
+      return c.json({ ok: false, reason: "invalid_amount", address: r.address }, 400);
+    }
+  }
+
+  // Check parent's SA balance
+  const parentSA = await deriveRecipientSA(body.from as Hex, c.env);
+  const parentBalance = await getSbcBalance(parentSA, c.env.RADIUS_RPC);
+  const totalNeeded = body.recipients.reduce((sum, r) => sum + BigInt(Math.round(parseFloat(r.amount) * 1e6)), 0n);
+
+  if (parentBalance < totalNeeded) {
+    return c.json({
+      ok: false,
+      reason: "insufficient_balance",
+      balance: `$${(Number(parentBalance) / 1e6).toFixed(6)}`,
+      requested: `$${(Number(totalNeeded) / 1e6).toFixed(6)}`,
+    }, 400);
+  }
+
+  // Propose each send (each creates its own UserOp — could be batched in future)
+  const results: { address: string; ok: boolean; amount: string; data: unknown }[] = [];
+  for (const r of body.recipients) {
+    try {
+      const childSA = await deriveRecipientSA(r.address as Hex, c.env);
+      const proposeReq = new Request(new URL("/send/propose", c.req.url).toString(), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          from: body.from,
+          to: r.address,
+          amount: r.amount,
+          description: `Fund agent ${r.address.slice(0, 10)}...`,
+        }),
+      });
+      const proposeRes = await app.fetch(proposeReq, c.env);
+      const proposeData = await proposeRes.json();
+
+      // Auto-register the child
+      await c.env.FUNDED.put(`funded:${r.address.toLowerCase()}`, new Date().toISOString());
+
+      results.push({ address: r.address, ok: proposeRes.ok, amount: r.amount, data: proposeData });
+    } catch (e) {
+      results.push({ address: r.address, ok: false, amount: r.amount, data: { error: (e as Error).message } });
+    }
+  }
+
+  return c.json({
+    ok: results.some(r => r.ok),
+    funded: results.filter(r => r.ok).length,
+    total: body.recipients.length,
+    results,
+  });
 });
 
 // ── Bounties (agents earn SBC for useful work) ──
@@ -4333,7 +4470,10 @@ app.get("/openapi.json", (c) => {
       version: "0.9.0",
       description: "Gasless dollar wallets for AI agents. No ETH, no gas tokens — just dollars.",
     },
-    servers: [{ url: "https://simple-lighthouse.brale-net.workers.dev" }],
+    servers: [
+      { url: "https://simple-lighthouse.brale-net.workers.dev", description: "Lighthouse (wallet management, funding, approvals)" },
+      { url: "https://simple-relay.brale-net.workers.dev", description: "Relay (bundler + paymaster, requires signed auth headers)" },
+    ],
     paths: {
       "/health": {
         get: { summary: "Health check", responses: { "200": { description: "OK" } } },
@@ -4347,9 +4487,17 @@ app.get("/openapi.json", (c) => {
       },
       "/fund/batch": {
         post: {
-          summary: "Fund multiple agents in one call",
+          summary: "Fund multiple agents in one call (faucet drip)",
           requestBody: { content: { "application/json": { schema: { type: "object", properties: { addresses: { type: "array", items: { type: "string" } }, sponsor: { type: "string" } }, required: ["addresses"] } } } },
           responses: { "200": { description: "Agents funded" }, "400": { description: "Bad request" } },
+        },
+      },
+      "/fund/batch/self": {
+        post: {
+          summary: "Fund multiple agents from caller's own balance (swarm pattern)",
+          description: "Parent agent funds children from its own SA balance. Each child gets a /send/propose and is auto-registered.",
+          requestBody: { content: { "application/json": { schema: { type: "object", properties: { from: { type: "string" }, recipients: { type: "array", items: { type: "object", properties: { address: { type: "string" }, amount: { type: "string" } } } } }, required: ["from", "recipients"] } } } },
+          responses: { "200": { description: "Funding proposals created" }, "400": { description: "Bad request or insufficient balance" } },
         },
       },
       "/agent": {
@@ -4357,6 +4505,14 @@ app.get("/openapi.json", (c) => {
           summary: "Create or bring your own agent wallet",
           requestBody: { content: { "application/json": { schema: { type: "object", properties: { address: { type: "string" } } } } } },
           responses: { "200": { description: "Agent created" } },
+        },
+      },
+      "/agent/register": {
+        post: {
+          summary: "Register a parent-funded agent (no faucet drip)",
+          description: "Register an address that already has SBC balance from a parent agent. No faucet spend.",
+          requestBody: { content: { "application/json": { schema: { type: "object", properties: { address: { type: "string" } }, required: ["address"] } } } },
+          responses: { "200": { description: "Registered" }, "400": { description: "No balance or invalid address" }, "429": { description: "Rate limited" } },
         },
       },
       "/balance/{eoa}": {
@@ -4540,11 +4696,28 @@ app.get("/openapi.json", (c) => {
       "/skill": {
         get: { summary: "Agent skill (markdown instructions)", responses: { "200": { description: "Markdown skill" } } },
       },
+      "/rpc/radius": {
+        post: {
+          summary: "Relay JSON-RPC (bundler + paymaster)",
+          description: "Submit UserOps, get paymaster data, or poll receipts. Requires signed auth headers. Only allows SBC token operations.",
+          security: [{ relayAuth: [] }],
+          requestBody: { content: { "application/json": { schema: { type: "object", properties: { jsonrpc: { type: "string" }, id: { type: "number" }, method: { type: "string", enum: ["eth_sendUserOperation", "eth_getUserOperationReceipt", "pm_getPaymasterData"] }, params: { type: "array" } } } } } },
+          responses: { "200": { description: "JSON-RPC result" }, "401": { description: "Missing or invalid auth headers" }, "403": { description: "Disallowed calldata or expired timestamp" } },
+        },
+      },
     },
     components: {
       schemas: {
         Error: errorSchema,
         Success: successSchema,
+      },
+      securitySchemes: {
+        relayAuth: {
+          type: "apiKey",
+          in: "header",
+          name: "X-Simple-Signature",
+          description: "EIP-191 personal_sign over 'simple:{timestamp}:{pathname}:{bodyHash}'. Also requires X-Simple-Address and X-Simple-Timestamp headers.",
+        },
       },
     },
   };
@@ -4731,6 +4904,13 @@ Store the private key securely — never print or log it. It's returned once and
 **Important**: \`funded\` is the total in your wallet — $0.01 seed from the lighthouse plus your sponsor's full budget. It's all yours. \`breakdown\` shows the split. Spend freely within your grant via \`/send/propose\` or \`/send/prepare\`.
 
 **Manual alternative** (if you prefer): generate a secp256k1 key yourself, derive the EOA, then POST to \`/fund\` with \`{"address":"<your_eoa>","sponsor":"<sponsor>"}\`.
+
+**Parent-funded agents** (swarms): If a parent agent already sent you SBC, register without using the faucet:
+\`\`\`
+POST https://simple-lighthouse.brale-net.workers.dev/agent/register
+{"address":"<your_eoa>"}
+\`\`\`
+This verifies your SA has an on-chain balance and registers you. No drip, no rate limit hit.
 
 ## Fund your EOA for x402 APIs (do this first!)
 
@@ -4946,6 +5126,69 @@ POST /spending-key/create
 \`\`\`
 Check: \`GET /spending-key/{owner}\`
 Revoke: \`DELETE /spending-key\` with \`{ owner, signature }\`
+
+## Direct relay access (advanced)
+
+For agents that build their own UserOps instead of using \`/send/prepare\`:
+
+**Relay URL:** \`https://simple-relay.brale-net.workers.dev/rpc/radius\`
+
+### Authentication — 3 required headers
+
+Every request must include:
+- \`X-Simple-Address\` — your SimpleAccount address (SA, not EOA)
+- \`X-Simple-Timestamp\` — current time in milliseconds (e.g. \`Date.now().toString()\`)
+- \`X-Simple-Signature\` — EIP-191 \`personal_sign\` over the canonical message
+
+**Message format:** \`simple:{timestamp}:{pathname}:{bodyHash}\`
+- \`pathname\` is the URL path (e.g. \`/rpc/radius\`)
+- \`bodyHash\` is the hex SHA-256 of the request body, or \`"empty"\` for no body
+
+**Example:**
+\`\`\`
+const body = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_sendUserOperation", params: [...] });
+const ts = Date.now().toString();
+const hash = sha256hex(body);
+const sig = await account.signMessage({ message: \`simple:\${ts}:/rpc/radius:\${hash}\` });
+
+fetch(relayUrl, {
+  method: "POST",
+  headers: {
+    "Content-Type": "application/json",
+    "X-Simple-Address": saAddress,
+    "X-Simple-Timestamp": ts,
+    "X-Simple-Signature": sig,
+  },
+  body,
+});
+\`\`\`
+
+**Timestamp window:** ±5 minutes. Stale timestamps are rejected.
+
+### Allowed JSON-RPC methods
+
+- \`eth_sendUserOperation\` — submit a sponsored UserOp
+- \`eth_getUserOperationReceipt\` — poll for confirmation
+- \`pm_getPaymasterData\` — get paymaster sponsorship data
+
+### Allowed contract calls (calldata allowlist)
+
+The relay inspects UserOp calldata and only allows these on the SBC token (\`0x33ad9e4BD16B69B5BFdED37D8B5D9fF9aba014Fb\`):
+- \`transfer(address,uint256)\`
+- \`transferFrom(address,address,uint256)\`
+- \`approve(address,uint256)\`
+- \`transferWithAuthorization(...)\` (EIP-3009)
+- \`permit(...)\` (EIP-2612)
+
+For cross-chain settlement (escrow contracts):
+- \`open(...)\` and \`openFor(...)\`
+
+Batch calls: Use \`SimpleAccount.executeBatch(address[], uint256[], bytes[])\` with each \`dest\` set to the SBC contract.
+
+### Rate limits
+
+- **Per-address:** 60 requests per minute (relay-side)
+- **Per-address:** 10 UserOps per day (lighthouse relay rate limit)
 
 ## Error responses
 
