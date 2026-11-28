@@ -17,10 +17,19 @@ import type { Hex } from "viem";
 
 const ZERO_ADDRESS = "0x0000000000000000000000000000000000000000";
 
+// Addresses that must NEVER receive funds — sends here are permanently lost (#44)
+const DENYLIST: Record<string, string> = {
+  [ZERO_ADDRESS.toLowerCase()]: "zero address — funds permanently lost",
+  ["0x33ad9e4bd16b69b5bfded37d8b5d9ff9aba014fb"]: "SBC token contract — funds permanently locked",
+  ["0xfa15ff1e8e3a66737fb161e4f9fa8935dad7b04f"]: "EntryPoint contract — funds permanently locked",
+  ["0x7d8fb3e53d345601a02c3214e314f28668510b03"]: "SA factory contract — funds permanently locked",
+};
+
 async function resolveRecipient(to: string, json: boolean, toEoa?: boolean): Promise<string> {
-  // Reject zero address — funds sent here are unrecoverable (#25)
-  if (to.toLowerCase() === ZERO_ADDRESS) {
-    fail(json, "Cannot send to the zero address (0x000...0). Funds would be permanently lost.");
+  // Reject denylist addresses — funds sent here are unrecoverable (#44)
+  const denyReason = DENYLIST[to.toLowerCase()];
+  if (denyReason) {
+    fail(json, `Cannot send to ${to.slice(0, 12)}... (${denyReason}).`);
   }
 
   if (to.startsWith("0x") && to.length === 42) {

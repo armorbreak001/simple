@@ -77,20 +77,37 @@ describe("CLI send: amount validation regex", () => {
   });
 });
 
-// ── Fix #25: Zero address rejection ──
-describe("CLI send: zero address guard (#25)", () => {
-  const ZERO_ADDRESS = "0x0000000000000000000000000000000000000000";
+// ── Fix #25 + #44: Denylist address rejection ──
+describe("CLI send: denylist guard (#25, #44)", () => {
+  const DENYLIST: Record<string, string> = {
+    ["0x0000000000000000000000000000000000000000"]: "zero address — funds permanently lost",
+    ["0x33ad9e4bd16b69b5bfded37d8b5d9ff9aba014fb"]: "SBC token contract — funds permanently locked",
+    ["0xfa15ff1e8e3a66737fb161e4f9fa8935dad7b04f"]: "EntryPoint contract — funds permanently locked",
+    ["0x7d8fb3e53d345601a02c3214e314f28668510b03"]: "SA factory contract — funds permanently locked",
+  };
 
-  it("detects the zero address (lowercase)", () => {
-    expect(ZERO_ADDRESS.toLowerCase() === "0x0000000000000000000000000000000000000000").toBe(true);
+  it("blocks the zero address", () => {
+    expect(DENYLIST["0x0000000000000000000000000000000000000000"]).toBeDefined();
   });
 
-  it("detects mixed-case zero address", () => {
-    expect("0x0000000000000000000000000000000000000000".toLowerCase() === ZERO_ADDRESS).toBe(true);
+  it("blocks the SBC token contract", () => {
+    expect(DENYLIST["0x33ad9e4bd16b69b5bfded37d8b5d9ff9aba014fb"]).toBeDefined();
   });
 
-  it("does NOT flag a real address", () => {
-    expect("0x33ad9e4BD16B69B5BFdED37D8B5D9fF9aba014Fb".toLowerCase() === ZERO_ADDRESS).toBe(false);
+  it("blocks the EntryPoint contract", () => {
+    expect(DENYLIST["0xfa15ff1e8e3a66737fb161e4f9fa8935dad7b04f"]).toBeDefined();
+  });
+
+  it("blocks the SA factory contract", () => {
+    expect(DENYLIST["0x7d8fb3e53d345601a02c3214e314f28668510b03"]).toBeDefined();
+  });
+
+  it("blocks mixed-case SBC address", () => {
+    expect(DENYLIST["0x33ad9e4BD16B69B5BFdED37D8B5D9fF9aba014Fb".toLowerCase()]).toBeDefined();
+  });
+
+  it("does NOT block a real user address", () => {
+    expect(DENYLIST["0xaeadc953d6365c9728d29b7c8fb279dcc362bcf1"]).toBeUndefined();
   });
 });
 
