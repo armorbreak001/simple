@@ -723,3 +723,213 @@ describe("MCP regression: @username resolution", () => {
     expect(resolvedTo).toBe("@nonexistent");
   });
 });
+
+// ══════════════════════════════════════════════════════════════
+// pay_api tool — verify request shape to lighthouse /api/pay
+// ══════════════════════════════════════════════════════════════
+describe("pay_api tool", () => {
+  it("sends correct request body shape to /api/pay with defaults", async () => {
+    const env = createMockEnv({
+      "POST /api/pay": {
+        ok: true,
+        status: 200,
+        body: '{"result":"ok"}',
+        payment: { amount: "0.01", txHash: "0xpay1" },
+      },
+    });
+    const fetchMcp = buildHandler(DEFAULT_PROPS, env, ["mcp:read", "mcp:send"]);
+
+    await fetchMcp({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: {
+        name: "pay_api",
+        arguments: {
+          url: "https://api.example.com/data",
+        },
+      },
+    });
+
+    const service = env.LIGHTHOUSE_SERVICE as unknown as { fetch: ReturnType<typeof vi.fn> };
+    expect(service.fetch).toHaveBeenCalledOnce();
+    const calledReq = service.fetch.mock.calls[0][0] as Request;
+    expect(calledReq.method).toBe("POST");
+    expect(new URL(calledReq.url).pathname).toBe("/api/pay");
+
+    const body = await calledReq.clone().json();
+    expect(body).toEqual({
+      url: "https://api.example.com/data",
+      from: "0xSponsorEOA",
+      method: "GET",
+      maxAmount: "0.01",
+    });
+  });
+
+  it("forwards custom method, headers, body, and maxAmount", async () => {
+    const env = createMockEnv({
+      "POST /api/pay": { ok: true, status: 200, body: "{}" },
+    });
+    const fetchMcp = buildHandler(DEFAULT_PROPS, env, ["mcp:read", "mcp:send"]);
+
+    await fetchMcp({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: {
+        name: "pay_api",
+        arguments: {
+          url: "https://api.example.com/write",
+          method: "POST",
+          headers: { "X-Custom": "value" },
+          body: '{"key":"val"}',
+          maxAmount: "0.50",
+        },
+      },
+    });
+
+    const service = env.LIGHTHOUSE_SERVICE as unknown as { fetch: ReturnType<typeof vi.fn> };
+    const calledReq = service.fetch.mock.calls[0][0] as Request;
+    const body = await calledReq.clone().json();
+    expect(body).toEqual({
+      url: "https://api.example.com/write",
+      from: "0xSponsorEOA",
+      method: "POST",
+      headers: { "X-Custom": "value" },
+      body: '{"key":"val"}',
+      maxAmount: "0.50",
+    });
+  });
+
+  it("is not available with only mcp:read scope", async () => {
+    const env = createMockEnv({});
+    const fetchMcp = buildHandler(DEFAULT_PROPS, env, ["mcp:read"]);
+
+    const res = await fetchMcp({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/list",
+      params: {},
+    });
+    const text = await res.text();
+    if (text.startsWith("{")) {
+      const data = JSON.parse(text);
+      const names = data.result?.tools?.map((t: { name: string }) => t.name) ?? [];
+      expect(names).not.toContain("pay_api");
+    }
+  });
+});
+
+// ══════════════════════════════════════════════════════════════
+// create_receive_code — signature_needed response without sig
+// ══════════════════════════════════════════════════════════════
+describe("create_receive_code tool", () => {
+  it("returns signature_needed when no signature provided", async () => {
+    const env = createMockEnv({});
+    const fetchMcp = buildHandler(DEFAULT_PROPS, env, ["mcp:read", "mcp:send"]);
+
+    const res = await fetchMcp({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: {
+        name: "create_receive_code",
+        arguments: {
+          amount: "5.00",
+        },
+      },
+    });
+
+    const text = await res.text();
+    let content: string;
+    if (text.startsWith("{")) {
+      const data = JSON.parse(text);
+      content = data.result?.content?.[0]?.text ?? "";
+    } else {
+      const events = text.split("\n").filter((l: string) => l.startsWith("data: ")).map((l: string) => JSON.parse(l.slice(6)));
+      const resultEvt = events.find((e: Record<string, unknown>) => (e as { result?: unknown }).result);
+      content = (resultEvt as { result?: { content?: { text?: string }[] } })?.result?.content?.[0]?.text ?? "";
+    }
+
+    const parsed = JSON.parse(content);
+    expect(parsed.ok).toBe(false);
+    expect(parsed.reason).toBe("signature_needed");
+    expect(parsed.signMessage).toContain("Simple: Create paylink");
+    expect(parsed.signMessage).toContain(DEFAULT_PROPS.eoa.toLowerCase());
+    expect(parsed.amount).toBe("5.00");
+
+    // Should NOT have called the lighthouse — short-circuited
+    const service = env.LIGHTHOUSE_SERVICE as unknown as { fetch: ReturnType<typeof vi.fn> };
+    expect(service.fetch).not.toHaveBeenCalled();
+  });
+
+  it("calls lighthouse /claim/create when signature IS provided", async () => {
+    const env = createMockEnv({
+      "POST /claim/create": {
+        ok: true,
+        code: "PAY-abc123",
+        claimUrl: "https://simple.example.com/claim/PAY-abc123",
+      },
+    });
+    const fetchMcp = buildHandler(DEFAULT_PROPS, env, ["mcp:read", "mcp:send"]);
+
+    await fetchMcp({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: {
+        name: "create_receive_code",
+        arguments: {
+          amount: "5.00",
+          note: "Payment for services",
+          signature: "0xvalidsig",
+        },
+      },
+    });
+
+    const service = env.LIGHTHOUSE_SERVICE as unknown as { fetch: ReturnType<typeof vi.fn> };
+    expect(service.fetch).toHaveBeenCalledOnce();
+    const calledReq = service.fetch.mock.calls[0][0] as Request;
+    expect(new URL(calledReq.url).pathname).toBe("/claim/create");
+    const body = await calledReq.clone().json();
+    expect(body).toEqual({
+      from: DEFAULT_PROPS.eoa,
+      amount: "5.00",
+      note: "Payment for services",
+      signature: "0xvalidsig",
+    });
+  });
+
+  it("uses explicit from address over default", async () => {
+    const env = createMockEnv({});
+    const fetchMcp = buildHandler(DEFAULT_PROPS, env, ["mcp:read", "mcp:send"]);
+
+    const res = await fetchMcp({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: {
+        name: "create_receive_code",
+        arguments: {
+          from: "0xCustomAddress",
+          amount: "1.00",
+        },
+      },
+    });
+
+    const text = await res.text();
+    let content: string;
+    if (text.startsWith("{")) {
+      const data = JSON.parse(text);
+      content = data.result?.content?.[0]?.text ?? "";
+    } else {
+      const events = text.split("\n").filter((l: string) => l.startsWith("data: ")).map((l: string) => JSON.parse(l.slice(6)));
+      const resultEvt = events.find((e: Record<string, unknown>) => (e as { result?: unknown }).result);
+      content = (resultEvt as { result?: { content?: { text?: string }[] } })?.result?.content?.[0]?.text ?? "";
+    }
+
+    const parsed = JSON.parse(content);
+    expect(parsed.from).toBe("0xCustomAddress");
+    expect(parsed.signMessage).toContain("0xcustomaddress");
+  });
+});
