@@ -163,10 +163,9 @@ export function Settings({
 
 function DisplayModeToggle() {
   const [mode, setMode] = useState<"panel" | "popup">("panel");
-  const [switching, setSwitching] = useState(false);
+  const [switched, setSwitched] = useState<"panel" | "popup" | null>(null);
 
   useEffect(() => {
-    // Read current preference
     chrome.storage.local.get("displayMode", ({ displayMode }) => {
       setMode(displayMode === "popup" ? "popup" : "panel");
     });
@@ -174,15 +173,15 @@ function DisplayModeToggle() {
 
   const handleSwitch = useCallback(async (newMode: "panel" | "popup") => {
     if (newMode === mode) return;
-    setSwitching(true);
 
+    // Save preference and tell background to reconfigure
     await chrome.storage.local.set({ displayMode: newMode });
-    setMode(newMode);
-
-    // Tell background to reconfigure
     chrome.runtime.sendMessage({ type: "SET_DISPLAY_MODE", mode: newMode });
+    setMode(newMode);
+    setSwitched(newMode);
 
-    setSwitching(false);
+    // Auto-close after a moment so the next icon click uses the new mode
+    setTimeout(() => window.close(), 1200);
   }, [mode]);
 
   return (
@@ -190,35 +189,45 @@ function DisplayModeToggle() {
       <label className="block text-sm font-medium text-text-secondary mb-2">
         Display
       </label>
-      <div className="flex gap-2">
-        <button
-          onClick={() => handleSwitch("panel")}
-          disabled={switching}
-          className={`flex-1 flex items-center justify-center gap-2 py-3 rounded-xl text-sm font-medium transition-all active:scale-[0.98] ${
-            mode === "panel"
-              ? "bg-[rgb(var(--color-text))] text-white"
-              : "bg-surface border border-border text-text-secondary hover:bg-gray-100"
-          }`}
-        >
-          <PanelRight size={16} />
-          Side Panel
-        </button>
-        <button
-          onClick={() => handleSwitch("popup")}
-          disabled={switching}
-          className={`flex-1 flex items-center justify-center gap-2 py-3 rounded-xl text-sm font-medium transition-all active:scale-[0.98] ${
-            mode === "popup"
-              ? "bg-[rgb(var(--color-text))] text-white"
-              : "bg-surface border border-border text-text-secondary hover:bg-gray-100"
-          }`}
-        >
-          <Minimize2 size={16} />
-          Popup
-        </button>
-      </div>
-      <p className="text-xs text-text-secondary mt-1.5 px-1">
-        {mode === "panel" ? "Opens as a sidebar — stays open while you browse." : "Opens as a dropdown — classic wallet style."}
-      </p>
+
+      {switched ? (
+        <div className="flex items-center gap-2 py-3 px-4 bg-green-50 border border-green-200 rounded-xl animate-pulse">
+          <Check size={16} className="text-green-600" />
+          <span className="text-sm font-medium text-green-700">
+            Switched to {switched === "panel" ? "side panel" : "popup"} — reopening…
+          </span>
+        </div>
+      ) : (
+        <>
+          <div className="flex gap-2">
+            <button
+              onClick={() => handleSwitch("panel")}
+              className={`flex-1 flex items-center justify-center gap-2 py-3 rounded-xl text-sm font-medium transition-all active:scale-[0.98] ${
+                mode === "panel"
+                  ? "bg-[rgb(var(--color-text))] text-white"
+                  : "bg-surface border border-border text-text-secondary hover:bg-gray-100"
+              }`}
+            >
+              <PanelRight size={16} />
+              Side Panel
+            </button>
+            <button
+              onClick={() => handleSwitch("popup")}
+              className={`flex-1 flex items-center justify-center gap-2 py-3 rounded-xl text-sm font-medium transition-all active:scale-[0.98] ${
+                mode === "popup"
+                  ? "bg-[rgb(var(--color-text))] text-white"
+                  : "bg-surface border border-border text-text-secondary hover:bg-gray-100"
+              }`}
+            >
+              <Minimize2 size={16} />
+              Popup
+            </button>
+          </div>
+          <p className="text-xs text-text-secondary mt-1.5 px-1">
+            {mode === "panel" ? "Opens as a sidebar — stays open while you browse." : "Opens as a dropdown — classic wallet style."}
+          </p>
+        </>
+      )}
     </div>
   );
 }
