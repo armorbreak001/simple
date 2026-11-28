@@ -623,6 +623,7 @@ async function handleSend(to: string, amount: string) {
     }
 
     pollBalance();
+    pollActivity();
 
     return { ok: true, ...result };
   } finally {
