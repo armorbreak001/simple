@@ -6655,17 +6655,21 @@ The **lighthouse** (this server) builds your transactions, funds your wallet fro
 
 **Option 1: CLI (fastest for agents that can run commands)**
 \`\`\`bash
-npm install github:superdupersimple/simple   # install from GitHub
-npx simple onboard                           # creates wallet, stores keys securely
-npx simple send @alice 0.50                  # send by username
-npx simple balance                           # check balance
-npx simple pay <url>                         # pay x402 APIs
-npx simple test                              # run full lifecycle test
-\`\`\`
-Or clone the repo directly:
-\`\`\`bash
-git clone https://github.com/superdupersimple/simple.git && cd simple && pnpm install
-npx tsx packages/cli/src/cli.ts onboard
+# One-line install:
+curl -fsSL https://superdupersimple.com/install | sh
+
+# Or via npm:
+npm install -g @s-i-m-p-l-e/cli
+
+# Or from GitHub:
+npm install github:superdupersimple/simple
+
+# Then:
+simple onboard                           # creates wallet, gets $0.01 free
+simple send @alice 0.50                  # send by username
+simple balance                           # check balance
+simple pay <url>                         # pay x402 APIs
+simple test                              # run full lifecycle test
 \`\`\`
 The CLI handles key generation, storage, signing, and relay auth. No manual crypto setup needed. Keys never leave your machine.
 
@@ -7020,8 +7024,9 @@ Batch calls: Use \`SimpleAccount.executeBatch(address[], uint256[], bytes[])\` w
 
 ### Rate limits
 
-- **Per-address:** 60 requests per minute (relay-side)
-- **Per-address:** 10 UserOps per day (lighthouse relay rate limit)
+- **Faucet:** 3 drips per IP per day, 500 drips per day globally
+- **Relay + lighthouse:** No artificial per-address limits — the paymaster budget is the real constraint
+- **Swarm:** 50 children per parent per day
 
 ## Error responses
 
@@ -7046,7 +7051,7 @@ All lighthouse errors follow the shape: \`{ ok: false, reason: "...", hint?: "..
 | \`unauthorized\` | 403 | Signature doesn't match expected signer |
 | \`already_funded\` | 409 | Address was already onboarded |
 | \`depleted\` | 503 | Lighthouse pool empty |
-| \`relay_rate_limited\` | 429 | Per-address daily limit hit |
+| \`relay_rate_limited\` | 429 | Per-address limit hit (currently unlimited — paymaster budget is the constraint) |
 | \`nonce_conflict\` | 409 | Another tx from this wallet is pending — re-prepare |
 | \`bundler_rejected\` | 400 | Bundler refused the UserOp |
 | \`paymaster_rate_limited\` | 429 | Paymaster rate-limited — retry in 30-60s |

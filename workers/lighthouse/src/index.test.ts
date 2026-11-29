@@ -2590,8 +2590,9 @@ describe("Regression: report round 2 fixes", () => {
     expect(cliPos).toBeGreaterThan(-1);
     expect(apiPos).toBeGreaterThan(-1);
     expect(cliPos).toBeLessThan(apiPos);
-    // Should mention npx install
-    expect(text).toContain("npx tsx packages/cli");
+    // Should mention npm/CLI install methods
+    expect(text).toContain("@s-i-m-p-l-e/cli");
+    expect(text).toContain("simple onboard");
   });
 
   // ── Fix: unified tx replay (escrow-tx: → used-tx:) ──
