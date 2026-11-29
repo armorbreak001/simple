@@ -783,6 +783,21 @@ describe("Lighthouse /report", () => {
     expect(stored.context.submission_paid).toBe("1000");
   });
 
+  it("x402 ON — authentic MCP internal calls are exempt (OAuth is the stronger gate)", async () => {
+    const env = { ...makeEnv(), X402_ENABLED: "true", MCP_INTERNAL_SECRET: "mcp-secret-52" };
+    const req = new Request("http://localhost/report", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Internal-MCP": "1",
+        "X-MCP-Secret": "mcp-secret-52",
+      },
+      body: JSON.stringify({ agent: "0xABCDEF1234567890abcdef1234567890ABCDEF12", type: "suggestion", message: "mcp report" }),
+    });
+    const res = await app.fetch(req, env as never);
+    expect(res.status).toBe(200); // not 402 — no payment required for signed-in MCP agents
+  });
+
   it("/reports/suggestions requires admin auth", async () => {
     const env = makeEnv();
     const getReq = new Request("http://localhost/reports/suggestions");

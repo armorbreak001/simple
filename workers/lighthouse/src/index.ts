@@ -336,6 +336,9 @@ function getReportGate(env: Env) {
 }
 app.use("/report", async (c, next) => {
   if ((c.env.X402_ENABLED ?? "").toLowerCase() !== "true") return next();
+  // Authentic MCP calls already passed OAuth sign-in — a stronger gate than $0.001.
+  // Don't double-charge them (the MCP server doesn't custody keys to sign x402).
+  if (isAuthenticMcpInternal(c.req, c.env)) return next();
   return getReportGate(c.env)(c as never, next);
 });
 

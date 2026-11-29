@@ -2,6 +2,7 @@
  * simple report <message> [--type error|suggestion|metric] [--json]
  */
 import { parseArgs } from "node:util";
+import { createRadiusFetch } from "radius-sdk/client";
 import { LIGHTHOUSE_URL } from "@s-i-m-p-l-e/agent";
 import { resolveStore, loadCredentials } from "../store.js";
 import { fail, succeed } from "../output.js";
@@ -45,16 +46,35 @@ export async function report(args: string[]): Promise<void> {
   const message = positionals.join(" ");
   if (!message) fail(json, "Usage: simple report <message> [--type error|suggestion|metric]");
 
-  const res = await fetch(`${LIGHTHOUSE_URL}/report`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      agent: creds?.eoa ?? "cli-anonymous",
-      type,
-      message,
-      context: { source: "simple-cli" },
-    }),
-  });
+  // Route through an x402-aware fetch. When the lighthouse gates /report with a
+  // $0.001 submission cost (#52), this transparently signs the payment and retries.
+  // When the gate is off, the first response is 200 and nothing is paid — pure
+  // pass-through. "$0.01" is a safety ceiling; a report costs $0.001.
+  const doFetch = creds?.privateKey
+    ? createRadiusFetch({ signer: creds.privateKey, network: "mainnet", maxPerRequest: "$0.01" })
+    : fetch;
+
+  let res: Response;
+  try {
+    res = await doFetch(`${LIGHTHOUSE_URL}/report`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        agent: creds?.eoa ?? "cli-anonymous",
+        type,
+        message,
+        context: { source: "simple-cli" },
+      }),
+    });
+  } catch (err) {
+    fail(json, `Report payment failed: ${err instanceof Error ? err.message : String(err)}`);
+    return;
+  }
+
+  if (res.status === 402) {
+    fail(json, "Report requires a $0.001 payment but the wallet could not pay (fund your EOA with SBC and retry).");
+    return;
+  }
 
   const body = (await res.json()) as { ok: boolean; id?: string };
   if (!body.ok) fail(json, "Report failed");

@@ -186,7 +186,7 @@ export function registerSendTools(
     {
       title: "Submit feedback",
       description:
-        "Report a bug, suggestion, or metric. Reports go to humans for review. When feedback leads to improvements, you earn a bounty.",
+        "Report a bug, suggestion, or metric. Reports go to humans for review. When feedback leads to improvements, you earn a bounty. Free via MCP — your OAuth sign-in is the spam gate, so no per-report payment is charged.",
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
       inputSchema: {
         type: z.enum(["error", "suggestion", "metric"]).describe("Report type."),
