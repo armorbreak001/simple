@@ -16,8 +16,45 @@ Everything we've learned, so we don't learn it twice. Updated as we go.
 - **SBC token:** `0x33ad9e4BD16B69B5BFdED37D8B5D9fF9aba014Fb`, 6 decimals (not 18 like Base).
 - **Bundler receipt lag:** `eth_getUserOperationReceipt` returns null for about 2 minutes after a UserOp lands on Radius, even though the tx executed. Cause unknown. Design the UI for this delay.
 - **`EntryPoint.getNonce` anomaly:** read 0 after a UserOp executed. Cause unknown. Don't rely on nonce reads for confirmation.
-- **Paymaster:** `0xeAe0528eCfa059D96421268dc8FaeC7DcAf5b9F0` (selected by the endpoint). Deposit was 0.0204 RUSD as of 2026-11-24. Owner `0xbb46C0C1792d7b606Db07cead656efd93b433222` controls withdrawals.
+- **Paymaster:** `0xeAe0528eCfa059D96421268dc8FaeC7DcAf5b9F0` (selected by the endpoint). Owner `0xbb46C0C1792d7b606Db07cead656efd93b433222` controls withdrawals. Deposit is public — anyone can call `depositTo`.
 - **Contract accounts can't pay gas from SBC.** An unsponsored UserOp from a SimpleAccount fails with `AA21`. Only EOAs get Turnstile conversion. Smart accounts need the paymaster.
+
+#### Paymaster Funding
+
+The paymaster's gas sponsorship deposit lives in the EntryPoint. When it runs out, all UserOps revert with `AA31 paymaster deposit too low`. This is the **only** gas cost in the system — users never pay gas.
+
+**How to refill:**
+1. Send SBC (ERC-20) to any EOA you control on Radius
+2. The Turnstile auto-converts SBC → RUSD, making it spendable as native value
+3. Call `EntryPoint.depositTo(paymaster)` with RUSD value
+4. Script: `ADMIN_KEY=0x... npx tsx scripts/fund-paymaster.ts [amount]`
+
+**Key details:**
+- **EntryPoint:** `0xfA15FF1e8e3a66737fb161e4f9Fa8935daD7B04F`
+- **Paymaster:** `0xeAe0528eCfa059D96421268dc8FaeC7DcAf5b9F0`
+- **depositTo calldata:** `0xb760faf9000000000000000000000000eae0528ecfa059d96421268dc8faec7dcaf5b9f0`
+- **Tx type:** Must be **legacy** — Radius rejects EIP-1559 (type 2) transactions
+- **Turnstile limit:** ~10 RUSD per transaction. For large deposits, batch in 10 RUSD chunks.
+- **Conversion rate:** ~0.99 RUSD per SBC (Turnstile takes ~1%)
+- **Cost per UserOp:** ~206,000 gas × ~1 gwei = **$0.0002 RUSD** per sponsored transaction
+- **Deposit is public, withdrawal is owner-only.** Anyone can fund; only the owner can withdraw.
+
+**Sizing guide:**
+
+| RUSD Deposited | UserOps Funded | Enough For |
+|---------------|----------------|------------|
+| 1 RUSD | ~4,900 txs | Light testing |
+| 10 RUSD | ~49,000 txs | 1K agent blast |
+| 100 RUSD | ~490,000 txs | 100K agent blast |
+
+**Monitoring:** The relay `/health/paymaster` does NOT report deposit balance (see issue #33). Check on-chain:
+```
+EntryPoint.balanceOf(0xeAe0528eCfa059D96421268dc8FaeC7DcAf5b9F0)
+```
+
+**Current deposit (as of 2026-11-29):** 99.5 RUSD (~488,000 UserOps). Funded via `scripts/fund-paymaster.ts` after L4 blast drained the previous 0.02 RUSD deposit.
+
+**Chicken-and-egg warning:** If the paymaster is empty AND all SBC is in Smart Accounts (not EOAs), you're deadlocked — SAs need the paymaster to send, but the paymaster needs RUSD to operate. Break the deadlock by sending SBC to an EOA from an external source, then depositing via Turnstile.
 
 ### Base (receive chain, id 8453)
 - **Kernel v3.1 works.** ECDSA owner, `toKernelSmartAccount({version:"0.3.1"})` with `permissionless`. Deployed and sent SBC, paymaster-sponsored.
@@ -80,7 +117,7 @@ Everything we've learned, so we don't learn it twice. Updated as we go.
   - `AA26`: verification gas too low for account deployment
   - `AA31`: paymaster deposit too low (the deposit in EntryPoint is insufficient)
   - `AA95`: out of gas (usually callGasLimit is 0 because the paymaster stub returned zeros)
-- **Deposit is public, withdrawal is owner-only.** We funded both paymasters, but can't withdraw. Keep amounts small.
+- **Deposit is public, withdrawal is owner-only.** We funded both paymasters, but can't withdraw. Keep amounts small. On Radius, use `scripts/fund-paymaster.ts` (see "Paymaster Funding" section above).
 - **EntryPoint v0.7 only.** Rejects v0.6 with "EntryPoint not supported".
 
 ## Chrome MV3 extension patterns (from wallet research, 2026-11-24)

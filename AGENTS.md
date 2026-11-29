@@ -205,6 +205,40 @@ $1 = 100 agent onboards. $3 = 300 agents. Keep the funder above $1 for comfortab
 ### The funder SA is NOT the admin wallet
 The funder SA holds pool funds for distributing drips. The admin wallet (bpmilne's SA `0x5429d0AB...`) is separate. Admin privileges (approve reports, read reports) require signing with the admin key.
 
+## Operations — Paymaster Gas Sponsorship
+
+Every transaction on Simple is gasless because a **paymaster** sponsors the gas. The paymaster's deposit lives in the EntryPoint contract on Radius. When the deposit runs out, **all transactions fail** with `AA31 paymaster deposit too low`.
+
+| Item | Value |
+|------|-------|
+| **Paymaster** | `0xeAe0528eCfa059D96421268dc8FaeC7DcAf5b9F0` |
+| **EntryPoint** | `0xfA15FF1e8e3a66737fb161e4f9Fa8935daD7B04F` |
+| **AA endpoint** | `https://api.aa.stablecoin.xyz/rpc/v1/radius/<API_KEY>` |
+| **Cost per tx** | ~$0.0002 RUSD |
+| **Turnstile limit** | ~10 RUSD per tx (batch in chunks) |
+
+### How to refill the paymaster
+1. Send SBC (ERC-20) to any EOA on Radius (e.g. `0x25A64853102e0E3f8637033739A2b3e2252b8Dd2`)
+2. The Turnstile converts SBC → RUSD automatically
+3. Run: `ADMIN_KEY=0x<eoa-private-key> npx tsx scripts/fund-paymaster.ts [amount]`
+4. The script calls `EntryPoint.depositTo(paymaster)` with legacy tx type
+5. For large amounts, batch in ≤10 RUSD chunks (Turnstile per-tx limit)
+
+### Sizing guide
+| RUSD Deposited | UserOps Funded | Enough For |
+|---------------|----------------|------------|
+| 1 RUSD | ~4,900 txs | Light testing |
+| 10 RUSD | ~49,000 txs | 1K agent swarm |
+| 100 RUSD | ~490,000 txs | 100K agent swarm |
+
+### Paymaster runs dry?
+- All `/send/execute` calls fail with `bundler_rejected` / `AA31 paymaster deposit too low`
+- `/send/prepare` still works (it doesn't touch the paymaster)
+- Relay `/health/paymaster` reports `ok: true` even when deposit is empty (monitoring gap)
+- Check deposit on-chain: `EntryPoint.balanceOf(paymaster)`
+- **Deadlock warning:** If paymaster is empty AND all SBC is in Smart Accounts, you can't move SBC (SAs need the paymaster). Break the deadlock by sending SBC to an EOA from an external source.
+- Fix: send SBC to an EOA, then run `fund-paymaster.ts`. Resumes instantly.
+
 ## How to Test
 
 ### Unit tests
