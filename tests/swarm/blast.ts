@@ -16,7 +16,7 @@ process.on("unhandledRejection", (e: any) => {
 });
 
 const LIGHTHOUSE = "https://api.superdupersimple.com";
-const LIGHTHOUSE_EOA = "0x8D9ec16ECB2D47d3f4De222E85fB07f768518Bfb";
+const SWEEP_TARGET = process.env.SWEEP_TO ?? "0x8D9ec16ECB2D47d3f4De222E85fB07f768518Bfb"; // default: lighthouse EOA → pool SA
 const FUND_BATCH = 10;
 const TX_WAVE = parseInt(process.env.TX_WAVE ?? "10", 10); // concurrent sends per wave
 
@@ -195,7 +195,7 @@ async function main() {
         const amt = (Number(saBalance) / 1e6).toFixed(6);
         const prep = await safeFetch(`${LIGHTHOUSE}/send/prepare`, {
           method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ from: agent.eoa, to: LIGHTHOUSE_EOA, amount: amt }),
+          body: JSON.stringify({ from: agent.eoa, to: SWEEP_TARGET, amount: amt }),
         });
         if (!prep?.ok) return;
         const sig = await account.signMessage({ message: { raw: prep.userOpHash as `0x${string}` } });
