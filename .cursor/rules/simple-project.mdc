@@ -53,8 +53,9 @@ Gasless dollar wallets for AI agents on Radius (chain 723487). Monorepo with CLI
 - Denylist blocks sends to SBC, EntryPoint, factory, zero address
 - Never hardcode keys — use env vars or wrangler secrets
 - SECURITY-DISCLOSURE.md stays gitignored
-- Packages are `@superdupersimple/cli` and `@superdupersimple/agent`
-- Install from GitHub: `npm install github:superdupersimple/simple`
+- Packages are `@s-i-m-p-l-e/cli` and `@s-i-m-p-l-e/agent` (npm)
+- Install: `npm install -g @s-i-m-p-l-e/cli` or `curl -fsSL https://superdupersimple.com/install | sh`
+- Also installable from GitHub: `npm install github:superdupersimple/simple`
 
 ## Infrastructure Migration Risks
 

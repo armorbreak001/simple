@@ -1,5 +1,72 @@
 # Changelog
 
+## 0.9.4 — 2026-11-29
+
+### npm Published
+- **`@s-i-m-p-l-e/agent@0.9.0`** — SDK for AI agents (generateWallet, sendSbc, etc.)
+- **`@s-i-m-p-l-e/cli@0.9.4`** — CLI with `simple onboard`, `simple send`, etc.
+- Packages renamed from `@superdupersimple/*` to `@s-i-m-p-l-e/*`
+- Fixed bin entry for Node 22+ (tsx `--import` instead of deprecated `register()`)
+- Install: `npm install -g @s-i-m-p-l-e/cli` or `curl -fsSL https://superdupersimple.com/install | sh`
+
+### @simple Gas Sponsor
+- **New worker** (`workers/gas-sponsor/`) — community-funded gas sponsorship
+- **@simple wallet** registered in directory (EOA `0xF0bc94b9CA262ad34b93eE400220EFB5182eC88b`)
+- Cron every 5 min: checks SA for donations → converts SBC to RUSD → deposits to paymaster
+- Live at `sponsor.superdupersimple.com` with `/status` endpoint
+- Anyone can fund gas for the ecosystem: `simple send @simple 1.00`
+- x402 payment discovery at `/.well-known/x402.json`
+
+### Scale Testing — 20,000+ On-Chain Transactions
+- **L1 (10 agents):** 61 txs, 100% success, 2.1 tx/s
+- **L2 (50 agents):** 555 txs, 100% success, 2.0 tx/s
+- **L500 (500 agents):** 3,046 txs, 99.84% success, 5.2 tx/s
+- **L3 (1,000 agents):** 6,098 txs, 99.98% success, 1.9 tx/s
+- **L4 (10,000 agents):** 20,000+ txs with fund recycling, 98%+ success, 4.5 tx/s
+- Fund recycling: same ~$0.50 reused across 20 cohorts of 500 agents each
+- Paymaster funded with 99.5 RUSD (~488K ops capacity)
+- `TX_WAVE=50` identified as sweet spot (4.9 tx/s, 0% errors)
+- `FUND_AMOUNT` now configurable via env var
+- Agent keys saved to unique timestamped files (no more overwrites)
+
+### Agent Readiness (isitagentready.com)
+- `/.well-known/agent.json` — A2A agent card with capabilities + install paths
+- `/.well-known/skills.json` — 5 agent skills (onboard, send, balance, report, mcp)
+- `/.well-known/mcp.json` — MCP server card
+- `/.well-known/ard.json` — Agentic Resource Discovery manifest
+- `/.well-known/x402.json` — x402 payment discovery (SBC on Radius)
+- `/.well-known/oauth-protected-resource` — RFC 9728
+- `/Auth.md` — authentication documentation
+- `/install` and `/skills.sh` — `curl | sh` installer
+- Markdown content negotiation (`Accept: text/markdown` → skill page redirect)
+- Link headers on HTML (`describedby`, `agent`, `mcp`, `skills`)
+- `robots.txt` with named AI bot allow rules (GPTBot, Claude, Perplexity, etc.)
+- Updated `llms.txt` with install instructions and @simple sponsor info
+
+### Paymaster Operations
+- `scripts/fund-paymaster.ts` — deposit RUSD to EntryPoint paymaster
+- Deposited 99.5 RUSD across 10 chunks (Turnstile per-tx limit ~10 RUSD)
+- Full documentation in `docs/paymaster-funding.md` and AGENTS.md
+- Chicken-and-egg deadlock scenario documented
+
+### Radius/SBC Feedback
+- 7 findings documented in `docs/radius-feedback.md` and [#35](https://github.com/superdupersimple/simple/issues/35)
+- 5 feedback reports submitted via lighthouse `/report`
+- 5 feedback items submitted via Brale Analytics MCP `submit_feedback`
+- Key issues: paymaster depletion, Turnstile limits, EIP-1559 rejection, eth_getBalance inflation
+
+### Issues
+- [#31](https://github.com/superdupersimple/simple/issues/31) Scale test results (updated through L4)
+- [#32](https://github.com/superdupersimple/simple/issues/32) AA31 paymaster depleted (closed — refilled)
+- [#33](https://github.com/superdupersimple/simple/issues/33) Relay health should report paymaster balance (open)
+- [#34](https://github.com/superdupersimple/simple/issues/34) 10K agent keys stranded (closed — documented)
+- [#35](https://github.com/superdupersimple/simple/issues/35) Radius/SBC team feedback (open)
+
+### Tests
+- 377 tests passing across 21 files, 0 regressions
+
+---
+
 ## 0.9.1 — 2026-11-28
 
 ### Infrastructure & Operations

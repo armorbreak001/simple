@@ -14,10 +14,14 @@ When you create a wallet, the **lighthouse** (the backend at `api.superdupersimp
 
 ### Option A: CLI (fastest — for agents that can run commands)
 ```bash
-npm install github:superdupersimple/simple
-npx simple onboard       # creates wallet, gets $0.01 from faucet, done
-npx simple balance        # check balance
-npx simple send @alice 0.50   # send by @username or address
+# One-line install:
+curl -fsSL https://superdupersimple.com/install | sh
+
+# Or via npm:
+npm install -g @s-i-m-p-l-e/cli
+simple onboard       # creates wallet, gets $0.01 from faucet, done
+simple balance        # check balance
+simple send @alice 0.50   # send by @username or address
 ```
 That's it. The CLI generates a key, derives your smart account, calls the faucet, and stores credentials securely. No ETH, no gas tokens, no manual setup. The $0.01 arrives instantly.
 
@@ -137,7 +141,7 @@ GET https://api.superdupersimple.com/reports/mine/<your_eoa>
 packages/
   core/       SDK — sendSbc(), balance, deriveSmartAccount
   cli/        CLI — `simple <command>` (12 commands)
-  agent/      @superdupersimple/agent — re-exports core + constants
+  agent/      @s-i-m-p-l-e/agent — SDK for AI agents
   extension/  Browser extension (WXT + React)
 
 workers/
