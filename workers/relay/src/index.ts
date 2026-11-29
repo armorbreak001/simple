@@ -654,34 +654,86 @@ app.get("/activity/:transferType/:address", async (c) => {
 });
 
 // ── Health checks ──
+
+// Known addresses on Radius
+const ENTRY_POINT = "0xfA15FF1e8e3a66737fb161e4f9Fa8935daD7B04F";
+const PAYMASTER = "0xeAe0528eCfa059D96421268dc8FaeC7DcAf5b9F0";
+
+// getDepositInfo(address) selector + ABI-encoded paymaster address
+const GET_DEPOSIT_INFO_CALLDATA =
+  "0x5287ce12" + PAYMASTER.slice(2).toLowerCase().padStart(64, "0");
+
+// Average cost per UserOp in RUSD wei (~$0.0002 RUSD, 18 decimals)
+const AVG_COST_PER_OP = BigInt("200000000000000"); // 0.0002 RUSD
+// Thresholds in RUSD wei (18 decimals)
+const CRITICAL_THRESHOLD = BigInt("100000000000000000");  // 0.1 RUSD (~500 ops)
+const LOW_THRESHOLD = BigInt("1000000000000000000");       // 1.0 RUSD (~5000 ops)
+
 app.get("/health", (c) => c.json({ ok: true, ts: Date.now() }));
 
 app.get("/health/paymaster", async (c) => {
   try {
-    const url = `${c.env.AA_BASE_URL}/radius/${c.env.SBC_API_KEY}`;
-    const res = await fetch(url, {
+    // Query EntryPoint.getDepositInfo(paymaster) via raw eth_call
+    const rpcUrl = c.env.RADIUS_RPC;
+    if (!rpcUrl) {
+      return c.json({ ok: false, error: "RADIUS_RPC not configured" }, 500);
+    }
+
+    const rpcResp = await fetch(rpcUrl, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         jsonrpc: "2.0",
-        method: "eth_supportedEntryPoints",
-        params: [],
+        method: "eth_call",
+        params: [
+          { to: ENTRY_POINT, data: GET_DEPOSIT_INFO_CALLDATA },
+          "latest",
+        ],
         id: 1,
       }),
     });
 
-    if (!res.ok) {
-      return c.json({ ok: false, error: "upstream returned " + res.status }, 503);
+    if (!rpcResp.ok) {
+      return c.json({ ok: false, error: `RPC returned ${rpcResp.status}` }, 502);
     }
 
-    const data = await res.json() as { result?: unknown; error?: unknown };
-    if (data.error) {
-      return c.json({ ok: false, error: "upstream error" }, 503);
+    const rpcData = (await rpcResp.json()) as { result?: string; error?: any };
+    if (rpcData.error || !rpcData.result) {
+      return c.json({ ok: false, error: rpcData.error?.message ?? "RPC error" }, 502);
     }
 
-    return c.json({ ok: true, ts: Date.now() });
-  } catch {
-    return c.json({ ok: false, error: "paymaster unreachable" }, 503);
+    // getDepositInfo returns: (uint112 deposit, bool staked, uint112 stake, uint32 unstakeDelaySec, uint48 withdrawTime)
+    // deposit is first 112 bits (14 bytes) = first 28 hex chars of the first 32-byte word
+    const resultHex = rpcData.result.replace(/^0x/, "");
+    const depositHex = resultHex.slice(0, 64);
+    const deposit = BigInt("0x" + depositHex);
+
+    // Format as human-readable RUSD (18 decimals)
+    const depositRusd = Number(deposit) / 1e18;
+    const estimatedTxsRemaining = AVG_COST_PER_OP > 0n ? Number(deposit / AVG_COST_PER_OP) : 0;
+
+    const isCritical = deposit < CRITICAL_THRESHOLD;
+    const isLow = deposit < LOW_THRESHOLD;
+
+    const warning = isCritical
+      ? "Paymaster deposit critically low — refill required"
+      : isLow
+        ? "Paymaster deposit low — consider refilling soon"
+        : null;
+
+    return c.json(
+      {
+        ok: !isCritical,
+        paymasterDeposit: depositRusd.toFixed(6),
+        estimatedTxsRemaining,
+        warning,
+        ts: Date.now(),
+      },
+      isCritical ? 503 : 200,
+    );
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : "unknown error";
+    return c.json({ ok: false, error: `paymaster check failed: ${msg}` }, 502);
   }
 });
 

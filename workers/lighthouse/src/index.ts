@@ -485,6 +485,19 @@ app.get("/health", async (c) => {
     const globalKey = `faucet-global:${today}`;
     const globalCount = parseInt(await c.env.FUNDED.get(globalKey) ?? "0", 10);
 
+    // Fetch paymaster health from relay (#33)
+    let paymaster: Record<string, unknown> = {};
+    try {
+      const relayResp = await fetch("https://relay.superdupersimple.com/health/paymaster");
+      if (relayResp.ok) {
+        paymaster = (await relayResp.json()) as Record<string, unknown>;
+      } else {
+        paymaster = { ok: false, error: `relay returned ${relayResp.status}` };
+      }
+    } catch {
+      paymaster = { ok: false, error: "relay unreachable" };
+    }
+
     return c.json({
       ok: canFund,
       funderSA,
@@ -494,6 +507,7 @@ app.get("/health", async (c) => {
       dripsRemaining,
       pool: canFund ? "available" : "depleted",
       dailyUsage: { used: globalCount, limit: FAUCET_GLOBAL_LIMIT, remaining: FAUCET_GLOBAL_LIMIT - globalCount },
+      paymaster,
     });
   } catch (e) {
     return c.json({ ok: false, error: (e as Error).message }, 500);

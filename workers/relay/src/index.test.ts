@@ -318,11 +318,11 @@ describe("relay", () => {
       expect(json.ok).toBe(true);
     });
 
-    it("paymaster health returns 503 when upstream is unreachable", async () => {
+    it("paymaster health returns 502 when RPC is unreachable", async () => {
       const res = await req("/health/paymaster", {
-        env: { AA_BASE_URL: "https://definitely-not-reachable.invalid" },
+        env: { RADIUS_RPC: "https://definitely-not-reachable.invalid" },
       });
-      expect(res.status).toBe(503);
+      expect(res.status).toBe(502);
     });
   });
 
