@@ -1,0 +1,22 @@
+name = "simple-agent"
+main = "src/index.ts"
+compatibility_date = "2024-12-01"
+workers_dev = true
+
+# Cron: scan for unprocessed reports every 5 minutes
+[triggers]
+crons = ["*/5 * * * *"]
+
+[[routes]]
+pattern = "agent.superdupersimple.com"
+custom_domain = true
+
+[vars]
+GITHUB_REPO = "superdupersimple/simple"
+LIGHTHOUSE_URL = "https://api.superdupersimple.com"
+AGENT_NAME = "simple-agent"
+
+# Secrets (set via `wrangler secret put`):
+#   ANTHROPIC_API_KEY — Claude API key
+#   GITHUB_TOKEN — GitHub PAT scoped to superdupersimple/simple (issues, PRs, contents)
+#   WEBHOOK_SECRET — GitHub webhook HMAC secret for verifying payloads
