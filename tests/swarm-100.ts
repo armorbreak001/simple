@@ -372,6 +372,16 @@ async function generateWallets() {
 // ── Phase 2: Seed via faucet ──
 async function faucetSeed() {
   const t0 = Date.now();
+
+  // For large swarms (>50 agents), skip faucet seeding — the parent batch-fund in Phase 3
+  // handles all funding. Faucet is rate-limited to 3/IP/day anyway, so seeding 1000 agents
+  // individually is wasteful and slow.
+  if (AGENT_COUNT > 50) {
+    log(`Phase 2: Skipping faucet seed for ${AGENT_COUNT} agents (parent batch-fund handles it)`);
+    phase("Seed", true, Date.now() - t0, `skipped — ${AGENT_COUNT} agents use parent funding only`);
+    return;
+  }
+
   log(`Phase 2: Seeding ${AGENT_COUNT} agents via faucet...`);
   let seeded = 0, rateLimited = 0, failed = 0;
   const WAVE = 10;
@@ -403,7 +413,9 @@ async function fundFromParent() {
   const parentAccount = privateKeyToAccount(parent.privateKey);
   log(`Phase 3: Batch-funding ${AGENT_COUNT} children at $${AMOUNT_PER_CHILD} each...`);
   let funded = 0, failed = 0, rateLimited = 0;
-  const BATCH_SIZE = 20;
+  // CF Workers has a 50-subrequest limit per invocation. Each recipient needs
+  // ~3 RPC calls (getCode, balanceOf, etc) so max ~15 recipients per batch.
+  const BATCH_SIZE = 10;
 
   for (let batchStart = 0; batchStart < agents.length; batchStart += BATCH_SIZE) {
     const batch = agents.slice(batchStart, batchStart + BATCH_SIZE);

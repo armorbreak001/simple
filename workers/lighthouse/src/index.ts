@@ -622,6 +622,21 @@ app.post("/fund", async (c) => {
     return c.json({ ok: false, reason: "already_funded" }, 409);
   }
 
+  // Belt-and-suspenders: also check on-chain SA balance (#17)
+  // Agents funded via batch (/send/batch/prepare) won't have a funded: key
+  // but will have an on-chain balance. Don't double-drip.
+  if (!sponsor) {
+    try {
+      const recipientSA = await deriveRecipientSA(address, c.env);
+      const saBalance = await getSbcBalance(recipientSA, c.env.RADIUS_RPC);
+      if (saBalance > 0n) {
+        // Backfill the funded: key for future fast lookups
+        c.executionCtx.waitUntil(c.env.FUNDED.put(dedupKey, new Date().toISOString()));
+        return c.json({ ok: false, reason: "already_funded", hint: "This address already has a balance." }, 409);
+      }
+    } catch { /* on-chain check failed — fall through to KV dedup only */ }
+  }
+
   // If sponsored, check and debit the escrow budget
   if (sponsor) {
     if (!/^0x[0-9a-fA-F]{40}$/.test(sponsor)) {
