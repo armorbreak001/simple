@@ -4,14 +4,15 @@
  * Tier 1 (Haiku): Quick scan — does the diff look reasonable?
  * Tier 2 (Sonnet): Deep review — only if Tier 1 found concerns.
  *
- * Most clean PRs get a fast approval from Haiku.
+ * Context: reads AGENTS.md, README.md, project rules, constants,
+ * file tree, human comments, and past agent feedback.
  */
 
-import { Octokit } from "@octokit/rest";
+import { getOctokit, getRepo, buildSystemContext, CONSTANTS } from "./context.mjs";
 import { tiered } from "./claude.mjs";
 
-const octokit = new Octokit({ auth: process.env.GITHUB_TOKEN });
-const [owner, repo] = process.env.GITHUB_REPOSITORY.split("/");
+const octokit = getOctokit();
+const { owner, repo } = getRepo();
 const prNumber = parseInt(process.env.PR_NUMBER);
 
 async function main() {
@@ -20,13 +21,17 @@ async function main() {
   const { data: pr } = await octokit.pulls.get({ owner, repo, pull_number: prNumber });
   const { data: files } = await octokit.pulls.listFiles({ owner, repo, pull_number: prNumber });
 
-  // Read PR comments — human feedback should guide the review
+  // Read PR comments — human feedback guides the review
   const { data: prComments } = await octokit.issues.listComments({ owner, repo, issue_number: prNumber });
   const humanComments = prComments.filter(c => !c.user?.login?.includes("[bot]") && !c.body?.startsWith("## 🔍"));
   const commentContext = humanComments
     .map(c => `@${c.user?.login}: ${c.body?.slice(0, 500)}`)
     .join("\n\n");
   console.log(`PR comments: ${prComments.length} total, ${humanComments.length} human`);
+
+  // Load codebase context
+  console.log("Loading codebase context...");
+  const systemContext = await buildSystemContext(octokit, owner, repo);
 
   const diffSummary = files.map(f =>
     `--- ${f.filename} (${f.status}, +${f.additions}/-${f.deletions}) ---\n${f.patch?.slice(0, 2000) ?? "(binary)"}`,
@@ -47,20 +52,44 @@ async function main() {
   // Two-tier review
   const { triage, outcome, escalated, models } = await tiered({
     triageSystem: `You quickly scan PR diffs for the Simple Wallet project.
-Check for: obvious bugs, security issues, missing error handling, hardcoded secrets.
+
+${CONSTANTS}
+
+Check for: obvious bugs, security issues, missing error handling, hardcoded secrets,
+wrong addresses (must match the constants above), missing lowercase normalization.
 If it looks clean, say so. Only escalate if something actually concerns you.
 Respond with JSON only.`,
-    triagePrompt: `Quick scan this PR:\n\nTitle: ${pr.title}\n${issueContext}${commentContext ? `\n\nHuman comments on this PR (read these first):\n${commentContext.slice(0, 1000)}` : ""}\n\nDiff:\n${diffSummary.slice(0, 6000)}\n\nReturn JSON:\n{"looksClean":boolean,"concerns":["concern"],"securityFlags":["flag"],"escalate":boolean,"quickVerdict":"approve|comment|escalate"}`,
+    triagePrompt: `Quick scan this PR:
+
+Title: ${pr.title}
+${issueContext}
+${commentContext ? `\nHuman comments on this PR (read these first):\n${commentContext.slice(0, 1000)}` : ""}
+
+Diff:
+${diffSummary.slice(0, 6000)}
+
+Return JSON:
+{"looksClean":boolean,"concerns":["concern"],"securityFlags":["flag"],"escalate":boolean,"quickVerdict":"approve|comment|escalate"}`,
     shouldEscalate: (t) => t.escalate || t.securityFlags?.length > 0,
 
-    outcomeSystem: `You are a senior code reviewer for Simple Wallet. TypeScript, CF Workers, Hono, vitest.
-Conventions: lowercase addresses, no hardcoded secrets, denylist on critical addresses.
+    outcomeSystem: `You are a senior code reviewer for Simple Wallet.
+
+${systemContext}
+
 Be constructive. Approve if solid. Request changes only for real issues.
 Respond with JSON only.`,
     outcomePrompt: (t) => `Deep review needed. Quick scan flagged: ${t.concerns?.join("; ")}
 ${t.securityFlags?.length ? `Security flags: ${t.securityFlags.join("; ")}` : ""}
 
-PR: ${pr.title}\n${issueContext}\n\nFull diff:\n${diffSummary.slice(0, 10000)}\n\nReturn JSON:\n{"summary":"paragraph","verdict":"approve|request_changes|comment","findings":[{"severity":"critical|warning|nit|praise","file":"path","description":"...","suggestedFix":"..."}],"securityAnalysis":"...","testAssessment":"..."}`,
+PR: ${pr.title}
+${issueContext}
+${commentContext ? `\nHuman comments:\n${commentContext.slice(0, 1000)}` : ""}
+
+Full diff:
+${diffSummary.slice(0, 10000)}
+
+Return JSON:
+{"summary":"paragraph","verdict":"approve|request_changes|comment","findings":[{"severity":"critical|warning|nit|praise","file":"path","description":"...","suggestedFix":"..."}],"securityAnalysis":"...","testAssessment":"..."}`,
   });
 
   console.log(`Escalated: ${escalated}, Models: ${models.join(" → ")}`);
@@ -84,12 +113,25 @@ PR: ${pr.title}\n${issueContext}\n\nFull diff:\n${diffSummary.slice(0, 10000)}\n
       return line;
     }).join("\n\n") ?? "";
 
-    reviewBody = `## 🔍 Deep Review\n\n${deep.summary}\n\n### Findings\n${findings || "No specific findings."}\n\n### Security\n${deep.securityAnalysis}\n\n### Tests\n${deep.testAssessment}\n\n---\n*Reviewed by simple-agent (${models.join(" → ")}) — escalated*`;
+    reviewBody = `## 🔍 Deep Review
+
+${deep.summary}
+
+### Findings
+${findings || "No specific findings."}
+
+### Security
+${deep.securityAnalysis}
+
+### Tests
+${deep.testAssessment}
+
+---
+*Reviewed by simple-agent (${models.join(" → ")}) — escalated from quick scan*`;
     event = { approve: "APPROVE", request_changes: "REQUEST_CHANGES", comment: "COMMENT" }[deep.verdict] ?? "COMMENT";
   }
 
   await octokit.pulls.createReview({ owner, repo, pull_number: prNumber, body: reviewBody, event });
-
   try { await octokit.issues.removeLabel({ owner, repo, issue_number: prNumber, name: "agent:review" }); } catch {}
 
   console.log(`Review posted: ${event}`);
