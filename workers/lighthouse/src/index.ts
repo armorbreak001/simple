@@ -20,6 +20,7 @@ import {
   type Hex,
 } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
+import { radiusPayments } from "radius-sdk/hono";
 
 const radius = defineChain({
   id: 723487,
@@ -37,6 +38,8 @@ interface Env {
   RELAY_SERVICE?: Fetcher; // Service Binding to simple-relay (avoids CF Worker-to-Worker 1042)
   DRIP_AMOUNT?: string; // override via env var, default 10000 ($0.01 SBC, 6 decimals)
   MCP_INTERNAL_SECRET?: string; // shared secret for MCP→lighthouse internal calls (#48)
+  X402_ENABLED?: string; // "true" → gate POST /report behind a $0.001 x402 submission cost (#52)
+  RADIUS_FACILITATOR_KEY?: string; // optional x-api-key for the Radius x402 facilitator (#52)
   CLAIM_LOCK: DurableObjectNamespace; // Durable Object for atomic claim locking (#36)
   DATA_STORE: DurableObjectNamespace; // DO-backed KV replacement — bypasses daily write limits (#13)
 }
@@ -305,6 +308,36 @@ const factoryAbi = parseAbi([
 const app = new Hono<{ Bindings: Env }>();
 
 app.use("*", cors());
+
+// ── x402 submission-cost gate on POST /report (#52) ──
+// A $0.001 spam gate that makes the bounty multiplier honest: the faucet gives
+// every agent ~$0.01 (a budget to try), each report costs $0.001, and accepted
+// reports pay back 1×–20× (see /reports/:id/approve tiers). Fees recirculate to
+// the funder EOA, so submission revenue tops the faucet back up.
+//
+// OFF by default. Flip X402_ENABLED="true" (and optionally set
+// RADIUS_FACILITATOR_KEY) to enable. When off, this is a pure no-op pass-through.
+let _reportGate: ReturnType<typeof radiusPayments> | null = null;
+function getReportGate(env: Env) {
+  if (_reportGate) return _reportGate;
+  _reportGate = radiusPayments({
+    network: "mainnet", // Radius mainnet — facilitator baked into the preset
+    payTo: () => privateKeyToAccount(getPrivateKey(env)).address, // funder EOA
+    facilitator: env.RADIUS_FACILITATOR_KEY ? { apiKey: env.RADIUS_FACILITATOR_KEY } : undefined,
+    settle: "before", // settle on-chain, then run the handler (handler only runs for paid requests)
+    routes: {
+      "POST /report": {
+        price: "$0.001",
+        description: "Feedback submission (spam gate; accepted reports pay back 1×–20×, max $0.02)",
+      },
+    },
+  });
+  return _reportGate;
+}
+app.use("/report", async (c, next) => {
+  if ((c.env.X402_ENABLED ?? "").toLowerCase() !== "true") return next();
+  return getReportGate(c.env)(c as never, next);
+});
 
 // ── Faucet rate limiting ──
 // No artificial limits — the funder SA balance is the real cap.
@@ -3662,7 +3695,13 @@ async function fetchAgentReports(
 }
 
 app.post("/report", async (c) => {
-  const body = await c.req.json<{ agent?: string; type?: string; message?: string; context?: Record<string, unknown> }>().catch(() => null);
+  const body = (await c.req.json<{ agent?: string; type?: string; message?: string; context?: Record<string, unknown> }>().catch(() => null)) ?? {};
+
+  // x402 (#52): when the submission cost is enabled, the wallet that PAID is the
+  // authoritative reporter — it can't be spoofed. settle:'before' means the
+  // receipt is present here only for paid requests.
+  const payment = (c.get as (k: string) => unknown)("radiusPayment") as { payer?: string; transaction?: string; amount?: string } | undefined;
+  if (payment?.payer) body.agent = payment.payer;
 
   if (!body?.agent || !body?.type || body?.message == null) {
     return c.json({ ok: false, reason: "missing_fields" }, 400);
@@ -3697,7 +3736,9 @@ app.post("/report", async (c) => {
     agent: body.agent,
     type: body.type as Report["type"],
     message: body.message,
-    context: body.context,
+    context: payment?.transaction
+      ? { ...(body.context ?? {}), payment_tx: payment.transaction, submission_paid: payment.amount }
+      : body.context,
     ts: new Date().toISOString(),
   };
 

@@ -86,6 +86,20 @@ vi.mock("viem/account-abstraction", () => ({
   createPaymasterClient: () => ({}),
 }));
 
+// Mock the x402 Hono middleware (#52). The real one settles on-chain via the
+// Radius facilitator; here we simulate: no `x-payment` header → 402, otherwise
+// treat the header value as the paying wallet and set the receipt the handler reads.
+vi.mock("radius-sdk/hono", () => ({
+  radiusPayments: () => async (c: any, next: any) => {
+    const payer = c.req.header("x-payment");
+    if (!payer) {
+      return c.json({ x402Version: 2, accepts: [{ scheme: "exact", network: "radius", maxAmountRequired: "1000" }] }, 402);
+    }
+    c.set("radiusPayment", { payer, transaction: "0xpaytx52", amount: "1000" });
+    await next();
+  },
+}));
+
 // Mock Durable Object namespace for ClaimLock (#36, #39)
 function createMockClaimLock() {
   const locks = new Map<string, boolean>();
@@ -725,6 +739,48 @@ describe("Lighthouse /report", () => {
     });
     const res = await app.fetch(req, makeEnv() as never);
     expect(res.status).toBe(400);
+  });
+
+  // ── x402 submission-cost gate (#52) ──
+  it("x402 gate is OFF by default — /report accepts without payment", async () => {
+    const req = new Request("http://localhost/report", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ agent: "0xABCDEF1234567890abcdef1234567890ABCDEF12", type: "error", message: "no gate" }),
+    });
+    const res = await app.fetch(req, makeEnv() as never); // no X402_ENABLED
+    expect(res.status).toBe(200);
+  });
+
+  it("x402 ON — rejects /report with 402 when no payment is attached", async () => {
+    const env = { ...makeEnv(), X402_ENABLED: "true" };
+    const req = new Request("http://localhost/report", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ agent: "0xABCDEF1234567890abcdef1234567890ABCDEF12", type: "error", message: "should 402" }),
+    });
+    const res = await app.fetch(req, env as never);
+    expect(res.status).toBe(402);
+  });
+
+  it("x402 ON — the paying wallet becomes the authoritative reporter + payment_tx is recorded", async () => {
+    const env = { ...makeEnv(), X402_ENABLED: "true" };
+    const payer = "0x1111111111111111111111111111111111111111";
+    const req = new Request("http://localhost/report", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-payment": payer },
+      // deliberately claim a DIFFERENT agent — the payer must win
+      body: JSON.stringify({ agent: "0xdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef", type: "error", message: "paid report" }),
+    });
+    const res = await app.fetch(req, env as never);
+    expect(res.status).toBe(200);
+    const body = await res.json() as { ok: boolean; id: string };
+    expect(body.ok).toBe(true);
+
+    const stored = JSON.parse(reportsKV._store.get(`report:${body.id}`) as string);
+    expect(stored.agent.toLowerCase()).toBe(payer); // payer, not the claimed agent
+    expect(stored.context.payment_tx).toBe("0xpaytx52");
+    expect(stored.context.submission_paid).toBe("1000");
   });
 
   it("/reports/suggestions requires admin auth", async () => {
