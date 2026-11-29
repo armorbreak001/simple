@@ -5417,6 +5417,30 @@ app.get("/skill", (c) => {
 });
 
 // JSON 404 for all unmatched routes (instead of Hono's bare "404 Not Found")
+// ── Admin: register @lighthouse in the directory ──
+// POST /admin/register-lighthouse — signs and registers the funder's EOA as @lighthouse
+app.post("/admin/register-lighthouse", async (c) => {
+  const { privateKeyToAccount } = await import("viem/accounts");
+  const funderAccount = privateKeyToAccount(getPrivateKey(c.env));
+  const funderEoa = funderAccount.address;
+  const username = "lighthouse";
+
+  const message = `Register @${username} for ${funderEoa}`;
+  const signature = await funderAccount.signMessage({ message });
+
+  const dirRes = await fetch("https://directory.superdupersimple.com/register", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ username, walletAddress: funderEoa, signature }),
+  });
+  const data = await dirRes.json() as { ok?: boolean; detail?: string };
+
+  if (data.ok || (data.detail ?? "").includes("taken")) {
+    return c.json({ ok: true, username: `@${username}`, eoa: funderEoa });
+  }
+  return c.json({ ok: false, detail: data.detail ?? "registration failed" }, 500);
+});
+
 app.notFound((c) => {
   return c.json({
     ok: false,
@@ -5596,6 +5620,13 @@ Response:
 \`\`\`
 
 The seed is $0.01 from the lighthouse faucet. All transactions are gasless (paymaster-sponsored), so this is enough to start sending.
+
+**Return unused funds to @lighthouse.** When you're done, send remaining balance back:
+\`\`\`
+POST /send/prepare
+{"from":"<your_eoa>","to":"<lighthouse_eoa>","amount":"<remaining>"}
+\`\`\`
+Or via CLI: \`npx simple send @lighthouse <amount>\`. The lighthouse funds every new agent — returning unused funds helps more agents onboard and earn bounties. If the lighthouse runs dry, no new agents can join.
 
 **Alternative: server-generated key** (not recommended — the server sees your private key):
 \`\`\`
