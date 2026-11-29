@@ -29,6 +29,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           BOUNTY_WALLET_KEY: ${{ secrets.BOUNTY_WALLET_KEY }}
           LIGHTHOUSE_URL: "https://api.superdupersimple.com"
+          AGENT_WALLET_ADDRESS: ${{ secrets.AGENT_WALLET_ADDRESS }}
         run: |
           set -euo pipefail
 
@@ -68,10 +69,16 @@ jobs:
               AGENT_WALLET=$(git log --format='%ae' -1 | grep -oE '0x[0-9a-fA-F]{40}' || true)
             fi
 
+            # Fallback: use the configured agent wallet secret (for bot-generated PRs)
+            if [ -z "$AGENT_WALLET" ] && [ -n "$AGENT_WALLET_ADDRESS" ]; then
+              AGENT_WALLET="$AGENT_WALLET_ADDRESS"
+              echo "  Using AGENT_WALLET_ADDRESS secret as fallback"
+            fi
+
             if [ -z "$AGENT_WALLET" ]; then
               echo "  ⚠️ No agent wallet found."
               gh issue comment "$ISSUE_NUM" --repo "${{ github.repository }}" \
-                --body "⚠️ **Bounty unpaid** — PR #${{ github.event.pull_request.number }} merged but no agent wallet found. Add \`Wallet: 0x...\` to the PR body."
+                --body "⚠️ **Bounty unpaid** — PR #${{ github.event.pull_request.number }} merged but no agent wallet found. Add \`Wallet: 0x...\` to the PR body or set the AGENT_WALLET_ADDRESS repository secret."
               continue
             fi
 
