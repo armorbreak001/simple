@@ -122,9 +122,10 @@ const TEST_JOBS: ((agent: Agent, allAgents: Agent[]) => TestJob)[] = [
       record(a, "GET /health", res.status, !!d.ok, ms,
         d.ok ? `healthy, ${d.balanceUsd} pool, ${d.dripsRemaining} drips left` : `unhealthy: ${JSON.stringify(d)}`);
 
-      const { res: r2, body: b2, ms: ms2 } = await probe(a, `${DIRECTORY}/peers`);
+      const { res: r2, body: b2, ms: ms2 } = await probe(a, `${DIRECTORY}/.well-known/directory.json`);
       const d2 = b2 as Record<string, unknown>;
-      record(a, "GET /peers", r2.status, r2.ok, ms2, `${d2.count ?? "?"} peers registered`);
+      record(a, "GET /directory.json", r2.status, r2.ok, ms2,
+        d2.version ? `directory v${d2.version}` : `unexpected: ${JSON.stringify(d2).slice(0, 60)}`);
 
       const { res: r3, body: b3, ms: ms3 } = await probe(a, `${MCP}/`);
       const d3 = b3 as Record<string, unknown>;
@@ -434,6 +435,15 @@ async function fundFromParent() {
   const ok = funded >= agents.length * 0.5 || alreadySeeded >= agents.length * 0.5 || allRL;
   phase("Fund", ok, Date.now() - t0,
     `${funded} funded in ${Math.ceil(agents.length / BATCH_SIZE)} batch(es)${allRL ? " — rate-limited, expected" : ""}`);
+
+  // Update agent balances so economy phase knows who has funds
+  await Promise.all(agents.filter(a => a.funded).map(async (agent) => {
+    try {
+      const res = await fetch(`${LIGHTHOUSE}/balance/${agent.eoa}`);
+      const data = await res.json() as { balances?: { total: string } };
+      agent.balance = Number(data.balances?.total ?? "0");
+    } catch { /* best-effort */ }
+  }));
 }
 
 // ── Phase 4: Assign jobs ──
@@ -492,30 +502,19 @@ async function economy() {
     return;
   }
 
-  // Build a transaction graph: each funded agent sends to 2-3 random peers
-  const SENDS_PER_AGENT = Math.min(3, Math.max(1, Math.floor(funded.length / 3)));
+  // A few peer-to-peer sends to exercise the transaction flow (circular — no net loss)
+  const SAMPLE = Math.min(20, Math.floor(funded.length / 2));
   const txPlan: { sender: Agent; receiver: Agent }[] = [];
-
-  for (const agent of funded) {
-    // Pick random receivers (not self)
-    const others = funded.filter(a => a.eoa !== agent.eoa);
-    for (let i = 0; i < Math.min(SENDS_PER_AGENT, others.length); i++) {
-      const receiver = others[Math.floor(Math.random() * others.length)];
-      txPlan.push({ sender: agent, receiver });
-    }
+  for (let i = 0; i < SAMPLE; i++) {
+    const sender = funded[i];
+    const receiver = funded[(i + 1) % funded.length];
+    txPlan.push({ sender, receiver });
   }
 
-  // Also plan returns to @lighthouse (10% of agents return unused funds)
-  const returners = funded.slice(0, Math.max(1, Math.floor(funded.length * 0.1)));
-  for (const agent of returners) {
-    txPlan.push({ sender: agent, receiver: { eoa: "0x8D9ec16ECB2D47d3f4De222E85fB07f768518Bfb" } as Agent }); // lighthouse EOA
-  }
-
-  log(`Phase 6: Economy — ${txPlan.length} planned transactions across ${funded.length} agents...`);
+  log(`Phase 6: Economy — ${txPlan.length} peer-to-peer transactions...`);
 
   let successful = 0, failedTx = 0, rateLimited = 0;
 
-  // Execute in waves to avoid overwhelming the relay
   const TX_WAVE = 5;
   for (let w = 0; w < Math.ceil(txPlan.length / TX_WAVE); w++) {
     const wave = txPlan.slice(w * TX_WAVE, (w + 1) * TX_WAVE);
@@ -523,7 +522,7 @@ async function economy() {
       try {
         const prepRes = await fetch(`${LIGHTHOUSE}/send/prepare`, {
           method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ from: tx.sender.eoa, to: tx.receiver.eoa, amount: "0.0001" }),
+          body: JSON.stringify({ from: tx.sender.eoa, to: tx.receiver.eoa, amount: "0.001" }),
         });
         const prep = await prepRes.json() as { ok: boolean; sessionId?: string; userOpHash?: string; reason?: string };
         if (!prep.ok || !prep.userOpHash) {
@@ -548,7 +547,76 @@ async function economy() {
 
   const allRL = failedTx === 0 && rateLimited > 0 && successful === 0;
   phase("Economy", successful > 0 || allRL, Date.now() - t0,
-    `${successful}/${txPlan.length} txs (${rateLimited} rate-limited, ${failedTx} failed) | ${returners.length} returned to @lighthouse`);
+    `${successful}/${txPlan.length} txs (${rateLimited} rate-limited, ${failedTx} failed)`);
+}
+
+// ── Phase 6b: Return to lighthouse — sweep all agent funds back to the pool ──
+// The paymaster pays gas, so this is free. The pool self-replenishes.
+const LIGHTHOUSE_EOA = "0x8D9ec16ECB2D47d3f4De222E85fB07f768518Bfb";
+async function returnToLighthouse() {
+  const t0 = Date.now();
+  const funded = agents.filter(a => a.funded);
+  log(`Phase 6b: Returning funds from ${funded.length} agents to @lighthouse...`);
+
+  let returned = 0, totalReturned = 0n, failed = 0, skipped = 0;
+  const WAVE = 20;
+
+  for (let w = 0; w < Math.ceil(funded.length / WAVE); w++) {
+    const wave = funded.slice(w * WAVE, (w + 1) * WAVE);
+
+    // Check balances first
+    const withBalance = await Promise.all(wave.map(async (agent) => {
+      try {
+        const res = await fetch(`${LIGHTHOUSE}/balance/${agent.eoa}`);
+        const data = await res.json() as { balances?: { sa: string } };
+        const bal = BigInt(data.balances?.sa ?? "0");
+        return { agent, balance: bal };
+      } catch { return { agent, balance: 0n }; }
+    }));
+
+    // Batch send all non-zero balances back to lighthouse
+    const toReturn = withBalance.filter(a => a.balance > 0n);
+    if (toReturn.length === 0) { skipped += wave.length; continue; }
+
+    // Use batch prepare to return in one tx per batch
+    const recipients = toReturn.map(a => ({
+      to: LIGHTHOUSE_EOA,
+      amount: (Number(a.balance) / 1e6).toFixed(6),
+    }));
+
+    // Each agent returns individually (batch requires a single sender)
+    // Process in sub-waves of 5 to avoid relay overload
+    const SUB_WAVE = 5;
+    for (let sw = 0; sw < Math.ceil(toReturn.length / SUB_WAVE); sw++) {
+      const subWave = toReturn.slice(sw * SUB_WAVE, (sw + 1) * SUB_WAVE);
+      await Promise.all(subWave.map(async ({ agent, balance }) => {
+        try {
+          const amount = (Number(balance) / 1e6).toFixed(6);
+          const prepRes = await fetch(`${LIGHTHOUSE}/send/prepare`, {
+            method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ from: agent.eoa, to: LIGHTHOUSE_EOA, amount }),
+          });
+          const prep = await prepRes.json() as { ok: boolean; sessionId?: string; userOpHash?: string; reason?: string };
+          if (!prep.ok || !prep.userOpHash) { failed++; return; }
+          const account = privateKeyToAccount(agent.privateKey);
+          const signature = await account.signMessage({ message: { raw: prep.userOpHash as `0x${string}` } });
+          const execRes = await fetch(`${LIGHTHOUSE}/send/execute`, {
+            method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ sessionId: prep.sessionId, signature }),
+          });
+          const exec = await execRes.json() as { ok: boolean; reason?: string };
+          if (exec.ok) { returned++; totalReturned += balance; } else { failed++; }
+        } catch { failed++; }
+      }));
+      if (sw < Math.ceil(toReturn.length / SUB_WAVE) - 1) await sleep(200);
+    }
+
+    if (w % 5 === 4) log(`  ... ${returned} returned so far ($${(Number(totalReturned) / 1e6).toFixed(4)})`);
+  }
+
+  const returnedUsd = (Number(totalReturned) / 1e6).toFixed(4);
+  phase("Return", returned > funded.length * 0.5, Date.now() - t0,
+    `${returned}/${funded.length} agents returned $${returnedUsd} to @lighthouse (${failed} failed, ${skipped} skipped)`);
 }
 
 // ── Phase 7: Report actual findings ──
@@ -650,6 +718,7 @@ async function main() {
   await executeJobs();
   await economy();
   await reportFindings();
+  await returnToLighthouse();
   await healthCheck();
 
   // ── Summary ──
@@ -688,10 +757,19 @@ async function main() {
   const fundedCount = agents.filter(a => a.funded).length;
   const withReport = agents.filter(a => a.reportId).length;
 
+  // Post-run pool balance
+  let postPoolUsd = "?";
+  try {
+    const hRes = await fetch(`${LIGHTHOUSE}/health`);
+    const h = await hRes.json() as { balanceUsd?: string; dripsRemaining?: number };
+    postPoolUsd = `${h.balanceUsd} (${h.dripsRemaining} drips)`;
+  } catch {}
+
   console.log(`\n  ── Economy ──`);
   console.log(`  Agents: ${agents.length} created, ${fundedCount} funded`);
-  console.log(`  Transactions: ${totalTx} agent-to-agent + returns to @lighthouse`);
+  console.log(`  Transactions: ${totalTx} agent-to-agent`);
   console.log(`  Reports: ${withReport} submitted (${bugFindings.length} bugs, ${withReport - bugFindings.length} passing)`);
+  console.log(`  Pool after: ${postPoolUsd}`);
 
   const perAgentMs = totalMs / agents.length;
   console.log(`\n  ── Scale ──`);
