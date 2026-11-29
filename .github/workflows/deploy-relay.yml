@@ -55,4 +55,4 @@ jobs:
       - name: Verify paymaster health
         run: |
           sleep 5
-          curl -sf https://simple-relay.brale-net.workers.dev/health/paymaster || exit 1
+          curl -sf https://relay.superdupersimple.com/health/paymaster || exit 1

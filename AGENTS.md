@@ -291,6 +291,8 @@ Radius and are never affected by infrastructure changes.
 | **DNS/custom domains** | Must be re-added in new CF account dashboard | `dig +short <subdomain>.superdupersimple.com` |
 | **Extension CSP** | If worker domains change, `connect-src` in `wxt.config.ts` must be updated | Check manifest.json `content_security_policy` |
 | **Extension host_permissions** | Same — must match new domains | Check manifest.json `host_permissions` |
+| **MCP client configs** | `~/.cursor/mcp.json` and similar may have old workers.dev URLs | Grep for `workers.dev` in MCP configs |
+| **CI/CD workflows** | Health checks and deploy verifications may reference old workers.dev URLs | `rg workers.dev .github/` |
 | **Git remotes** | Repo URLs may change if org changes | `git remote -v` |
 | **OAuth state** | OAuth KV (tokens, sessions) lost — users must re-auth | Test MCP OAuth flow end-to-end |
 | **Third-party API access** | Brale API (brale.network) went x402 paywalled — activity feed broke silently | Test `curl brale.network/api/wallet/radius/<address>` |
