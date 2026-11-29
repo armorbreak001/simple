@@ -16,8 +16,9 @@ Context: Scale testing with 10–10,000 agent swarms, ~25,000+ on-chain transact
 
 **Feedback:**
 - The initial 0.02 RUSD deposit was extremely small. At $0.0002/tx, that's only ~100 transactions.
+- **Gas sponsorship is your service.** The paymaster deposit should be funded and maintained by the AA provider as part of the API key tier — not by the customer. We had to deposit $95 of our own money into your paymaster contract to unblock our system. That's your infrastructure cost, not ours.
 - The AA endpoint at `api.aa.stablecoin.xyz` should either auto-refill the paymaster or provide a dashboard showing deposit levels.
-- Ideally, the deposit amount should scale with API key usage tier.
+- Deposit amount should scale with API key usage tier. 100 txs is not a usable starting point.
 
 ---
 
