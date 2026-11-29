@@ -29,9 +29,11 @@ async function main() {
     .join("\n\n");
   console.log(`PR comments: ${prComments.length} total, ${humanComments.length} human`);
 
-  // Load codebase context
-  console.log("Loading codebase context...");
-  const systemContext = await buildSystemContext(octokit, owner, repo);
+  // Load codebase context + lessons from past reviews
+  console.log("Loading codebase context + lessons...");
+  const systemContext = await buildSystemContext(octokit, owner, repo, {
+    includeLessons: true,
+  });
 
   const diffSummary = files.map(f =>
     `--- ${f.filename} (${f.status}, +${f.additions}/-${f.deletions}) ---\n${f.patch?.slice(0, 2000) ?? "(binary)"}`,

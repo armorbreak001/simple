@@ -38,9 +38,12 @@ async function main() {
     .join("\n\n");
   console.log(`Comments: ${comments.length} total, ${humanComments.length} human, ${feedbackComments.length} feedback`);
 
-  // 2. Load codebase context (AGENTS.md, README, file tree, constants)
-  console.log("Loading codebase context...");
-  const systemContext = await buildSystemContext(octokit, owner, repo);
+  // 2. Load codebase context (AGENTS.md, README, file tree, constants, lessons, fix patterns)
+  console.log("Loading codebase context + lessons learned...");
+  const systemContext = await buildSystemContext(octokit, owner, repo, {
+    includeLessons: true,
+    includeFixPatterns: true,
+  });
 
   // 3. Collect past feedback so the agent learns from mistakes
   const feedbackContext = feedbackComments

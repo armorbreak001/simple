@@ -40,12 +40,14 @@ export const CONSTANTS = `
 - Paymaster: 0xeAe0528eCfa059D96421268dc8FaeC7DcAf5b9F0
 - Funder SA (@lighthouse): 0x63f7A6D3Ae4f9Fe7769e8b306EE7b795A815D3C1
 - Admin SA (bpmilne): 0x5429d0AB9927a942184eb9F66A020137045d3064
+- Admin EOA: 0xaEadc953d6365C9728D29b7C8fb279DCC362BCF1
 
 ## Gas & Costs
 - All transactions are GASLESS — paymaster sponsors gas
 - Paymaster deposit is in RUSD (18 decimals), NOT ETH
 - Cost per UserOp: ~0.0002 RUSD
 - Users hold SBC (6 decimals), NOT ETH or RUSD
+- Radius gas price is 0 — do NOT use ETH-based gas calculations
 
 ## Architecture
 packages/cli/src/cli.ts        — CLI entry point (12 commands)
@@ -61,21 +63,76 @@ workers/gas-sponsor/src/index.ts — @simple gas sponsor (auto-converts SBC → 
 workers/agent/src/index.ts      — This agent worker
 workers/site/src/index.ts       — Landing page
 
+## Worker Config (bindings, DOs, KV)
+lighthouse: KV[FUNDED, REPORTS], DO[ClaimLock, DataStore], service[RELAY_SERVICE]
+relay:      vars[AA_BASE_URL, RADIUS_RPC, PAYMASTER_ADDRESS], secrets[RELAY_SIGNING_KEY]
+directory:  KV[DIRECTORY]
+mcp:        service[AUTH_SERVER, LIGHTHOUSE_SERVICE, DIRECTORY_SERVICE], secrets[MCP_INTERNAL_SECRET]
+
+## API Routes (top-level, not exhaustive)
+lighthouse (api.superdupersimple.com):
+  GET  /health, /balance/:address, /history/:eoa, /bounties, /openapi.json, /skill
+  POST /fund, /onboard, /send/prepare, /send/execute, /send/batch/prepare
+  POST /report, /agent/register, /escrow, /escrow/close
+  POST /claim/create, /claim/:id/fund, /claim/:id
+  POST /grants, /spending-key/create, /budget/request
+relay (relay.superdupersimple.com):
+  POST /rpc/:chain
+  GET  /health, /health/paymaster, /activity/:transferType/:address
+directory (directory.superdupersimple.com):
+  GET  /resolve/:name, /reverse/:address, /peers, /services, /.well-known/directory.json
+  POST /register, /resolve (batch), /services/register
+
+## Test File Map (source → test)
+workers/lighthouse/src/index.ts    → workers/lighthouse/src/index.test.ts (280+ tests)
+workers/relay/src/index.ts         → workers/relay/src/index.test.ts
+workers/mcp/src/index.ts           → workers/mcp/src/index.test.ts
+workers/directory/src/index.ts     → packages/core/src/directory.test.ts
+packages/core/src/send.ts          → packages/core/src/send.test.ts
+packages/core/src/balance.ts       → packages/core/src/balance.test.ts
+packages/core/src/vault.ts         → packages/core/src/vault.test.ts
+packages/core/src/accounts.ts      → packages/core/src/accounts.test.ts
+packages/cli/src/commands/send.ts  → packages/cli/src/commands/send.test.ts
+packages/cli/src/store.ts          → packages/cli/src/store.test.ts
+
+## Durable Object Patterns (lighthouse)
+ClaimLock: One instance per claim ID. Used for:
+  - Paylink one-shot claim: POST /acquire (boolean lock), POST /release (boolean unlock)
+  - Faucet dedup: POST /lease-acquire (30s TTL), POST /lease-release
+  - Escrow mutex: POST /lease-acquire (30s TTL), POST /lease-release
+  Lease locks auto-expire after 30s — prevents permanent lock stranding on isolate crash.
+  Boolean locks do NOT expire — correct for one-shot paylink claims.
+DataStore: Persistent data storage.
+
+## Security Rules
+- Denylist: SBC contract, EntryPoint, Factory, zero address — cannot be send targets
+- Rate limits: 50 ops/day per wallet, 50 children/day per parent swarm
+- Faucet: 3 drips/IP/day, 500 global/day, one drip per EOA ever
+- Relay auth: signed headers (EOA in X-Simple-Address)
+- MCP auth: stateless HMAC challenges (MCP_INTERNAL_SECRET), any isolate verifies
+- Admin actions require signature from Admin EOA
+
 ## Conventions
 - ALL addresses lowercase before processing
 - Never hardcode secrets — use env vars or wrangler secrets
 - Denylist blocks sends to SBC contract, EntryPoint, factory, zero address
-- Tests: npx vitest run (379+ tests)
+- Tests: npx vitest run (384+ tests)
 - Commits reference issues: fix: description (#N)
 - Workers are Cloudflare Workers using Hono
 - Each worker has its own wrangler.toml with [vars] and secrets
+- Deploy: cd workers/<name> && npx wrangler deploy
+- Post-deploy: curl health endpoints, run inter-deploy tests
 
 ## Common Mistakes to Avoid
-- Using canonical v0.6 EntryPoint address instead of Radius's address above
+- Using canonical v0.6 EntryPoint address (0x5FF137D4b0...) instead of Radius's address above
 - Thresholds in ETH instead of RUSD (Radius is gasless, gas price is 0)
 - Guessing file paths that don't exist (the monorepo is flat, not nested routes/)
 - Adding viem createPublicClient when raw eth_call via fetch works fine
 - Suggesting changes to files without reading them first
+- Suggesting env vars for protocol-level constants (addresses never change)
+- Not reading all human comments before suggesting an outcome
+- Forgetting to check the test file map when suggesting code changes
+- Using wrong decimal places (SBC=6, RUSD=18)
 `;
 
 /**
@@ -107,7 +164,6 @@ export async function loadContext(octokit, owner, repo) {
 export async function loadFileTree(octokit, owner, repo) {
   try {
     const { data } = await octokit.git.getTree({ owner, repo, tree_sha: "HEAD", recursive: "1" });
-    // Filter to source files only, skip node_modules/dist/etc
     const relevantFiles = data.tree
       .filter(f => f.type === "blob")
       .filter(f => !f.path.includes("node_modules"))
@@ -123,19 +179,90 @@ export async function loadFileTree(octokit, owner, repo) {
 }
 
 /**
+ * Load 🧠 Agent Feedback from ALL closed issues (not just the current one).
+ * This is the agent's "lessons learned" — patterns from past grooming sessions.
+ * Limited to last 20 closed issues to control context size.
+ */
+export async function loadLessonsLearned(octokit, owner, repo) {
+  try {
+    const { data: closedIssues } = await octokit.issues.listForRepo({
+      owner, repo, state: "closed", per_page: 20, sort: "updated", direction: "desc",
+    });
+
+    const lessons = [];
+    for (const issue of closedIssues.slice(0, 10)) {
+      const { data: comments } = await octokit.issues.listComments({
+        owner, repo, issue_number: issue.number,
+      });
+      const feedback = comments.filter(c => c.body?.startsWith("## 🧠"));
+      if (feedback.length > 0) {
+        lessons.push(`### Issue #${issue.number}: ${issue.title}\n${feedback.map(f => f.body).join("\n").slice(0, 1500)}`);
+      }
+    }
+    return lessons.length > 0
+      ? lessons.join("\n\n---\n\n")
+      : "(no past feedback found)";
+  } catch {
+    return "(lessons unavailable)";
+  }
+}
+
+/**
+ * Load recent closed issue summaries to show fix patterns.
+ * Teaches the agent what good fixes look like.
+ */
+export async function loadFixPatterns(octokit, owner, repo) {
+  try {
+    const { data: closedIssues } = await octokit.issues.listForRepo({
+      owner, repo, state: "closed", per_page: 15, sort: "updated", direction: "desc",
+    });
+
+    const patterns = closedIssues
+      .filter(i => !i.pull_request) // skip PRs (they show as issues too)
+      .slice(0, 10)
+      .map(i => {
+        const labels = i.labels?.map(l => l.name).join(", ") || "none";
+        return `#${i.number}: ${i.title} [${labels}]`;
+      });
+
+    return patterns.join("\n");
+  } catch {
+    return "(fix patterns unavailable)";
+  }
+}
+
+/**
  * Build the full system prompt context for Claude.
  */
-export async function buildSystemContext(octokit, owner, repo) {
-  const [contextDocs, fileTree] = await Promise.all([
+export async function buildSystemContext(octokit, owner, repo, opts = {}) {
+  const { includeLessons = false, includeFixPatterns = false } = opts;
+
+  const promises = [
     loadContext(octokit, owner, repo),
     loadFileTree(octokit, owner, repo),
-  ]);
+  ];
+  if (includeLessons) promises.push(loadLessonsLearned(octokit, owner, repo));
+  if (includeFixPatterns) promises.push(loadFixPatterns(octokit, owner, repo));
 
-  return `${CONSTANTS}
+  const [contextDocs, fileTree, lessons, fixPatterns] = await Promise.all(promises);
+
+  let context = `${CONSTANTS}
 
 ## Documentation
 ${contextDocs}
 
 ## File Tree (actual paths — do NOT guess paths not in this list)
 ${fileTree}`;
+
+  if (includeLessons && lessons) {
+    context += `\n\n## Lessons Learned (from past grooming sessions — do NOT repeat these mistakes)
+${lessons}`;
+  }
+
+  if (includeFixPatterns && fixPatterns) {
+    context += `\n\n## Recently Closed Issues (fix patterns — learn what good fixes look like)
+${fixPatterns}`;
+  }
+
+  return context;
 }
