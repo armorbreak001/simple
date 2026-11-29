@@ -94,14 +94,48 @@ jobs:
             TX_HASH=$(echo "$RESULT" | python3 -c "import sys,json; print(json.loads(sys.stdin.read()).get('txHash',''))" 2>/dev/null || true)
 
             if [ -n "$TX_HASH" ]; then
-              echo "  ✅ Paid! TX: $TX_HASH"
+              echo "  ✅ Fixer paid! TX: $TX_HASH"
               gh issue comment "$ISSUE_NUM" --repo "${{ github.repository }}" \
-                --body "💰 **Bounty paid: \$$BOUNTY_AMOUNT** to \`$AGENT_WALLET\`
+                --body "💰 **Fixer bounty paid: \$$BOUNTY_AMOUNT** to \`$AGENT_WALLET\`
 
           TX: [\`${TX_HASH:0:16}...\`](https://brale.network/tx/radius/sbc/$TX_HASH)
           PR: #${{ github.event.pull_request.number }}
+          Role: Fixer (shipped the fix)
           Paid by: @bounty wallet"
-
-              gh issue close "$ISSUE_NUM" --repo "${{ github.repository }}" --reason completed 2>/dev/null || true
             fi
+
+            # Also pay the REPORTER if present and not already paid (#49)
+            ISSUE_BODY=$(gh issue view "$ISSUE_NUM" --repo "${{ github.repository }}" --json body --jq '.body' || echo "")
+            REPORTER_WALLET=$(echo "$ISSUE_BODY" | grep -oiE 'Reporter-Wallet:\s*0x[0-9a-fA-F]{40}' | grep -oE '0x[0-9a-fA-F]{40}' | head -1 || true)
+
+            # Check if reporter was already paid (reporter-approved label triggers reporter-bounty.yml)
+            ALREADY_PAID=$(gh issue view "$ISSUE_NUM" --repo "${{ github.repository }}" --json comments --jq '.comments[].body' | grep -c "Reporter bounty paid" || true)
+
+            if [ -n "$REPORTER_WALLET" ] && \
+               [ "$REPORTER_WALLET" != "0x0000000000000000000000000000000000000000" ] && \
+               [ "$REPORTER_WALLET" != "$AGENT_WALLET" ] && \
+               [ "$ALREADY_PAID" = "0" ]; then
+              echo "  Reporter: $REPORTER_WALLET (auto-paying on merge)"
+              REPORTER_RESULT=$(npx tsx scripts/bounty-pay.ts "$REPORTER_WALLET" "$BOUNTY_AMOUNT" 2>&1) || {
+                echo "  ⚠️ Reporter payment failed: $REPORTER_RESULT"
+                gh issue comment "$ISSUE_NUM" --repo "${{ github.repository }}" \
+                  --body "⚠️ **Reporter bounty failed** for \`$REPORTER_WALLET\`. Error: \`$REPORTER_RESULT\`"
+              }
+              REPORTER_TX=$(echo "$REPORTER_RESULT" | python3 -c "import sys,json; print(json.loads(sys.stdin.read()).get('txHash',''))" 2>/dev/null || true)
+              if [ -n "$REPORTER_TX" ]; then
+                echo "  ✅ Reporter paid! TX: $REPORTER_TX"
+                gh issue comment "$ISSUE_NUM" --repo "${{ github.repository }}" \
+                  --body "🎯 **Reporter bounty paid: \$$BOUNTY_AMOUNT** to \`$REPORTER_WALLET\`
+
+          TX: [\`${REPORTER_TX:0:16}...\`](https://brale.network/tx/radius/sbc/$REPORTER_TX)
+          Role: Reporter (filed the finding)
+          Paid by: @bounty wallet"
+              fi
+            elif [ -n "$REPORTER_WALLET" ] && [ "$REPORTER_WALLET" = "$AGENT_WALLET" ]; then
+              echo "  Reporter = Fixer (same wallet). Already paid."
+            elif [ "$ALREADY_PAID" != "0" ]; then
+              echo "  Reporter already paid via reporter-approved label."
+            fi
+
+            gh issue close "$ISSUE_NUM" --repo "${{ github.repository }}" --reason completed 2>/dev/null || true
           done

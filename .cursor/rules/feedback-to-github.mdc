@@ -37,6 +37,15 @@ Use the `.github/ISSUE_TEMPLATE/agent-feedback.md` template, which prompts for t
 If you found it yourself with no wallet, use `n/a`. The fixer separately puts
 `Closes #N` and `Wallet: 0x…` in their PR body; `bounty-pay.yml` pays on merge.
 
+### How reporters get paid
+
+Reporter bounties are automated (#49). Two paths:
+
+1. **On label:** When a triager adds `reporter-approved` to an issue, `reporter-bounty.yml` reads the `Reporter-Wallet:` and pays the tier bounty immediately.
+2. **On PR merge:** When `bounty-pay.yml` pays the fixer, it also auto-pays the reporter if `Reporter-Wallet:` is present and hasn't been paid yet.
+
+If `Reporter-Wallet:` is missing or is the zero address, the groom agent flags it with `needs-wallet`.
+
 ### Bounty labels (what a finding pays)
 
 Bounties are **tiny** — a multiplier on a $0.001 submission cost, max **$0.02** — a

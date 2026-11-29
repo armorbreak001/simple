@@ -182,6 +182,19 @@ ${outcome.risks.map(r => `- ⚠️ ${r}`).join("\n")}
   await octokit.issues.createComment({ owner, repo, issue_number: issueNumber, body: comment });
   console.log("Posted outcome comment");
 
+  // 7b. Validate Reporter-Wallet attribution (#49)
+  const hasReporterWallet = /Reporter-Wallet:\s*0x[0-9a-fA-F]{40}/i.test(issue.body ?? "");
+  const isZeroWallet = /Reporter-Wallet:\s*0x0{40}/i.test(issue.body ?? "");
+  const isFeedback = issue.labels?.some(l => l.name === "feedback" || l.name === "bug" || l.name === "security");
+  if (isFeedback && (!hasReporterWallet || isZeroWallet)) {
+    const walletWarning = isZeroWallet
+      ? "⚠️ **Reporter-Wallet is the zero address** (template default). Update it with the reporter's real EOA for bounty attribution."
+      : "⚠️ **Missing Reporter-Wallet** — this issue has no `Reporter-Wallet: 0x...` line. Add one so the reporter can receive their bounty when the finding is accepted.";
+    await octokit.issues.createComment({ owner, repo, issue_number: issueNumber, body: walletWarning });
+    await octokit.issues.addLabels({ owner, repo, issue_number: issueNumber, labels: ["needs-wallet"] });
+    console.log("Flagged: missing Reporter-Wallet");
+  }
+
   // 8. Update labels
   try { await octokit.issues.removeLabel({ owner, repo, issue_number: issueNumber, name: "agent:groom" }); } catch {}
   await octokit.issues.addLabels({ owner, repo, issue_number: issueNumber, labels: ["groomed"] });

@@ -1,0 +1,108 @@
+name: Reporter Bounty Pay
+
+# Pay the REPORTER bounty when a feedback issue is labeled 'reporter-approved'.
+# This is separate from bounty-pay.yml (which pays the FIXER on PR merge).
+# The reporter is the agent/human who filed the finding — their wallet is in the issue body.
+
+on:
+  issues:
+    types: [labeled]
+
+jobs:
+  pay-reporter:
+    if: github.event.label.name == 'reporter-approved'
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Pay reporter
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BOUNTY_WALLET_KEY: ${{ secrets.BOUNTY_WALLET_KEY }}
+          LIGHTHOUSE_URL: "https://api.superdupersimple.com"
+        run: |
+          set -euo pipefail
+
+          ISSUE_NUM="${{ github.event.issue.number }}"
+          echo "── Reporter bounty for issue #$ISSUE_NUM ──"
+
+          # Read issue body via API (safe, no interpolation)
+          ISSUE_BODY=$(gh issue view "$ISSUE_NUM" --repo "${{ github.repository }}" --json body --jq '.body' || echo "")
+
+          # Extract Reporter-Wallet from issue body
+          REPORTER_WALLET=$(echo "$ISSUE_BODY" | grep -oiE 'Reporter-Wallet:\s*0x[0-9a-fA-F]{40}' | grep -oE '0x[0-9a-fA-F]{40}' | head -1 || true)
+
+          if [ -z "$REPORTER_WALLET" ]; then
+            echo "⚠️ No Reporter-Wallet found in issue body."
+            gh issue comment "$ISSUE_NUM" --repo "${{ github.repository }}" \
+              --body "⚠️ **Reporter bounty unpaid** — issue #$ISSUE_NUM labeled \`reporter-approved\` but no \`Reporter-Wallet: 0x...\` found in the issue body. Add it and re-label."
+            # Remove the label so it can be re-applied after fixing
+            gh issue edit "$ISSUE_NUM" --repo "${{ github.repository }}" --remove-label "reporter-approved" 2>/dev/null || true
+            exit 0
+          fi
+
+          # Skip zero address (template default)
+          if [ "$REPORTER_WALLET" = "0x0000000000000000000000000000000000000000" ]; then
+            echo "⚠️ Reporter-Wallet is zero address (template default). Skipping."
+            gh issue comment "$ISSUE_NUM" --repo "${{ github.repository }}" \
+              --body "⚠️ **Reporter bounty unpaid** — \`Reporter-Wallet\` is the zero address (template default). Update it with the reporter's real wallet and re-label."
+            gh issue edit "$ISSUE_NUM" --repo "${{ github.repository }}" --remove-label "reporter-approved" 2>/dev/null || true
+            exit 0
+          fi
+
+          echo "  Reporter: $REPORTER_WALLET"
+
+          # Get bounty amount from labels (bounty:$X.XXX)
+          BOUNTY_AMOUNT=$(gh issue view "$ISSUE_NUM" --repo "${{ github.repository }}" \
+            --json labels --jq '.labels[].name' | \
+            grep -oE 'bounty:\$[0-9.]+' | \
+            sed 's/bounty:\$//' | head -1 || true)
+
+          if [ -z "$BOUNTY_AMOUNT" ]; then
+            # Default to acknowledged tier ($0.001)
+            BOUNTY_AMOUNT="0.001"
+            echo "  No bounty label — defaulting to $0.001 (acknowledged)"
+          fi
+
+          echo "  Amount: \$$BOUNTY_AMOUNT"
+
+          # Check BOUNTY_WALLET_KEY is set
+          if [ -z "$BOUNTY_WALLET_KEY" ]; then
+            echo "❌ BOUNTY_WALLET_KEY secret not set."
+            gh issue comment "$ISSUE_NUM" --repo "${{ github.repository }}" \
+              --body "❌ **Reporter bounty failed** — \`BOUNTY_WALLET_KEY\` repository secret not configured."
+            exit 1
+          fi
+
+          echo "  Paying..."
+          RESULT=$(npx tsx scripts/bounty-pay.ts "$REPORTER_WALLET" "$BOUNTY_AMOUNT" 2>&1) || {
+            echo "  ❌ Payment failed: $RESULT"
+            gh issue comment "$ISSUE_NUM" --repo "${{ github.repository }}" \
+              --body "❌ **Reporter bounty payment failed** for issue #$ISSUE_NUM. Error: \`$RESULT\`"
+            exit 1
+          }
+
+          TX_HASH=$(echo "$RESULT" | python3 -c "import sys,json; print(json.loads(sys.stdin.read()).get('txHash',''))" 2>/dev/null || true)
+
+          if [ -n "$TX_HASH" ]; then
+            echo "  ✅ Paid! TX: $TX_HASH"
+            gh issue comment "$ISSUE_NUM" --repo "${{ github.repository }}" \
+              --body "🎯 **Reporter bounty paid: \$$BOUNTY_AMOUNT** to \`$REPORTER_WALLET\`
+
+          TX: [\`${TX_HASH:0:16}...\`](https://brale.network/tx/radius/sbc/$TX_HASH)
+          Role: Reporter (filed the finding)
+          Paid by: @bounty wallet"
+          else
+            echo "  ⚠️ Payment returned no TX hash: $RESULT"
+            gh issue comment "$ISSUE_NUM" --repo "${{ github.repository }}" \
+              --body "⚠️ **Reporter bounty** — payment script returned no TX hash. Result: \`$RESULT\`"
+          fi
