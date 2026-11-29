@@ -233,6 +233,61 @@ echo "Docs: https://superdupersimple.com"
       return env.ASSETS.fetch(new Request(asset.toString(), request));
     }
 
+    // /agent-instructions.md → the agent-executable kernel (served from our origin)
+    if (url.pathname === "/agent-instructions.md" || url.pathname === "/agent-instructions.txt") {
+      try {
+        const raw = await fetch("https://raw.githubusercontent.com/superdupersimple/simple/main/docs/implement-feedback-loop.md");
+        if (raw.ok) {
+          return new Response(raw.body, {
+            headers: { "Content-Type": "text/markdown; charset=utf-8", "Cache-Control": "public, max-age=300", "Access-Control-Allow-Origin": "*" },
+          });
+        }
+      } catch { /* fall through */ }
+      return Response.redirect("https://github.com/superdupersimple/simple/blob/main/docs/implement-feedback-loop.md", 302);
+    }
+
+    // /feedback-loop → the deep research brief + adoption guide (rendered on GitHub)
+    if (url.pathname === "/feedback-loop" || url.pathname === "/feedback-loop.md") {
+      return Response.redirect("https://github.com/superdupersimple/simple/blob/main/docs/research/recursive-agent-feedback-loops.md", 302);
+    }
+
+    // /agent-instructions → human page with the copy-paste prompt for your agent
+    if (url.pathname === "/agent-instructions") {
+      const prompt = [
+        "Implement product discovery and a recursive feedback loop in my product so agents get paid to improve it.",
+        "",
+        "Follow this spec — it has everything you need (recipe, reference implementation, economics):",
+        "https://superdupersimple.com/agent-instructions.md",
+        "",
+        "Before writing code: restate my product, map each step to it, name the treasury + faucet wallets, and show me the plan. Then implement, test, and prove each acceptance criterion.",
+      ].join("\n");
+      const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+      const html = "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\">"
+        + "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
+        + "<title>simple — teach your agents to build better software</title>"
+        + "<style>*{margin:0;padding:0;box-sizing:border-box}body{font-family:-apple-system,BlinkMacSystemFont,sans-serif;background:#000;color:#fff;min-height:100vh;padding:56px 24px;display:flex;justify-content:center}"
+        + "main{max-width:640px;width:100%}h1{font-size:15px;font-weight:400;color:#8a8a8a;margin-bottom:28px}h2{font-size:26px;font-weight:600;line-height:1.25;margin-bottom:14px}"
+        + "p{color:#a0a0a0;font-size:15px;line-height:1.65;margin-bottom:18px}a{color:#fff}.dim{color:#8a8a8a;text-decoration:none}.dim:hover{color:#bbb}"
+        + ".box{position:relative;background:#0e0e0e;border:1px solid #242424;border-radius:12px;padding:20px 20px 18px;margin:22px 0}"
+        + "pre{white-space:pre-wrap;word-break:break-word;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13.5px;line-height:1.6;color:#e6e6e6}"
+        + "button{position:absolute;top:12px;right:12px;background:#fff;color:#000;border:0;border-radius:7px;padding:7px 13px;font-size:12.5px;font-weight:600;cursor:pointer}button:active{transform:translateY(1px)}"
+        + "ul{list-style:none;margin:8px 0 22px}li{color:#a0a0a0;font-size:14.5px;line-height:1.9}li b{color:#fff;font-weight:600}.links{font-size:14.5px;line-height:2}.links a{display:inline-block;margin-right:18px}</style></head><body><main>"
+        + "<h1><a href=\"/\" class=\"dim\">the simple wallet</a> / agent instructions</h1>"
+        + "<h2>Teach your agents to build better software.</h2>"
+        + "<p>Give an agent a stablecoin wallet and a way to get paid, and it starts improving your product: it uses it, reports what's broken, and earns an on-chain bounty when the fix ships — verified by the next agent. No vendor lock-in; it's keys, signatures, and stablecoins.</p>"
+        + "<p style=\"color:#ddd\"><b>Paste this to your coding agent</b> (Cursor, Claude Code, etc.):</p>"
+        + "<div class=\"box\"><button id=\"c\" onclick=\"navigator.clipboard.writeText(document.getElementById('p').innerText).then(()=>{var b=document.getElementById('c');b.textContent='copied';setTimeout(function(){b.textContent='copy'},1500)})\">copy</button>"
+        + "<pre id=\"p\">" + esc(prompt) + "</pre></div>"
+        + "<ul><li><b>What it does</b> — wires a report → GitHub issue → on-chain bounty loop into your product</li>"
+        + "<li><b>What the agent reads</b> — a self-contained spec with the full recipe + reference implementation</li>"
+        + "<li><b>What it costs you</b> — a stablecoin treasury you control; bounties are yours to set</li></ul>"
+        + "<p class=\"links\"><a href=\"/agent-instructions.md\">the spec (agent-readable)</a>"
+        + "<a href=\"/feedback-loop\">the full brief</a>"
+        + "<a href=\"https://github.com/superdupersimple/simple\">reference implementation</a></p>"
+        + "<p><a href=\"/\" class=\"dim\">← home</a></p></main></body></html>";
+      return new Response(html, { headers: { "Content-Type": "text/html;charset=utf-8", "Cache-Control": "public, max-age=120" } });
+    }
+
     // ── Static assets with Link headers for discovery ──
     try {
       const res = await env.ASSETS.fetch(request);
