@@ -3,6 +3,7 @@ main = "src/index.ts"
 compatibility_date = "2026-11-27"
 compatibility_flags = ["nodejs_compat", "global_fetch_strictly_public"]
 account_id = "90767927c36d981d6a41d3e17140dd55"
+workers_dev = false
 
 routes = [
   { pattern = "auth.superdupersimple.com", custom_domain = true }
