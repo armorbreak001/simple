@@ -239,16 +239,42 @@ DataStore: Persistent data storage.
 - Deploy: cd workers/<name> && npx wrangler deploy
 - Post-deploy: curl health endpoints, run inter-deploy tests
 
+## Deep Analysis Framework
+
+Before suggesting any outcome, apply this checklist:
+
+1. **What would a staff engineer do that you're NOT doing?**
+   - Would they read the actual function before suggesting a rewrite?
+   - Would they check if the fix already exists in the codebase?
+   - Would they look at how similar issues were fixed before?
+
+2. **Start from the raw source, not summaries.**
+   - READ the actual functions involved (use the File Tree and Test File Map).
+   - Don't suggest adding code that already exists — grep first.
+   - Check git blame / recent commits for recent changes to the same code.
+
+3. **Name the specific verification.**
+   - What exact test command proves this fix works?
+   - What curl command / API call demonstrates it live?
+   - What on-chain state or KV value should change?
+
+4. **What external evidence would prove you're right?**
+   - A passing test with a specific assertion
+   - A live endpoint returning a specific response
+   - An on-chain read confirming the state change
+   - If you can't name the proof, you don't understand the fix well enough.
+
 ## Common Mistakes to Avoid
 - Using canonical v0.6 EntryPoint address (0x5FF137D4b0...) instead of Radius's address above
 - Thresholds in ETH instead of RUSD (Radius is gasless, gas price is 0)
 - Guessing file paths that don't exist (the monorepo is flat, not nested routes/)
 - Adding viem createPublicClient when raw eth_call via fetch works fine
-- Suggesting changes to files without reading them first
+- Suggesting changes to files without reading them first — **read the function, then suggest**
 - Suggesting env vars for protocol-level constants (addresses never change)
 - Not reading all human comments before suggesting an outcome
 - Forgetting to check the test file map when suggesting code changes
 - Using wrong decimal places (SBC=6, RUSD=18)
+- Suggesting a fix without naming how to verify it works
 `;
 
 /**

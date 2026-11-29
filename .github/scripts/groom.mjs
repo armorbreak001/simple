@@ -98,7 +98,16 @@ ${feedbackContext ? `\n## Past Agent Feedback (LEARN FROM THESE — do not repea
 Source code for relevant files:
 ${Object.entries(fileContents).map(([p, c]) => `\n━━━ ${p} ━━━\n${c}`).join("\n")}
 
-Analyze the issue and suggest a concrete outcome. Be specific about root cause, which files change, and include pseudocode.
+Analyze the issue and suggest a concrete outcome.
+
+BEFORE writing your analysis, apply the Deep Analysis Framework:
+1. READ the actual functions in the source code above — do NOT suggest adding code that already exists
+2. If the fix touches a function, verify what that function CURRENTLY does before proposing changes
+3. Check if a similar issue was already fixed (see fix patterns and lessons above)
+4. Name the SPECIFIC test command or curl that would prove your fix works
+5. If you can't name the proof, you don't understand the fix well enough — say so
+
+Be specific about root cause, which files change, and include pseudocode.
 Use ONLY addresses and constants from the documentation above — NEVER use canonical/default addresses.
 Only reference files that exist in the file tree above.
 Respond with JSON only.`,
@@ -117,6 +126,7 @@ Return JSON:
   "affectedFiles": [{"path":"file.ts","change":"what changes"}],
   "pseudocode": "code sketch of the fix",
   "acceptanceCriteria": ["criterion 1", "criterion 2"],
+  "verification": "exact command(s) to prove the fix works — e.g. npx vitest run, curl endpoint, on-chain read",
   "risks": ["potential risk"],
   "confidence": "high|medium|low",
   "effort": "trivial|small|medium|large",
@@ -156,6 +166,11 @@ ${outcome.pseudocode}
 
 ### Acceptance Criteria
 ${outcome.acceptanceCriteria.map(c => `- [ ] ${c}`).join("\n")}
+
+### Verification
+\`\`\`bash
+${outcome.verification || "npx vitest run"}
+\`\`\`
 
 ### Risks
 ${outcome.risks.map(r => `- ⚠️ ${r}`).join("\n")}
