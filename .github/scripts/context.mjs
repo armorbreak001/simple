@@ -111,7 +111,7 @@ it's still dollars and names, but with optional technical details underneath.
 
 ## Testing Philosophy
 
-### Unit Tests (npx vitest run — 384+ tests)
+### Unit Tests (npx vitest run — 389 tests)
 - ALL external calls are mocked (fetch, KV, Durable Objects, RPC)
 - Tests run in <3 seconds, no network required
 - Each worker has co-located tests: workers/lighthouse/src/index.test.ts
@@ -232,7 +232,7 @@ DataStore: Persistent data storage.
 - ALL addresses lowercase before processing
 - Never hardcode secrets — use env vars or wrangler secrets
 - Denylist blocks sends to SBC contract, EntryPoint, factory, zero address
-- Tests: npx vitest run (384+ tests)
+- Tests: npx vitest run (389 tests)
 - Commits reference issues: fix: description (#N)
 - Workers are Cloudflare Workers using Hono
 - Each worker has its own wrangler.toml with [vars] and secrets

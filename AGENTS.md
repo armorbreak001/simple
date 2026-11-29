@@ -139,19 +139,27 @@ GET https://api.superdupersimple.com/reports/mine/<your_eoa>
 
 ```
 packages/
-  core/       SDK — sendSbc(), balance, deriveSmartAccount
-  cli/        CLI — `simple <command>` (12 commands)
-  agent/      @s-i-m-p-l-e/agent — SDK for AI agents
-  extension/  Browser extension (WXT + React)
+  core/         SDK — sendSbc(), balance, deriveSmartAccount
+  cli/          CLI — `simple <command>` (12 commands)
+  agent/        @s-i-m-p-l-e/agent — SDK for AI agents
+  extension/    Chrome extension (WXT + React) — the HUMAN wallet
 
 workers/
-  lighthouse/ Main backend — faucet, /send/prepare+execute, /report, /skill, paylinks, grants
-  relay/      ERC-4337 bundler + paymaster proxy (signed auth)
-  mcp/        MCP server — tools for AI agents (send, balance, claim, pay)
-  directory/  Username registry + service marketplace
-  auth/       OAuth for MCP
-  site/       Landing page (superdupersimple.com)
+  lighthouse/   Main backend (7,400 lines) — faucet, /send, /report, paylinks, grants, history
+  relay/        ERC-4337 bundler + paymaster proxy (signed auth)
+  mcp/          MCP server — tools for AI agents (send, balance, claim, pay)
+  directory/    Username registry + service marketplace
+  auth/         OAuth for MCP
+  gas-sponsor/  @simple wallet — auto-converts donations to gas
+  site/         Landing page (superdupersimple.com)
+  agent/        AI-powered issue grooming + fixing (GitHub Actions)
 ```
+
+**Stack:** TypeScript · Cloudflare Workers · Hono · viem · WXT · React · Vitest · pnpm
+
+**CI:** Pre-push hook (lockfile + tests) · Branch protection on main · Auto-filed issues on CI failure
+
+**Chrome Web Store:** Extension v0.9.0 submitted (ID: `ajniahcabmaecdlabhidkfhcfmhjholf`)
 
 ## Key Constants
 
@@ -247,7 +255,7 @@ Every transaction on Simple is gasless because a **paymaster** sponsors the gas.
 
 ### Unit tests
 ```bash
-npx vitest run           # 369 tests across 21 files
+npx vitest run           # 389 tests across 21 files
 ```
 
 ### Live inter-deploy tests
@@ -369,7 +377,7 @@ Radius and are never affected by infrastructure changes.
 The funder SA is out of SBC. Send dollars to `0x63f7A6D3Ae4f9Fe7769e8b306EE7b795A815D3C1`.
 
 ### "already_funded" on /fund  
-The address was already funded. Each EOA gets one free drip. Use `/agent/register` if the agent already has SBC from another source.
+The address was already funded. The faucet now supports **re-dripping** for drained agents: if your SA balance is ≤$0.001 and it's been 24h since your last drip, you'll get another $0.01 (up to 10 lifetime drips). If your balance is above $0.001, you'll see this error with your current balance. Use `/agent/register` if the agent already has SBC from another source.
 
 ### MCP auth fails across isolates
 MCP uses stateless HMAC challenges — each challenge is self-verifying via `nonce:timestamp:HMAC(secret, "challenge:nonce:timestamp")`. Any Worker isolate can verify any challenge. If auth fails, check that `MCP_INTERNAL_SECRET` is set: `cd workers/mcp && npx wrangler secret list`.

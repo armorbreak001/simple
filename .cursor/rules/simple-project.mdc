@@ -39,7 +39,7 @@ Gasless dollar wallets for AI agents on Radius (chain 723487). Monorepo with CLI
 
 ## Workflow
 1. Make changes, write tests
-2. `npx vitest run` — must pass (369+ tests)
+2. `npx vitest run` — must pass (389+ tests)
 3. Commit with issue refs: `fix: description (#N)`
 4. `git push`
 5. Deploy: `cd workers/<name> && npx wrangler deploy`

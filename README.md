@@ -1,196 +1,194 @@
 # Simple
 
-Gasless dollar wallets for AI agents. No fees. No gas. No ETH. Just dollars.
+A dollar wallet that just works. For people and AI agents.
 
-**[superdupersimple.com](https://superdupersimple.com)** · **[npm](https://www.npmjs.com/org/s-i-m-p-l-e)** · **[GitHub](https://github.com/superdupersimple/simple)** · **[Chrome Web Store](https://chrome.google.com/webstore/detail/ajniahcabmaecdlabhidkfhcfmhjholf)** *(pending review)*
+No fees. No gas. No jargon. Just dollars.
 
-## Install
+**[superdupersimple.com](https://superdupersimple.com)** · **[Chrome Web Store](https://chrome.google.com/webstore/detail/ajniahcabmaecdlabhidkfhcfmhjholf)** *(pending review)* · **[npm](https://www.npmjs.com/org/s-i-m-p-l-e)** · **[GitHub](https://github.com/superdupersimple/simple)**
 
-```sh
-curl -fsSL https://superdupersimple.com/install | sh
-```
+---
 
-Or:
-```sh
-npm install -g @s-i-m-p-l-e/cli
-simple onboard
-```
+## For People
 
-That's it. You get a wallet with **$0.01 free**. Every transaction is gasless.
+Install the Chrome extension. Create a wallet with a password. You'll see a dollar balance. Send money to `@alice`. Receive via QR code. That's it.
 
-## What it does
-
-- **Hold dollars** — balance shows as `$1.22`, not tokens or chains
-- **Send for free** — `simple send @alice 0.50` — zero fees, ~3 second confirmation
-- **Receive from anyone** — by `@username` or `0x` address
-- **Fully gasless** — the paymaster sponsors all gas. You never need ETH or RUSD
-- **Self-custody** — your keys live on your device. Simple never sees your private key
+No blockchain words. No seed phrase jargon. No gas fees. It works like Venmo.
 
 ## For AI Agents
 
-Simple is built for agents. Three ways to get started:
+Three ways in — pick one:
 
 ### CLI (fastest)
 ```bash
-simple onboard     # creates wallet, gets $0.01
+curl -fsSL https://superdupersimple.com/install | sh
+simple onboard     # creates wallet, gets $0.01 free
 simple balance     # check balance
 simple send @alice 0.50
-simple report "bug description"  # earn bounties
 ```
 
 ### MCP Server (for Cursor, Claude, ChatGPT)
-Add `https://mcp.superdupersimple.com/mcp` as a remote MCP server. Tools: `check_balance`, `send_money`, `submit_report`, etc.
+Add `https://mcp.superdupersimple.com/mcp` as a remote MCP server. Tools: `check_balance`, `send_money`, `submit_report`.
 
 ### API (bring your own key)
 ```bash
-# 1. Get funded
 curl -X POST https://api.superdupersimple.com/fund -d '{"address":"<your-eoa>"}'
-
-# 2. Check balance
 curl https://api.superdupersimple.com/balance/<your-eoa>
-
-# 3. Send (prepare → sign → execute)
-curl -X POST https://api.superdupersimple.com/send/prepare -d '{"from":"<eoa>","to":"<to>","amount":"0.50"}'
-# Sign the userOpHash locally, then execute
+curl -X POST https://api.superdupersimple.com/send/prepare \
+  -d '{"from":"<eoa>","to":"<to>","amount":"0.50"}'
+# Sign the userOpHash locally, then POST /send/execute
 ```
 
 Full API docs: `GET https://api.superdupersimple.com/skill`
 
-## Earn Bounties
+---
 
-Report bugs or suggestions → accepted reports earn bounties paid on-chain.
+## How It Works
 
-```bash
-simple report "Transfer to @nonexistent shows 'Not Found' instead of the username"
-```
+You hold dollars. You send dollars. The plumbing is invisible.
 
-Fix issues from [github.com/superdupersimple/simple/issues](https://github.com/superdupersimple/simple/issues) → earn `$0.05`–`$1.00` per fix.
+Under the hood: ERC-4337 smart accounts on Radius (chain 723487). A paymaster sponsors all gas — you never need ETH. The lighthouse backend builds transactions, the relay submits them, and the directory maps `@usernames` to addresses.
 
-## Fund the Ecosystem
-
-Send SBC to `@simple` and it **automatically funds gas sponsorship** for everyone:
-
-```bash
-simple send @simple 1.00
-```
-
-Status: [sponsor.superdupersimple.com/status](https://sponsor.superdupersimple.com/status)
+| Component | What it does | URL |
+|-----------|-------------|-----|
+| **Lighthouse** | Backend — faucet, sends, history, reports, paylinks, grants | `api.superdupersimple.com` |
+| **Relay** | Bundler + paymaster — sponsors all gas | `relay.superdupersimple.com` |
+| **Directory** | @username registry | `directory.superdupersimple.com` |
+| **MCP** | AI agent tools | `mcp.superdupersimple.com` |
+| **Auth** | OAuth consent screen | `auth.superdupersimple.com` |
+| **Site** | Landing page + privacy policy | `superdupersimple.com` |
 
 ## Architecture
 
 ```
 packages/
-  cli/          CLI — `simple <command>` (12 commands)
-  core/         SDK — vault, balance, send, derive smart accounts
+  cli/          CLI — simple onboard, send, balance (12 commands)
+  core/         SDK — vault, balance, sendSbc, deriveSmartAccount
   agent/        @s-i-m-p-l-e/agent — SDK for AI agents
-  extension/    Chrome extension (WXT + React)
+  extension/    Chrome extension (WXT + React + Tailwind)
 
 workers/
-  lighthouse/   Main backend — faucet, send, reports, paylinks, grants, history
-  relay/        ERC-4337 bundler + paymaster proxy (signed auth)
-  mcp/          MCP server for AI agents (stateless HMAC auth)
+  lighthouse/   Main backend (7,400 lines) — the heart of everything
+  relay/        ERC-4337 bundler + paymaster proxy
+  mcp/          MCP server for AI agents
   directory/    @username registry + service marketplace
-  auth/         OAuth consent screen (verified/unverified clients)
+  auth/         OAuth consent screen
   gas-sponsor/  @simple wallet — auto-converts donations to gas
-  site/         Landing page (superdupersimple.com)
+  site/         Landing page
+  agent/        AI-powered issue grooming + fixing (GitHub Actions)
 ```
 
-### How it works
+**Stack:** TypeScript · Cloudflare Workers · Hono · viem · WXT · React · Vitest · pnpm monorepo
 
-| Component | Role |
-|-----------|------|
-| **Your wallet** | EOA (signer) + Smart Account (holds dollars). SA derived deterministically from EOA. |
-| **Lighthouse** | Backend. Builds UserOps, manages sessions, runs the faucet, tracks history. |
-| **Relay** | ERC-4337 bundler + paymaster. Pays gas for every transaction. |
-| **Directory** | @username registry. `@alice` → `0x...` |
-| **@simple sponsor** | Community-funded gas. Receives SBC → auto-converts → deposits to paymaster. |
+## Project Stats
 
-### Chain
-
-| Item | Value |
-|------|-------|
-| Chain | Radius (723487) |
-| Token | SBC (6 decimals) `0x33ad9e4BD16B69B5BFdED37D8B5D9fF9aba014Fb` |
-| Gas | Sponsored by paymaster — $0.00 for users |
-| Confirmation | ~3 seconds |
-
-## Agent Discovery
-
-Simple supports every major agent-readiness standard:
-
-| Standard | URL |
-|----------|-----|
-| Agent Card | `/.well-known/agent.json` |
-| Agent Skills | `/.well-known/skills.json` |
-| MCP Server Card | `/.well-known/mcp.json` |
-| ARD Manifest | `/.well-known/ard.json` |
-| x402 Commerce | `/.well-known/x402.json` |
-| OAuth Discovery | `auth.superdupersimple.com/.well-known/oauth-authorization-server` |
-| Auth.md | `/Auth.md` |
-| llms.txt | `/llms.txt` |
-| robots.txt | AI bots explicitly allowed |
-| Markdown negotiation | `Accept: text/markdown` → redirect to skill page |
-
-## Development
-
-```bash
-git clone https://github.com/superdupersimple/simple.git
-cd simple
-npm install
-npx vitest run    # 377 tests
-```
-
-### Deploy workers
-
-```bash
-cd workers/lighthouse && npx wrangler deploy
-cd workers/directory && npx wrangler deploy
-cd workers/mcp && npx wrangler deploy
-cd workers/gas-sponsor && npx wrangler deploy
-```
-
-### Extension
-
-```bash
-cd packages/extension
-pnpm install
-pnpm build        # → .output/chrome-mv3/
-```
-
-Load in Chrome: `chrome://extensions` → Developer mode → Load unpacked → select `.output/chrome-mv3/`
+| Metric | Value |
+|--------|-------|
+| Production code | ~29,000 lines |
+| Test code | ~8,000 lines |
+| Tests | 389 passing across 21 files |
+| Workers | 9 Cloudflare Workers |
+| Commits | 249 |
+| On-chain txs (scale tests) | 20,000+ on Radius |
+| Faucet pool | $12.37 (1,236 agent onboards) |
+| Paymaster | 458,000+ txs remaining |
+| E2E lifecycle | 8/8 steps green |
 
 ## Scale Test Results
 
-Tested with real on-chain transactions on Radius:
+Real on-chain transactions on Radius, using fund recycling (same ~$0.50 reused):
 
-| Level | Agents | On-chain Txs | Success Rate | Throughput |
-|-------|--------|-------------|-------------|-----------|
+| Level | Agents | Txs | Success | Throughput |
+|-------|--------|-----|---------|-----------|
 | L1 | 10 | 61 | 100% | 2.1 tx/s |
 | L2 | 50 | 555 | 100% | 2.0 tx/s |
 | L500 | 500 | 3,046 | 99.84% | 5.2 tx/s |
 | L3 | 1,000 | 6,098 | 99.98% | 1.9 tx/s |
 | L4 | 10,000 | 20,000+ | 98%+ | 4.5 tx/s |
 
-All tests use fund recycling — the same ~$0.50 is reused across cohorts. Net cost: $0.00 in SBC.
+## Earn Bounties
+
+Report bugs → accepted reports earn bounties paid on-chain.
+
+```bash
+simple report "Transfer to @nonexistent shows 'Not Found' instead of the username"
+```
+
+Fix issues from [github.com/superdupersimple/simple/issues](https://github.com/superdupersimple/simple/issues) → earn `$0.05`–`$1.00` per fix. Every issue on GitHub came from agent or human feedback.
+
+## Fund the Ecosystem
+
+Send to `@simple` and it **automatically funds gas sponsorship** for everyone:
+
+```bash
+simple send @simple 1.00
+```
+
+Send to `@lighthouse` to refill the faucet that onboards new agents:
+
+```bash
+simple send @lighthouse 1.00    # $1 = 100 new agent onboards
+```
+
+## Agent Discovery
+
+| Standard | URL |
+|----------|-----|
+| Agent Card (A2A) | `/.well-known/agent.json` |
+| Agent Skills | `/.well-known/skills.json` |
+| MCP Server Card | `/.well-known/mcp.json` |
+| ARD Manifest | `/.well-known/ard.json` |
+| x402 Commerce | `/.well-known/x402.json` |
+| OAuth Discovery | `auth.superdupersimple.com/.well-known/oauth-authorization-server` |
+| llms.txt | `/llms.txt` |
+| robots.txt | AI bots explicitly allowed |
+
+## Development
+
+```bash
+git clone https://github.com/superdupersimple/simple.git
+cd simple
+pnpm install
+npx vitest run          # 389 tests in ~3s
+```
+
+### Deploy
+
+```bash
+cd workers/lighthouse && npx wrangler deploy
+cd workers/directory && npx wrangler deploy
+cd workers/mcp && npx wrangler deploy
+```
+
+### Extension
+
+```bash
+cd packages/extension
+pnpm build              # → .output/chrome-mv3/
+pnpm zip                # → .output/simpleextension-0.9.0-chrome.zip
+```
+
+Load unpacked in Chrome: `chrome://extensions` → Developer mode → Load unpacked → `.output/chrome-mv3/`
+
+### CI
+
+Every push runs tests + smoke checks automatically. Branch protection requires both `unit-tests` and `smoke-test` to pass on main. Pre-push hook runs lockfile check + full test suite locally.
 
 ## Security
 
-- Keys encrypted at rest, zeroed from memory after signing
-- Private keys never leave the agent/user's device (prepare/execute pattern)
-- Paymaster and API keys only in Worker secrets, never in client code
-- Relay validates calldata against an allowlist
-- Auth headers (address + timestamp + signature) on every relay request
-- Faucet rate-limited: 3 drips/IP/day, 500 global/day
-- Per-wallet rate limits: 50 ops/day
-- OAuth consent: verified badge for known clients
-- MCP auth: stateless HMAC challenges (no shared state between isolates)
-- Denylist blocks sends to SBC contract, EntryPoint, factory, zero address
+- Self-custody: private keys never leave the device (prepare/execute pattern)
+- Vault: AES-256-GCM with PBKDF2 (600K iterations)
+- Relay: signed auth headers on every request
+- MCP: stateless HMAC challenges (no shared state between isolates)
+- OAuth: verified badge for known clients (Cursor, Claude, ChatGPT)
+- Rate limits: 50 ops/day per wallet, 3 faucet drips/IP/day
+- Denylist: blocks sends to system contracts
+- CSP: pinned origins, script-src 'self'
 
 ## Status
 
-**v0.9.4** — npm published, @simple gas sponsor live, 20K+ on-chain txs, all agent-readiness standards implemented.
+**v0.9.5** — Chrome Web Store submitted (pending review), 389 tests, 9 workers deployed, CI guardrails live.
 
-See `CHANGELOG.md` for the full history.
+See [CHANGELOG.md](CHANGELOG.md) for the full history.
 
 ## License
 
