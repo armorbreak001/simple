@@ -1,25 +1,36 @@
 /**
- * Simple Agent Worker — AI-powered development workflow
+ * Simple Agent Worker — Two-tier AI development workflow
  *
- * Implements the agentic SDLC pattern (mfrancza/agentic-development-workflow)
- * adapted for Cloudflare Workers with Anthropic Claude.
+ * Based on mfrancza/agentic-development-workflow, adapted for
+ * Cloudflare Workers with Anthropic Claude.
  *
- * Pipeline: feedback → analyze → triage → groom → implement → review
+ * Key design: fast model (Haiku) triages everything. Only escalates
+ * to the deep model (Sonnet/Opus) when the fast model says "I need
+ * a smarter model to suggest an outcome here."
  *
- * Triggers:
- *   1. GitHub webhook (issue/PR events, label changes)
- *   2. Cron (every 5 min — process unhandled reports)
- *   3. Manual: POST /run { action, target }
+ * Pipeline:
+ *   feedback → [Haiku: triage] → file issue (or skip)
+ *                                     ↓ (if complex)
+ *                              [Sonnet: suggest outcome]
+ *
+ *   issue labeled agent:groom → [Haiku: scan files] → [Sonnet: deep review]
+ *                                                          ↓
+ *                                                   post suggested outcome
+ *
+ *   PR labeled agent:review → [Haiku: quick scan] → approve (or escalate)
+ *                                                       ↓ (if concerns)
+ *                                               [Sonnet: deep review]
+ *
+ * Human gates: merge requires human approval. Agent suggests, human decides.
  */
 
 import { Hono } from "hono";
-import { claude } from "./claude.js";
-import { github } from "./github.js";
 import { analyze } from "./actions/analyze.js";
 import { groom } from "./actions/groom.js";
 import { implement } from "./actions/implement.js";
 import { review } from "./actions/review.js";
 import { fixChecks } from "./actions/fix-checks.js";
+import { github } from "./github.js";
 
 export type Env = {
   ANTHROPIC_API_KEY: string;
@@ -37,14 +48,25 @@ const app = new Hono<{ Bindings: Env }>();
 app.get("/", (c) =>
   c.json({
     name: "simple-agent",
-    description: "AI-powered development workflow for Simple Wallet",
-    pipeline: ["analyze", "groom", "implement", "review", "fix-checks"],
-    triggers: ["github-webhook", "cron", "manual"],
+    version: "0.2.0",
+    description: "Two-tier AI development workflow for Simple Wallet",
+    design: {
+      fast: "claude-haiku-4 — triage, classification, quick scan",
+      deep: "claude-sonnet-4 — outcome suggestion, deep review, fix design",
+      principle: "Fast model gates the deep model. Most noise never reaches Sonnet.",
+    },
+    pipeline: {
+      analyze: "Feedback → Haiku triages → file issue (escalate to Sonnet for outcome)",
+      groom: "Issue → Haiku scans files → Sonnet suggests concrete outcome",
+      implement: "Issue → Sonnet generates fix → branch + PR",
+      review: "PR → Haiku quick scan → approve (escalate to Sonnet if concerns)",
+      "fix-checks": "CI failure → Sonnet diagnoses + fixes",
+    },
+    triggers: ["github-webhook", "cron-5min", "POST /run"],
     labels: {
-      "agent:groom": "Classify issue, add acceptance criteria, suggest fix approach",
+      "agent:groom": "Deep review: suggest outcome, approach, pseudocode",
       "agent:developer": "Create branch, implement fix, open PR",
-      "agent:review": "Review PR changes, post review",
-      "agent:fix-checks": "Diagnose CI failure, commit fixes",
+      "agent:review": "Review PR (fast scan, escalate if needed)",
     },
   }),
 );
@@ -58,7 +80,6 @@ app.post("/webhook", async (c) => {
   const signature = c.req.header("X-Hub-Signature-256") ?? "";
   const event = c.req.header("X-GitHub-Event") ?? "";
 
-  // Verify HMAC signature
   if (c.env.WEBHOOK_SECRET) {
     const valid = await verifyWebhook(body, signature, c.env.WEBHOOK_SECRET);
     if (!valid) return c.json({ error: "invalid signature" }, 401);
@@ -94,7 +115,7 @@ app.post("/run", async (c) => {
   }
 });
 
-// ── Webhook handler ──
+// ── Webhook dispatch ──
 
 async function handleWebhook(event: string, payload: any, env: Env): Promise<any> {
   const gh = github(env);
@@ -105,30 +126,22 @@ async function handleWebhook(event: string, payload: any, env: Env): Promise<any
     const issue = payload.issue?.number;
     if (!label || !issue) return { skipped: "no label or issue" };
 
-    if (label === "agent:groom") {
-      return groom(issue, env);
-    }
-    if (label === "agent:developer") {
-      return implement(issue, env);
-    }
+    if (label === "agent:groom") return groom(issue, env);
+    if (label === "agent:developer") return implement(issue, env);
   }
 
   // PR labeled → dispatch review
   if (event === "pull_request" && payload.action === "labeled") {
     const label = payload.label?.name;
     const pr = payload.pull_request?.number;
-    if (label === "agent:review" && pr) {
-      return review(pr, env);
-    }
+    if (label === "agent:review" && pr) return review(pr, env);
   }
 
-  // Check run completed (failed) → fix-checks
+  // Check run failed → fix agent PRs
   if (event === "check_run" && payload.action === "completed") {
-    const conclusion = payload.check_run?.conclusion;
-    if (conclusion === "failure") {
+    if (payload.check_run?.conclusion === "failure") {
       const prs = payload.check_run?.pull_requests ?? [];
       for (const pr of prs) {
-        // Only fix agent-authored PRs
         const prData = await gh.getPR(pr.number);
         if (prData.head?.ref?.startsWith("agent/")) {
           return fixChecks(pr.number, env);
@@ -137,21 +150,20 @@ async function handleWebhook(event: string, payload: any, env: Env): Promise<any
     }
   }
 
-  // PR review submitted → respond if changes requested on agent PR
+  // PR review with changes requested → re-invoke on agent PRs
   if (event === "pull_request_review" && payload.action === "submitted") {
     const state = payload.review?.state;
     const pr = payload.pull_request?.number;
     const branch = payload.pull_request?.head?.ref;
     if (state === "changes_requested" && branch?.startsWith("agent/") && pr) {
-      // Re-invoke implement with review feedback
       return implement(pr, env);
     }
   }
 
-  return { skipped: `unhandled event: ${event}/${payload.action}` };
+  return { skipped: `unhandled: ${event}/${payload.action}` };
 }
 
-// ── Webhook HMAC verification ──
+// ── HMAC verification ──
 
 async function verifyWebhook(body: string, signature: string, secret: string): Promise<boolean> {
   if (!signature.startsWith("sha256=")) return false;
@@ -178,7 +190,7 @@ export default {
   async scheduled(_event: ScheduledEvent, env: Env, ctx: ExecutionContext) {
     ctx.waitUntil(
       analyze(env).then((result) => {
-        console.log(`[agent] cron analyze: ${JSON.stringify(result)}`);
+        console.log(`[agent] cron: ${JSON.stringify(result)}`);
       }),
     );
   },

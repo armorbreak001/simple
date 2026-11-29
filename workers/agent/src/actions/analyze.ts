@@ -1,129 +1,268 @@
 /**
- * ANALYZE — Process unhandled feedback reports from the lighthouse.
+ * ANALYZE — Two-tier review process for feedback reports.
  *
- * Cron-triggered every 5 minutes:
- * 1. Fetch recent reports from lighthouse
- * 2. Claude classifies each: severity, category, duplicate check
- * 3. If warranted: file a GitHub issue
- * 4. If trivial/duplicate: skip and log
+ * Tier 1 (Haiku — fast, cheap):
+ *   - Is this noise or signal?
+ *   - Is it a duplicate of an existing issue?
+ *   - What category and severity?
+ *   - Does it need deeper analysis?
+ *
+ * Tier 2 (Sonnet/Opus — only when escalated):
+ *   - What is the root cause?
+ *   - What is the suggested outcome? (concrete fix, with files and approach)
+ *   - What are the acceptance criteria?
+ *   - What's the confidence level?
+ *
+ * The fast model decides whether escalation is worth the cost.
+ * Most noise/duplicates never reach the deep model.
  */
 
 import type { Env } from "../index.js";
 import { claude } from "../claude.js";
 import { github } from "../github.js";
 
+/** Tier 1 output — fast classification */
+interface Triage {
+  signal: boolean;
+  severity: "critical" | "high" | "medium" | "low" | "noise";
+  category: "bug" | "enhancement" | "security" | "dx" | "docs" | "noise";
+  title: string;
+  isDuplicate: boolean;
+  duplicateOf?: number;
+  needsDeepReview: boolean;
+  escalationReason?: string;
+  quickSummary: string;
+}
+
+/** Tier 2 output — deep outcome suggestion */
+interface Outcome {
+  rootCause: string;
+  suggestedFix: {
+    approach: string;
+    affectedFiles: string[];
+    pseudocode?: string;
+    testStrategy: string;
+  };
+  acceptanceCriteria: string[];
+  risks: string[];
+  confidence: "high" | "medium" | "low";
+  estimatedEffort: "trivial" | "small" | "medium" | "large";
+  alternativeApproaches?: string[];
+}
+
 interface AnalyzeResult {
   action: string;
   processed: number;
   filed: number;
   skipped: number;
-  issues: Array<{ number: number; title: string }>;
+  escalated: number;
+  issues: Array<{ number: number; title: string; escalated: boolean; models: string[] }>;
 }
 
 export async function analyze(env: Env): Promise<AnalyzeResult> {
   const ai = claude(env);
   const gh = github(env);
-  const result: AnalyzeResult = { action: "analyze", processed: 0, filed: 0, skipped: 0, issues: [] };
+  const result: AnalyzeResult = {
+    action: "analyze",
+    processed: 0,
+    filed: 0,
+    skipped: 0,
+    escalated: 0,
+    issues: [],
+  };
 
-  try {
-    // Fetch recent reports from lighthouse (admin-signed endpoint)
-    // For now, we'll scan open issues to avoid needing admin signing
-    // TODO: Use signed /reports endpoint when agent has admin key
-    const existingIssues = await gh.listIssues("labels=bug,enhancement,feedback&per_page=50");
-    const existingTitles = new Set(existingIssues.map((i: any) => i.title.toLowerCase()));
+  // Load existing issues for duplicate detection
+  const existingIssues = await gh.listIssues("per_page=100");
+  const issueIndex = existingIssues.map((i: any) => ({
+    number: i.number,
+    title: i.title,
+    labels: i.labels?.map((l: any) => l.name),
+    body: i.body?.slice(0, 300),
+  }));
 
-    // Fetch unprocessed reports from lighthouse
-    const reportsResp = await fetch(`${env.LIGHTHOUSE_URL}/reports/pending`, {
-      headers: { "X-Agent-Name": env.AGENT_NAME },
-    }).catch(() => null);
+  // Fetch unprocessed reports from lighthouse
+  const reportsResp = await fetch(`${env.LIGHTHOUSE_URL}/reports/pending`, {
+    headers: { "X-Agent-Name": env.AGENT_NAME },
+  }).catch(() => null);
 
-    if (!reportsResp?.ok) {
-      // No pending reports endpoint yet — try cron-based approach
-      // Check if there are reports we haven't seen by checking a known KV marker
-      return { ...result, action: "analyze:no_pending_endpoint" };
-    }
+  if (!reportsResp?.ok) {
+    return { ...result, action: "analyze:no_pending_endpoint" };
+  }
 
-    const reports = (await reportsResp.json()) as any[];
-    if (!reports?.length) return { ...result, action: "analyze:empty" };
+  const reports = (await reportsResp.json()) as any[];
+  if (!reports?.length) return { ...result, action: "analyze:empty" };
 
-    for (const report of reports.slice(0, 10)) {
-      result.processed++;
+  const TRIAGE_SYSTEM = `You are a fast triage agent for Simple Wallet — gasless dollar wallets for AI agents on Radius.
 
-      // Ask Claude to classify the report
-      const classification = await ai.askJson<{
-        severity: "critical" | "high" | "medium" | "low" | "noise";
-        category: "bug" | "enhancement" | "security" | "documentation" | "noise";
-        title: string;
-        isDuplicate: boolean;
-        duplicateOf?: string;
-        body: string;
-        labels: string[];
-        shouldFile: boolean;
-        reason: string;
-      }>(
-        `You are a triage agent for the Simple Wallet project — gasless dollar wallets for AI agents on Radius (chain 723487).
+Your job: quickly classify feedback. Be ruthless about filtering noise.
+Most reports are low-value. Only escalate reports that describe a real, reproducible problem
+or a concrete improvement that needs deeper analysis to design a solution.
 
-Your job is to classify feedback reports and decide whether to file a GitHub issue.
+Existing open issues (check for duplicates by meaning, not exact title):
+${issueIndex.map((i: any) => `#${i.number}: ${i.title} [${i.labels?.join(",")}]`).join("\n")}
 
-Existing open issues (check for duplicates):
-${existingIssues.map((i: any) => `- #${i.number}: ${i.title}`).join("\n")}
+Respond with JSON only.`;
 
-Respond with JSON only. No markdown, no explanation.`,
-        `Classify this feedback report:
+  const OUTCOME_SYSTEM = `You are a senior engineer analyzing a bug or feature request for Simple Wallet.
+
+Simple Wallet is a gasless dollar wallet for AI agents on Radius (chain 723487).
+Monorepo: packages/cli, packages/agent, packages/core, packages/extension,
+workers/ (lighthouse, relay, mcp, directory, auth, gas-sponsor, site, agent).
+
+Your job: suggest a **concrete outcome**. Not just "fix the bug" — tell us:
+- What is the root cause?
+- Which files need to change and how?
+- What does the fix look like (pseudocode or approach)?
+- How do we test it?
+- What could go wrong?
+
+Be specific. A human will review your suggestion before anyone implements it.
+Respond with JSON only.`;
+
+  for (const report of reports.slice(0, 10)) {
+    result.processed++;
+
+    // ── Tier 1: Fast triage ──
+    const { triage, outcome, escalated, models } = await ai.tiered<Triage, Outcome>({
+      triageSystem: TRIAGE_SYSTEM,
+      triagePrompt: `Classify this feedback report:
 
 Agent: ${report.agent}
 Type: ${report.type}
 Message: ${report.message}
 Timestamp: ${report.timestamp}
+${report.context ? `Context: ${JSON.stringify(report.context).slice(0, 500)}` : ""}
 
 Return JSON:
 {
+  "signal": true/false (is this worth tracking at all?),
   "severity": "critical|high|medium|low|noise",
-  "category": "bug|enhancement|security|documentation|noise",
+  "category": "bug|enhancement|security|dx|docs|noise",
   "title": "concise issue title",
-  "isDuplicate": boolean,
-  "duplicateOf": "existing issue title if duplicate",
-  "body": "structured issue body with reproduction steps, expected behavior, actual behavior",
-  "labels": ["bug", "enhancement", etc.],
-  "shouldFile": boolean,
-  "reason": "why file or skip"
+  "isDuplicate": true/false,
+  "duplicateOf": issue_number_or_null,
+  "needsDeepReview": true/false (does this need a more capable model to suggest a fix?),
+  "escalationReason": "why escalate (if needsDeepReview is true)",
+  "quickSummary": "one sentence summary"
 }`,
-      );
+      shouldEscalate: (t) => t.signal && !t.isDuplicate && t.needsDeepReview,
 
-      if (!classification.shouldFile || classification.severity === "noise") {
-        result.skipped++;
-        continue;
+      // ── Tier 2: Deep outcome suggestion (only if escalated) ──
+      outcomeSystem: OUTCOME_SYSTEM,
+      outcomePrompt: (t) => `A feedback report has been triaged. Suggest a concrete outcome.
+
+Triage summary:
+- Title: ${t.title}
+- Severity: ${t.severity}
+- Category: ${t.category}
+- Summary: ${t.quickSummary}
+
+Original report:
+Agent: ${report.agent}
+Type: ${report.type}
+Message: ${report.message}
+${report.context ? `Context: ${JSON.stringify(report.context).slice(0, 1000)}` : ""}
+
+Return JSON:
+{
+  "rootCause": "what is likely causing this",
+  "suggestedFix": {
+    "approach": "step-by-step fix approach",
+    "affectedFiles": ["path/to/file.ts"],
+    "pseudocode": "optional pseudocode for the fix",
+    "testStrategy": "how to verify the fix"
+  },
+  "acceptanceCriteria": ["criterion 1", "criterion 2"],
+  "risks": ["potential risk or side effect"],
+  "confidence": "high|medium|low",
+  "estimatedEffort": "trivial|small|medium|large",
+  "alternativeApproaches": ["alternative approach if any"]
+}`,
+      outcomeMaxTokens: 4096,
+    });
+
+    // Skip noise and duplicates
+    if (!triage.signal || triage.isDuplicate) {
+      if (triage.isDuplicate && triage.duplicateOf) {
+        // Comment on the existing issue to note the duplicate signal
+        await gh.commentOnIssue(
+          triage.duplicateOf,
+          `📡 Additional feedback received: "${report.message?.slice(0, 200)}" (agent: \`${report.agent?.slice(0, 10)}...\`)`,
+        ).catch(() => null);
       }
-
-      // Check for duplicate by title similarity
-      if (existingTitles.has(classification.title.toLowerCase())) {
-        result.skipped++;
-        continue;
-      }
-
-      // File the issue
-      const body = `${classification.body}
-
----
-*Filed automatically by simple-agent from feedback report.*
-*Agent: \`${report.agent?.slice(0, 10)}...\`*
-*Severity: ${classification.severity}*
-*Category: ${classification.category}*
-*Reason: ${classification.reason}*`;
-
-      const issue = await gh.createIssue(classification.title, body, classification.labels);
-      result.filed++;
-      result.issues.push({ number: issue.number, title: classification.title });
-      existingTitles.add(classification.title.toLowerCase());
-
-      // Auto-label for grooming if it's a bug with enough detail
-      if (classification.severity === "critical" || classification.severity === "high") {
-        await gh.addLabels(issue.number, ["agent:groom"]);
-      }
+      result.skipped++;
+      continue;
     }
-  } catch (e: any) {
-    return { ...result, action: `analyze:error`, error: e.message } as any;
+
+    if (escalated) result.escalated++;
+
+    // ── File the issue ──
+    const issueBody = buildIssueBody(report, triage, outcome ?? null, models);
+    const labels = [triage.category === "noise" ? "feedback" : triage.category];
+
+    const issue = await gh.createIssue(triage.title, issueBody, labels);
+    result.filed++;
+    result.issues.push({ number: issue.number, title: triage.title, escalated, models });
   }
 
   return result;
+}
+
+/** Build structured issue body with triage and (optionally) deep outcome */
+function buildIssueBody(
+  report: any,
+  triage: Triage,
+  outcome: Outcome | null,
+  models: string[],
+): string {
+  let body = `## Report
+
+**Agent:** \`${report.agent}\`
+**Type:** ${report.type}
+**Severity:** ${triage.severity}
+**Message:** ${report.message}
+
+## Triage
+
+${triage.quickSummary}`;
+
+  if (outcome) {
+    body += `
+
+## Suggested Outcome
+
+**Root Cause:** ${outcome.rootCause}
+
+### Fix Approach
+${outcome.suggestedFix.approach}
+
+**Affected Files:**
+${outcome.suggestedFix.affectedFiles.map((f) => `- \`${f}\``).join("\n")}
+
+${outcome.suggestedFix.pseudocode ? `**Pseudocode:**\n\`\`\`\n${outcome.suggestedFix.pseudocode}\n\`\`\`` : ""}
+
+**Test Strategy:** ${outcome.suggestedFix.testStrategy}
+
+### Acceptance Criteria
+${outcome.acceptanceCriteria.map((c) => `- [ ] ${c}`).join("\n")}
+
+### Risks
+${outcome.risks.map((r) => `- ⚠️ ${r}`).join("\n")}
+
+**Confidence:** ${outcome.confidence} · **Effort:** ${outcome.estimatedEffort}
+
+${outcome.alternativeApproaches?.length ? `### Alternatives\n${outcome.alternativeApproaches.map((a) => `- ${a}`).join("\n")}` : ""}`;
+  } else {
+    body += `
+
+> ℹ️ Fast triage only — not escalated to deep review.
+> Apply \`agent:groom\` to request a detailed outcome suggestion.`;
+  }
+
+  body += `
+
+---
+*Analyzed by simple-agent · models: ${models.join(" → ")}*`;
+
+  return body;
 }
