@@ -15,6 +15,27 @@ async function main() {
   const batches = Math.ceil(total / BATCH);
 
   console.log(`Funding ${total} agents in ${batches} batches of ${BATCH}`);
+
+  // Pre-register all agents so batch-fund routes to their SAs (#17 follow-up)
+  // Without this, /send/batch/prepare sends to EOAs (agents aren't "known Simple users")
+  console.log("Pre-registering agents (marks funded: key in KV)...");
+  const REG_WAVE = 50;
+  let regCount = 0;
+  for (let r = 0; r < total; r += REG_WAVE) {
+    const wave = agents.slice(r, r + REG_WAVE);
+    await Promise.all(wave.map(async (a: any) => {
+      try {
+        await fetch(`${LIGHTHOUSE}/agent/register`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ address: a.eoa }),
+        });
+        regCount++;
+      } catch { /* best-effort */ }
+    }));
+  }
+  console.log(`  Registered ${regCount}/${total}`);
+
   let funded = 0, failed = 0;
   const t0 = Date.now();
 
@@ -55,8 +76,31 @@ async function main() {
         failed += batch.length;
       }
     } catch (e: any) {
-      console.log(`  ${batchNum}/${batches}: ERROR - ${e.message?.slice(0, 80)}`);
-      failed += batch.length;
+      // Retry once after 2s cooldown (#16 — CF throttling under sustained load)
+      console.log(`  ${batchNum}/${batches}: ERROR - retrying in 2s...`);
+      await new Promise(r => setTimeout(r, 2000));
+      try {
+        const prepRes2 = await fetch(`${LIGHTHOUSE}/send/batch/prepare`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            from: parent.eoa,
+            recipients: batch.map((a: any) => ({ to: a.eoa, amount: "0.001" })),
+          }),
+        });
+        const prep2 = (await prepRes2.json()) as any;
+        if (prep2.ok && prep2.userOpHash) {
+          const sig2 = await parentAccount.signMessage({ message: { raw: prep2.userOpHash as `0x${string}` } });
+          const execRes2 = await fetch(`${LIGHTHOUSE}/send/execute`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ sessionId: prep2.sessionId, signature: sig2 }),
+          });
+          const exec2 = (await execRes2.json()) as any;
+          if (exec2.ok) { for (const a of batch) a.funded = true; funded += batch.length; console.log(`  ${batchNum}/${batches}: ✅ retry OK`); continue; }
+        }
+        failed += batch.length;
+      } catch { failed += batch.length; }
     }
   }
 

@@ -21,7 +21,7 @@ async function main() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           agent: agent.eoa,
-          type: "test_result",
+          type: "test",
           message: `Swarm agent ${agent.index}: automated endpoint testing. All probes executed. Timestamp: ${new Date().toISOString()}`,
         }),
       });
