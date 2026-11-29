@@ -1475,7 +1475,9 @@ app.post("/send/batch/prepare", async (c) => {
       expires_in: 120,
     });
   } catch (e) {
-    return c.json({ ok: false, reason: "batch_prepare_failed", error: (e as Error).message }, 500);
+    const msg = (e as Error).message;
+    const status = msg.includes("limit exceeded") ? 503 : 500;
+    return c.json({ ok: false, reason: msg.includes("limit exceeded") ? "storage_limit" : "batch_prepare_failed", error: msg }, status);
   }
 });
 
@@ -3207,15 +3209,23 @@ app.post("/report", async (c) => {
   };
 
   // Store in KV — no TTL, feedback persists indefinitely (#8)
-  await c.env.REPORTS.put(`report:${id}`, JSON.stringify(report));
+  try {
+    await c.env.REPORTS.put(`report:${id}`, JSON.stringify(report));
 
-  // Also add to a time-sorted index (for GET /reports)
-  const indexKey = `idx:${report.type}:${report.ts}:${id}`;
-  await c.env.REPORTS.put(indexKey, id);
+    // Also add to a time-sorted index (for GET /reports)
+    const indexKey = `idx:${report.type}:${report.ts}:${id}`;
+    await c.env.REPORTS.put(indexKey, id);
 
-  // Per-agent index (for GET /reports/mine — avoids full scan)
-  const agentIdx = `agent-idx:${report.agent.toLowerCase()}:${report.ts}:${id}`;
-  await c.env.REPORTS.put(agentIdx, id);
+    // Per-agent index (for GET /reports/mine — avoids full scan)
+    const agentIdx = `agent-idx:${report.agent.toLowerCase()}:${report.ts}:${id}`;
+    await c.env.REPORTS.put(agentIdx, id);
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    if (msg.includes("limit exceeded")) {
+      return c.json({ ok: false, reason: "storage_limit", message: "Report storage temporarily unavailable. Try again later." }, 503);
+    }
+    return c.json({ ok: false, reason: "storage_error", message: "Failed to store report." }, 500);
+  }
 
   return c.json({
     ok: true,
