@@ -94,7 +94,7 @@ async function main() {
   console.log(`  → Enables ~${newOps} more UserOps`);
   console.log(`  → Gas cost: ~${formatEther(gasCost)} RUSD`);
 
-  // Send depositTo transaction
+  // Send depositTo transaction (Radius requires legacy tx — no EIP-1559)
   console.log(`\nSending depositTo(${PAYMASTER})...`);
   const hash = await walletClient.writeContract({
     address: ENTRYPOINT,
@@ -103,6 +103,8 @@ async function main() {
     args: [PAYMASTER],
     value: depositAmount,
     gas: estimatedGas,
+    gasPrice,
+    type: "legacy" as any,
   });
   console.log(`  TX: ${hash}`);
 
