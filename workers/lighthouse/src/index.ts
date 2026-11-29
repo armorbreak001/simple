@@ -466,6 +466,109 @@ app.get("/health", async (c) => {
   }
 });
 
+// ── Funder consolidation — sweep funder EOA→SA automatically ──
+// Uses LIGHTHOUSE_KEY to sign both the EIP-3009 auth and the UserOp.
+// Runs in the background on /health or can be triggered directly.
+app.post("/funder/consolidate", async (c) => {
+  try {
+    const { encodeFunctionData, createPublicClient, http, concat } = await import("viem");
+    const { privateKeyToAccount } = await import("viem/accounts");
+    const { toSimpleSmartAccount } = await import("permissionless/accounts");
+    const { createBundlerClient, createPaymasterClient } = await import("viem/account-abstraction");
+
+    const owner = privateKeyToAccount(getPrivateKey(c.env));
+    const funderEoa = owner.address;
+    const funderSA = await getFunderSA(c.env);
+
+    // Check funder EOA balance
+    const eoaBalance = await getSbcBalance(funderEoa, c.env.RADIUS_RPC);
+    if (eoaBalance === 0n) {
+      return c.json({ ok: false, reason: "nothing_to_consolidate", eoaBalance: "0" });
+    }
+
+    // Build EIP-3009 TransferWithAuthorization
+    const SBC = SBC_ADDRESS;
+    const nonce = `0x${Array.from(crypto.getRandomValues(new Uint8Array(32)))
+      .map((b) => b.toString(16).padStart(2, "0")).join("")}` as Hex;
+    const validAfter = 0;
+    const validBefore = Math.floor(Date.now() / 1000) + 3600;
+
+    // Sign EIP-712 with the funder's key
+    const authSig = await owner.signTypedData({
+      domain: { name: "Stable Coin", version: "1", chainId: 723487, verifyingContract: SBC },
+      types: {
+        TransferWithAuthorization: [
+          { name: "from", type: "address" }, { name: "to", type: "address" },
+          { name: "value", type: "uint256" }, { name: "validAfter", type: "uint256" },
+          { name: "validBefore", type: "uint256" }, { name: "nonce", type: "bytes32" },
+        ],
+      },
+      primaryType: "TransferWithAuthorization",
+      message: { from: funderEoa, to: funderSA, value: eoaBalance, validAfter, validBefore, nonce },
+    });
+
+    // Parse sig into v, r, s
+    const r = `0x${authSig.slice(2, 66)}` as Hex;
+    const s = `0x${authSig.slice(66, 130)}` as Hex;
+    const v = parseInt(authSig.slice(130, 132), 16);
+
+    // Build transferWithAuthorization calldata
+    const transferCalldata = encodeFunctionData({
+      abi: [{ name: "transferWithAuthorization", type: "function", inputs: [
+        { name: "from", type: "address" }, { name: "to", type: "address" },
+        { name: "value", type: "uint256" }, { name: "validAfter", type: "uint256" },
+        { name: "validBefore", type: "uint256" }, { name: "nonce", type: "bytes32" },
+        { name: "v", type: "uint8" }, { name: "r", type: "bytes32" }, { name: "s", type: "bytes32" },
+      ], outputs: [] }],
+      functionName: "transferWithAuthorization",
+      args: [funderEoa, funderSA, eoaBalance, BigInt(validAfter), BigInt(validBefore), nonce, v, r, s],
+    });
+
+    // Submit via bundler (same pattern as sendDrip)
+    const signedFetch = createSignedRelayFetch(c.env.RELAY_URL, getPrivateKey(c.env), funderSA, c.env.RELAY_SERVICE);
+    const client = createPublicClient({ chain: radius, transport: http(c.env.RADIUS_RPC) });
+
+    const account = await toSimpleSmartAccount({
+      client, owner,
+      entryPoint: { address: ENTRY_POINT, version: "0.7" },
+      factoryAddress: FACTORY, address: funderSA,
+    });
+
+    const gasPrice = await client.getGasPrice();
+    const relayTransport = http(c.env.RELAY_URL, { fetchFn: signedFetch });
+    const paymaster = createPaymasterClient({ transport: relayTransport });
+    const bundler = createBundlerClient({
+      account, client, transport: relayTransport, paymaster,
+      userOperation: { estimateFeesPerGas: async () => ({ maxFeePerGas: gasPrice, maxPriorityFeePerGas: gasPrice }) },
+    });
+
+    const userOpHash = await bundler.sendUserOperation({
+      calls: [{ to: SBC_ADDRESS, data: transferCalldata, value: 0n }],
+      preVerificationGas: 25_000n, verificationGasLimit: 240_000n,
+      callGasLimit: 200_000n, paymasterVerificationGasLimit: 60_000n, paymasterPostOpGasLimit: 30_000n,
+    });
+
+    // Poll for receipt
+    type Rcpt = { success: boolean; receipt: { transactionHash: Hex } };
+    for (let i = 0; i < 30; i++) {
+      const receipt = (await bundler.request({ method: "eth_getUserOperationReceipt", params: [userOpHash] } as never).catch(() => null)) as Rcpt | null;
+      if (receipt?.success) {
+        return c.json({
+          ok: true, txHash: receipt.receipt.transactionHash,
+          consolidated: `$${(Number(eoaBalance) / 1e6).toFixed(4)}`,
+          hint: "Funder EOA balance swept to SA.",
+        });
+      }
+      if (receipt && !receipt.success) throw new Error("Consolidation UserOp reverted");
+      await new Promise(r => setTimeout(r, 1000));
+    }
+
+    return c.json({ ok: true, submitted: true, userOpHash, hint: "Submitted but not confirmed yet." });
+  } catch (e) {
+    return c.json({ ok: false, reason: "consolidation_error", error: (e as Error).message }, 500);
+  }
+});
+
 // ── Fund ──
 // When `sponsor` is provided, funds come from that sponsor's escrow budget.
 // Without `sponsor`, funds come from the lighthouse general pool (legacy behavior).
