@@ -41,21 +41,21 @@ jobs:
       - name: Smoke test — health endpoints
         run: |
           echo "=== Lighthouse ==="
-          curl -sf https://simple-lighthouse.brale-net.workers.dev/health | jq .
+          curl -sf https://api.superdupersimple.com/health | jq .
           echo ""
           echo "=== MCP ==="
-          curl -sf https://simple-mcp.brale-net.workers.dev/ | jq .
+          curl -sf https://mcp.superdupersimple.com/ | jq .
           echo ""
           echo "=== Directory ==="
-          curl -sf https://simple-directory.brale-net.workers.dev/.well-known/directory.json | jq .
+          curl -sf https://directory.superdupersimple.com/peers | jq .
           echo ""
           echo "=== Relay ==="
-          curl -sf https://simple-relay.brale-net.workers.dev/health/paymaster | jq .
+          curl -sf https://relay.superdupersimple.com/health | jq .
 
       - name: Smoke test — OpenAPI spec loads
         run: |
-          curl -sf https://simple-lighthouse.brale-net.workers.dev/openapi.json | jq '.info.title'
+          curl -sf https://api.superdupersimple.com/openapi.json | jq '.info.title'
 
       - name: Smoke test — skill page loads
         run: |
-          curl -sf https://simple-lighthouse.brale-net.workers.dev/skill | head -5
+          curl -sf https://api.superdupersimple.com/skill | head -5

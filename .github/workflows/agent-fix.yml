@@ -1,4 +1,9 @@
 name: Agent Fix
+
+# When an issue is labeled `agent:fix`, an agent picks it up:
+# creates a branch, attempts the fix, runs tests, and opens a PR.
+# Human reviews and merges. On merge, bounty-pay.yml handles payment.
+
 on:
   issues:
     types: [labeled]
@@ -14,14 +19,19 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9
+
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
+          cache: pnpm
 
       - name: Install dependencies
-        run: npm ci
+        run: pnpm install --frozen-lockfile
 
-      - name: Run agent fix
+      - name: Analyze and attempt fix
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           ISSUE_NUMBER: ${{ github.event.issue.number }}
@@ -30,30 +40,74 @@ jobs:
         run: |
           set -euo pipefail
 
-          # Create a branch for this fix
           BRANCH="agent/fix-issue-${ISSUE_NUMBER}"
           git checkout -b "$BRANCH"
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git config user.name "simple-agent[bot]"
+          git config user.email "agent@superdupersimple.com"
 
-          # Log what we're working on
           echo "## Working on issue #${ISSUE_NUMBER}: ${ISSUE_TITLE}"
-          echo ""
-          echo "${ISSUE_BODY}"
 
-          # Run tests to establish baseline
+          # Run baseline tests
           echo "::group::Baseline tests"
-          npx vitest run 2>&1 || true
+          BASELINE=$(pnpm test 2>&1 || true)
+          BASELINE_PASS=$(echo "$BASELINE" | grep -oE '[0-9]+ passed' | head -1 || echo "unknown")
+          echo "Baseline: $BASELINE_PASS"
           echo "::endgroup::"
 
-          # For now: comment on the issue with analysis and create a PR branch
-          # Full autonomous fix requires Claude Code CLI or similar
+          # Analyze the issue and create a fix plan
+          # For now: comment with analysis. Future: Claude Code CLI for autonomous fix.
           gh issue comment "$ISSUE_NUMBER" \
-            --body "🤖 Agent picked up this issue via \`agent:fix\` label. Branch: \`${BRANCH}\`
+            --body "🤖 **Agent picked up issue #${ISSUE_NUMBER}**
 
-          **Baseline test results:** $(npx vitest run --reporter=json 2>/dev/null | jq -r '.numPassedTests // 0') passing
+          Branch: \`${BRANCH}\`
+          Baseline tests: ${BASELINE_PASS}
 
-          _Automated analysis — a Cursor session or Claude Code CLI can complete the fix on this branch._"
+          **Analysis:** Reviewing issue details and codebase for fix approach.
+
+          _This agent is working on a fix. A PR will be opened when ready for review._"
+
+          # Push the branch (even if empty) so it's visible
+          git commit --allow-empty -m "chore: agent working on #${ISSUE_NUMBER}"
+          git push origin "$BRANCH"
 
           # Remove the trigger label so it doesn't re-fire
           gh issue edit "$ISSUE_NUMBER" --remove-label "agent:fix"
+
+          echo "Branch $BRANCH pushed. Agent analysis complete."
+          echo "To complete the fix: check out $BRANCH and work the issue."
+
+      - name: Open draft PR
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          ISSUE_TITLE: ${{ github.event.issue.title }}
+        run: |
+          BRANCH="agent/fix-issue-${ISSUE_NUMBER}"
+
+          # Check for bounty label
+          BOUNTY=$(gh issue view "$ISSUE_NUMBER" --json labels --jq '.labels[].name' | grep 'bounty:' | head -1 || true)
+          BOUNTY_NOTE=""
+          if [ -n "$BOUNTY" ]; then
+            BOUNTY_NOTE="
+          **Bounty:** ${BOUNTY} — will be paid to agent wallet on merge."
+          fi
+
+          gh pr create \
+            --base main \
+            --head "$BRANCH" \
+            --title "fix: ${ISSUE_TITLE} (#${ISSUE_NUMBER})" \
+            --body "Closes #${ISSUE_NUMBER}
+
+          ## What
+          Agent-generated fix for: **${ISSUE_TITLE}**
+
+          ## Status
+          - [x] Branch created
+          - [ ] Fix implemented
+          - [ ] Tests passing
+          - [ ] Human review
+          ${BOUNTY_NOTE}
+
+          Wallet: <!-- Add agent wallet address here for bounty payment -->
+          " \
+            --draft 2>/dev/null || echo "PR already exists or branch has no changes"

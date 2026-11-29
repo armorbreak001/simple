@@ -1232,6 +1232,253 @@ app.post("/send/prepare", async (c) => {
   }
 });
 
+// ── Batch send — ONE executeBatch UserOp for up to 20 recipients (#11) ──
+// This uses 1 relay rate-limit hit instead of N, enabling swarm funding at scale.
+app.post("/send/batch/prepare", async (c) => {
+  const body = await c.req.json<{
+    from: string;
+    recipients: { to: string; amount: string }[];
+  }>().catch(() => null);
+
+  if (!body?.from || !/^0x[0-9a-fA-F]{40}$/.test(body.from)) {
+    return c.json({
+      ok: false,
+      reason: "missing_from",
+      hint: 'POST {"from":"0x<your_eoa>","recipients":[{"to":"0x...","amount":"0.001"}]}',
+    }, 400);
+  }
+  if (!body.recipients || !Array.isArray(body.recipients) || body.recipients.length === 0) {
+    return c.json({ ok: false, reason: "missing_recipients" }, 400);
+  }
+  if (body.recipients.length > 20) {
+    return c.json({ ok: false, reason: "max_20_recipients", hint: "Split into batches of 20" }, 400);
+  }
+
+  body.from = body.from.toLowerCase();
+
+  // Validate all recipients
+  const resolvedRecipients: { to: Hex; rawAmount: bigint; dollars: number }[] = [];
+  let totalNeeded = 0n;
+
+  for (const r of body.recipients) {
+    const toCheck = validateRecipient(r.to);
+    if (!toCheck.ok) {
+      return c.json({ ok: false, reason: toCheck.reason, address: r.to, hint: toCheck.hint }, 400);
+    }
+    const dollars = parseFloat(r.amount);
+    if (isNaN(dollars) || dollars <= 0 || dollars > 100) {
+      return c.json({ ok: false, reason: "invalid_amount", address: r.to }, 400);
+    }
+    const rawAmount = BigInt(Math.round(dollars * 1e6));
+    totalNeeded += rawAmount;
+    resolvedRecipients.push({ to: toCheck.address as Hex, rawAmount, dollars });
+  }
+
+  try {
+    const { encodeFunctionData, encodeAbiParameters, createPublicClient, http, toHex, concat } = await import("viem");
+    const { getUserOperationHash } = await import("viem/account-abstraction");
+
+    const senderEoa = body.from as Hex;
+    const senderSA = await deriveRecipientSA(senderEoa, c.env);
+    const publicClient = createPublicClient({ transport: http(c.env.RADIUS_RPC) });
+
+    // Check balance
+    const onChainBalance = await getSbcBalance(senderSA, c.env.RADIUS_RPC);
+    const paylinkHolds = await getPaylinkHolds(c.env, senderEoa);
+    const balance = onChainBalance > paylinkHolds ? onChainBalance - paylinkHolds : 0n;
+    if (balance < totalNeeded) {
+      return c.json({
+        ok: false,
+        reason: "insufficient_balance",
+        balance: `$${(Number(balance) / 1e6).toFixed(4)}`,
+        requested: `$${(Number(totalNeeded) / 1e6).toFixed(6)}`,
+        recipients: resolvedRecipients.length,
+      }, 400);
+    }
+
+    // Rate-limit relay usage per address
+    const relayCheck = await checkRelayRateLimit(c.env, senderEoa);
+    if (!relayCheck.allowed) {
+      return c.json({ ok: false, reason: relayCheck.reason ?? "relay_rate_limited" }, 429);
+    }
+
+    // Resolve each recipient to their SA (or EOA depending on routing)
+    const SBC = "0x33ad9e4BD16B69B5BFdED37D8B5D9fF9aba014Fb" as Hex;
+    const transferCalls: { dest: Hex; data: Hex; amount: bigint }[] = [];
+
+    for (const r of resolvedRecipients) {
+      // Recipient routing — same logic as /send/prepare
+      const recipientCode = await publicClient.getCode({ address: r.to });
+      const recipientHasCode = recipientCode !== undefined && recipientCode !== "0x";
+      let isKnownSimpleUser = !!(await c.env.FUNDED.get(`funded:${r.to.toLowerCase()}`));
+      if (!isKnownSimpleUser && !recipientHasCode) {
+        const recipientSA = await deriveRecipientSA(r.to, c.env);
+        const recipientSaBalance = await getSbcBalance(recipientSA, c.env.RADIUS_RPC);
+        if (recipientSaBalance > 0n) {
+          isKnownSimpleUser = true;
+          c.executionCtx.waitUntil(c.env.FUNDED.put(`funded:${r.to.toLowerCase()}`, new Date().toISOString()));
+        }
+      }
+      const finalTo = (recipientHasCode || !isKnownSimpleUser)
+        ? r.to
+        : await deriveRecipientSA(r.to, c.env);
+
+      const calldata = encodeFunctionData({
+        abi: [{ name: "transfer", type: "function", inputs: [{ name: "to", type: "address" }, { name: "amount", type: "uint256" }], outputs: [{ name: "", type: "bool" }] }],
+        functionName: "transfer",
+        args: [finalTo, r.rawAmount],
+      });
+      transferCalls.push({ dest: SBC, data: calldata, amount: r.rawAmount });
+    }
+
+    // Build executeBatch calldata: executeBatch(address[], uint256[], bytes[])
+    const batchCalldata = encodeFunctionData({
+      abi: [{
+        name: "executeBatch",
+        type: "function",
+        inputs: [
+          { name: "dest", type: "address[]" },
+          { name: "value", type: "uint256[]" },
+          { name: "func", type: "bytes[]" },
+        ],
+        outputs: [],
+      }],
+      functionName: "executeBatch",
+      args: [
+        transferCalls.map(c => c.dest),
+        transferCalls.map(() => 0n),
+        transferCalls.map(c => c.data),
+      ],
+    });
+
+    // Get nonce from EntryPoint
+    const nonce = await publicClient.readContract({
+      address: ENTRY_POINT,
+      abi: [{ name: "getNonce", type: "function", inputs: [{ name: "sender", type: "address" }, { name: "key", type: "uint192" }], outputs: [{ name: "", type: "uint256" }], stateMutability: "view" }],
+      functionName: "getNonce",
+      args: [senderSA, 0n],
+    });
+
+    // Check if account is deployed
+    const code = await publicClient.getCode({ address: senderSA });
+    const isDeployed = code !== undefined && code !== "0x";
+    let initCode = "0x" as Hex;
+    if (!isDeployed) {
+      const factoryCalldata = encodeFunctionData({
+        abi: [{ name: "createAccount", type: "function", inputs: [{ name: "owner", type: "address" }, { name: "salt", type: "uint256" }], outputs: [{ name: "", type: "address" }] }],
+        functionName: "createAccount",
+        args: [senderEoa, 0n],
+      });
+      initCode = concat([FACTORY as Hex, factoryCalldata]);
+    }
+
+    // Get paymaster
+    const funderSA = await getFunderSA(c.env);
+    const signedFetch = createSignedRelayFetch(c.env.RELAY_URL, getPrivateKey(c.env), funderSA, c.env.RELAY_SERVICE);
+    const gasPrice = await publicClient.getGasPrice();
+
+    // Gas ceilings scaled for batch size
+    const count = transferCalls.length;
+    const userOp = {
+      sender: senderSA,
+      nonce,
+      callData: batchCalldata,
+      callGasLimit: BigInt(120_000 + 110_000 * count),
+      verificationGasLimit: 240_000n,
+      preVerificationGas: BigInt(25_000 + 5_000 * count),
+      maxFeePerGas: gasPrice,
+      maxPriorityFeePerGas: gasPrice,
+      signature: "0x" as Hex,
+      ...(initCode !== "0x" ? { factory: FACTORY as Hex, factoryData: `0x${initCode.slice(42)}` as Hex } : {}),
+    };
+
+    // Get paymaster sponsorship
+    const paymasterResp = await signedFetch(c.env.RELAY_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "pm_getPaymasterData",
+        params: [{
+          sender: userOp.sender,
+          nonce: toHex(userOp.nonce),
+          callData: userOp.callData,
+          callGasLimit: toHex(userOp.callGasLimit),
+          verificationGasLimit: toHex(userOp.verificationGasLimit),
+          preVerificationGas: toHex(userOp.preVerificationGas),
+          maxFeePerGas: toHex(userOp.maxFeePerGas),
+          maxPriorityFeePerGas: toHex(userOp.maxPriorityFeePerGas),
+          signature: userOp.signature,
+          ...(userOp.factory ? { factory: userOp.factory, factoryData: userOp.factoryData } : {}),
+        }, ENTRY_POINT, toHex(723487), {}],
+      }),
+    });
+    const paymasterData = await paymasterResp.json() as { result?: { paymaster: Hex; paymasterData: Hex; paymasterVerificationGasLimit: Hex; paymasterPostOpGasLimit: Hex } };
+
+    if (!paymasterData.result) {
+      if (isPaymasterRateLimit(paymasterData)) {
+        return c.json({ ok: false, reason: "paymaster_rate_limited", hint: "Retry in 30-60s." }, 429);
+      }
+      return c.json({ ok: false, reason: "paymaster_error", detail: paymasterData }, 502);
+    }
+
+    const fullUserOp = {
+      ...userOp,
+      paymaster: paymasterData.result.paymaster,
+      paymasterData: paymasterData.result.paymasterData,
+      paymasterVerificationGasLimit: BigInt(paymasterData.result.paymasterVerificationGasLimit),
+      paymasterPostOpGasLimit: BigInt(paymasterData.result.paymasterPostOpGasLimit),
+    };
+
+    const userOpHash = getUserOperationHash({
+      userOperation: fullUserOp,
+      entryPointAddress: ENTRY_POINT,
+      entryPointVersion: "0.7",
+      chainId: 723487,
+    });
+
+    // Store session — reuses the same /send/execute endpoint
+    const sessionId = crypto.randomUUID();
+    const serialized = JSON.stringify(fullUserOp, (_key, value) =>
+      typeof value === "bigint" ? `0xn${value.toString(16)}` : value
+    );
+    const sessionEnvelope = JSON.stringify({
+      userOp: serialized,
+      amount: totalNeeded.toString(),
+      agentEoa: senderEoa.toLowerCase(),
+      selfTransfer: false,
+      batch: true,
+      recipientCount: resolvedRecipients.length,
+    });
+    await c.env.FUNDED.put(`send-session:${sessionId}`, sessionEnvelope, { expirationTtl: 120 });
+
+    const userOpForResponse: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(fullUserOp)) {
+      userOpForResponse[k] = typeof v === "bigint" ? toHex(v) : v;
+    }
+
+    return c.json({
+      ok: true,
+      sessionId,
+      userOpHash,
+      batch: {
+        recipients: resolvedRecipients.length,
+        totalAmount: `$${(Number(totalNeeded) / 1e6).toFixed(6)}`,
+        note: "One UserOp for all recipients. Sign the userOpHash and POST to /send/execute.",
+      },
+      userOp: userOpForResponse,
+      sign_instructions: {
+        hash: userOpHash,
+        example: "Sign with EIP-191 personal_sign, then POST to /send/execute with {sessionId, signature}.",
+      },
+      expires_in: 120,
+    });
+  } catch (e) {
+    return c.json({ ok: false, reason: "batch_prepare_failed", error: (e as Error).message }, 500);
+  }
+});
+
 app.post("/send/execute", async (c) => {
   const body = await c.req.json<{
     sessionId: string;
@@ -5190,6 +5437,14 @@ app.get("/openapi.json", (c) => {
           summary: "Build a UserOp for the agent to sign",
           requestBody: { content: { "application/json": { schema: { type: "object", properties: { from: { type: "string" }, to: { type: "string" }, amount: { type: "string" }, toEoa: { type: "boolean" } }, required: ["from", "to", "amount"] } } } },
           responses: { "200": { description: "UserOp prepared" }, "400": { description: "Bad request or exceeds grant" } },
+        },
+      },
+      "/send/batch/prepare": {
+        post: {
+          summary: "Build ONE executeBatch UserOp for up to 20 recipients (#11)",
+          description: "Uses 1 relay rate-limit hit instead of N. Ideal for swarm funding.",
+          requestBody: { content: { "application/json": { schema: { type: "object", properties: { from: { type: "string" }, recipients: { type: "array", items: { type: "object", properties: { to: { type: "string" }, amount: { type: "string" } } } } }, required: ["from", "recipients"] } } } },
+          responses: { "200": { description: "Batch UserOp prepared" }, "400": { description: "Bad request" }, "429": { description: "Rate limited" } },
         },
       },
       "/send/execute": {

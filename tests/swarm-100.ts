@@ -124,48 +124,53 @@ async function faucetSeed() {
     `${seeded} seeded via faucet, ${rateLimited} rate-limited (expected), ${failed} failed`);
 }
 
-// ── Phase 3: Parent funds children via prepare/execute ──
+// ── Phase 3: Parent funds children via batch prepare/execute (#11) ──
+// Uses /send/batch/prepare — ONE executeBatch UserOp for up to 20 recipients.
+// This uses 1 relay rate-limit hit per batch instead of 1 per child.
 async function fundFromParent() {
   const t0 = Date.now();
   const parent = loadParent();
   const parentAccount = privateKeyToAccount(parent.privateKey);
 
-  log(`Phase 3: Parent ${parent.eoa.slice(0, 12)}... funding ${AGENT_COUNT} children at $${AMOUNT_PER_CHILD} each...`);
+  log(`Phase 3: Parent ${parent.eoa.slice(0, 12)}... batch-funding ${AGENT_COUNT} children at $${AMOUNT_PER_CHILD} each...`);
 
   let funded = 0;
   let failed = 0;
   let rateLimited = 0;
+  const BATCH_SIZE = 20; // max recipients per batch UserOp
 
-  // Fund sequentially — each prepare/execute is a separate UserOp
-  for (let i = 0; i < agents.length; i++) {
-    const agent = agents[i];
+  for (let batchStart = 0; batchStart < agents.length; batchStart += BATCH_SIZE) {
+    const batch = agents.slice(batchStart, batchStart + BATCH_SIZE);
+    const batchNum = Math.floor(batchStart / BATCH_SIZE) + 1;
 
     try {
-      // Step 1: Prepare
-      const prepRes = await fetch(`${LIGHTHOUSE}/send/prepare`, {
+      // Step 1: Batch prepare
+      const prepRes = await fetch(`${LIGHTHOUSE}/send/batch/prepare`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           from: parent.eoa,
-          to: agent.eoa,
-          amount: AMOUNT_PER_CHILD,
+          recipients: batch.map(a => ({ to: a.eoa, amount: AMOUNT_PER_CHILD })),
         }),
       });
       const prep = await prepRes.json() as {
         ok: boolean; sessionId?: string; userOpHash?: string; reason?: string;
+        batch?: { recipients: number; totalAmount: string };
       };
 
       if (!prep.ok || !prep.userOpHash) {
-        if (prep.reason?.includes("rate") || prepRes.status === 429) { rateLimited++; }
-        else { failed++; }
-        if (i < 3 || prep.reason === "insufficient_balance") {
-          log(`  agent-${i}: prepare failed — ${prep.reason}`);
+        if (prep.reason?.includes("rate") || prepRes.status === 429) {
+          rateLimited += batch.length;
+          log(`  batch ${batchNum}: rate-limited — ${prep.reason}`);
+        } else {
+          failed += batch.length;
+          log(`  batch ${batchNum}: prepare failed — ${prep.reason}`);
         }
         if (prep.reason === "insufficient_balance") break;
         continue;
       }
 
-      // Step 2: Sign and execute
+      // Step 2: Sign and execute (same /send/execute endpoint)
       const signature = await parentAccount.signMessage({
         message: { raw: prep.userOpHash as `0x${string}` },
       });
@@ -178,29 +183,27 @@ async function fundFromParent() {
       const exec = await execRes.json() as { ok: boolean; txHash?: string; reason?: string };
 
       if (exec.ok) {
-        agent.funded = true;
-        funded++;
+        for (const a of batch) a.funded = true;
+        funded += batch.length;
+        log(`  batch ${batchNum}: ✅ ${batch.length} funded in 1 UserOp`);
       } else {
-        if (exec.reason?.includes("rate") || exec.reason?.includes("relay_rate")) { rateLimited++; }
-        else { failed++; }
-        if (i < 3) log(`  agent-${i}: execute failed — ${exec.reason}`);
+        if (exec.reason?.includes("rate")) { rateLimited += batch.length; }
+        else { failed += batch.length; }
+        log(`  batch ${batchNum}: execute failed — ${exec.reason}`);
       }
     } catch (e) {
-      failed++;
-    }
-
-    // Progress
-    if ((i + 1) % 10 === 0 || i === agents.length - 1) {
-      log(`  ... ${funded} funded, ${failed} failed (${i + 1}/${agents.length})`);
+      failed += batch.length;
+      log(`  batch ${batchNum}: error — ${(e as Error).message}`);
     }
   }
 
-  // Pass if: 50%+ funded, OR agents were faucet-seeded, OR all failures are rate limits (not real errors)
+  // Pass if: 50%+ funded, OR agents were faucet-seeded, OR all failures are rate limits
   const alreadySeeded = agents.filter(a => a.funded).length;
   const allRateLimited = failed === 0 && rateLimited > 0 && funded === 0;
   const fundOk = funded >= agents.length * 0.5 || alreadySeeded >= agents.length * 0.5 || allRateLimited;
-  const detail = `${funded}/${agents.length} funded ($${(funded * parseFloat(AMOUNT_PER_CHILD)).toFixed(3)} spent)`;
-  const suffix = funded === 0 && allRateLimited ? ` — relay rate-limited (${rateLimited}), not a code failure`
+  const batches = Math.ceil(agents.length / BATCH_SIZE);
+  const detail = `${funded}/${agents.length} funded in ${batches} batch(es) ($${(funded * parseFloat(AMOUNT_PER_CHILD)).toFixed(3)} spent)`;
+  const suffix = funded === 0 && allRateLimited ? ` — relay rate-limited, not a code failure`
     : funded === 0 && alreadySeeded > 0 ? ` — ${alreadySeeded} already seeded via faucet`
     : "";
   phase("Fund", fundOk, Date.now() - t0, detail + suffix);
