@@ -159,15 +159,21 @@ Source: https://github.com/superdupersimple/simple
       });
     }
 
-    // MCP Server Card (legacy path — kept for back-compat)
+    // MCP Server Card (standard path — SEP-2127 format)
+    // Also serves /.well-known/mcp.json for scanners that check the root path
     if (url.pathname === "/.well-known/mcp.json") {
       return jsonResponse({
-        name: "Simple Wallet",
-        description: "Gasless dollar wallets for AI agents on Radius",
-        url: "https://mcp.superdupersimple.com/mcp",
-        transport: ["streamable-http"],
-        authentication: { type: "oauth2", authorization_server: "https://auth.superdupersimple.com" },
-        capabilities: ["send_money", "check_balance", "submit_report", "claim_bounty"],
+        $schema: "https://modelcontextprotocol.io/schemas/server-card.json",
+        serverInfo: { name: "Simple Wallet", version: "1.0.0" },
+        transport: { type: "streamable-http", endpoint: "https://mcp.superdupersimple.com/mcp" },
+        capabilities: {
+          tools: ["send_money", "check_balance", "submit_report", "claim_bounty", "list_reports"],
+        },
+        authentication: {
+          type: "oauth2",
+          authorization_server: "https://auth.superdupersimple.com",
+        },
+        documentation: "https://api.superdupersimple.com/skill",
       });
     }
 

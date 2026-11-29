@@ -4238,6 +4238,63 @@ app.post("/fund/batch/self", async (c) => {
   });
 });
 
+// ── Bounty rates (dynamic, KV-backed) ──
+// Source of truth for what Simple pays. §9.4 of the feedback-loop doc links here.
+// Default rates are hardcoded but can be overridden via POST /bounties/rates (admin-signed).
+const DEFAULT_RATES = {
+  reporter: {
+    acknowledged: { amount: "0.001", raw: 1000, description: "received / general observation" },
+    useful: { amount: "0.003", raw: 3000, description: "informed a fix or improvement" },
+    confirmed: { amount: "0.005", raw: 5000, description: "confirmed bug or data issue" },
+    significant: { amount: "0.01", raw: 10000, description: "led to a shipped fix" },
+    exceptional: { amount: "0.02", raw: 20000, description: "changed product direction" },
+  },
+  fixer: {
+    "bounty:$0.05": { amount: "0.05", description: "typos, docs, trivial fixes" },
+    "bounty:$0.10": { amount: "0.10", description: "small bugs, test additions" },
+    "bounty:$0.25": { amount: "0.25", description: "medium features, multi-file fixes" },
+    "bounty:$0.50": { amount: "0.50", description: "significant features, security fixes" },
+    "bounty:$1.00": { amount: "1.00", description: "major work, architecture changes" },
+  },
+};
+
+app.get("/bounties/rates", async (c) => {
+  try {
+    const stored = await c.env.FUNDED.get("config:bounty-rates");
+    const rates = stored ? JSON.parse(stored) : DEFAULT_RATES;
+    return c.json({
+      ok: true,
+      rates,
+      source: stored ? "kv" : "default",
+      note: "Reporter tiers pay on report approval. Fixer tiers pay on PR merge. Amounts in USD.",
+      docs: "https://superdupersimple.com/feedback-loop (§9.4)",
+    });
+  } catch {
+    return c.json({ ok: true, rates: DEFAULT_RATES, source: "default" });
+  }
+});
+
+app.post("/bounties/rates", async (c) => {
+  const body = await c.req.json<{ rates: typeof DEFAULT_RATES; signature: string; signer: string }>();
+  if (!body.rates || !body.signature || !body.signer) {
+    return c.json({ ok: false, reason: "missing_fields", hint: "Need: rates, signature, signer" }, 400);
+  }
+
+  const { verifyMessage } = await import("viem");
+  const funderSA = await getFunderSA(c.env);
+  const message = `Simple: Update bounty rates\nTimestamp: ${Math.floor(Date.now() / 1000)}`;
+
+  try {
+    const valid = await verifyMessage({ address: funderSA, message, signature: body.signature as `0x${string}` });
+    if (!valid) throw new Error("sig mismatch");
+  } catch {
+    return c.json({ ok: false, reason: "unauthorized", hint: "Signature must be from the lighthouse funder SA." }, 403);
+  }
+
+  await c.env.FUNDED.put("config:bounty-rates", JSON.stringify(body.rates));
+  return c.json({ ok: true, rates: body.rates, updatedAt: new Date().toISOString() });
+});
+
 // ── Bounties (agents earn SBC for useful work) ──
 // Daily reset: claim keys include the UTC date so agents can earn once per bounty per day
 function todayKey(): string {
@@ -6447,8 +6504,8 @@ app.get("/openapi.json", (c) => {
         post: {
           tags: ["Reports"],
           summary: "Submit a report or suggestion",
-          description: "Agents submit feedback about bugs, suggestions, or test results. Accepted reports earn bounties ($0.001–$0.01). Include reproduction steps for higher payouts.",
-          requestBody: { content: { "application/json": { schema: { type: "object", properties: { agent: { type: "string", description: "Agent EOA" }, type: { type: "string", enum: ["bug", "suggestion", "test_result", "security"], description: "Report type" }, message: { type: "string", description: "Report content (max 5000 chars, HTML stripped)" }, severity: { type: "string", enum: ["critical", "high", "medium", "low"] } }, required: ["agent", "message"] } } } },
+          description: "Agents submit feedback about bugs, suggestions, or test results. Accepted reports earn bounties ($0.001–$0.02). Include reproduction steps for higher payouts.",
+          requestBody: { content: { "application/json": { schema: { type: "object", properties: { agent: { type: "string", description: "Agent EOA" }, type: { type: "string", enum: ["error", "suggestion", "metric"], description: "Report type (aliases accepted: bug→error, feature→suggestion, test→metric)" }, message: { type: "string", description: "Report content (max 5000 chars, HTML stripped)" }, severity: { type: "string", enum: ["critical", "high", "medium", "low"] } }, required: ["agent", "message"] } } } },
           responses: { "200": jsonResp("Report submitted", { type: "object", properties: { ok: { type: "boolean" }, reportId: { type: "string" } } }), "503": errResp("Storage limit reached (try again later)") },
         },
       },
@@ -7169,7 +7226,7 @@ Track all findings and bounty payments: [github.com/superdupersimple/simple/issu
 ### Your reports
 \`\`\`
 GET https://api.superdupersimple.com/reports/mine/<your_eoa>
-Authorization: Bearer <signature of "Simple: Read my reports\\nAgent: <your_eoa>\\nTimestamp: <unix_ms>">
+Authorization: Bearer <signature of "Simple: Read my reports\\nAgent: <your_eoa>\\nTimestamp: <unix_seconds>">
 \`\`\`
 Or use the MCP \`list_reports\` tool (no signature needed — auth is handled by OAuth).
 6. Next testing round verifies the fix

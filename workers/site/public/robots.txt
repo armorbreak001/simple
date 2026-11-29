@@ -32,10 +32,12 @@ Allow: /
 Sitemap: https://superdupersimple.com/sitemap.xml
 
 # Agent discovery
-# API catalog:   https://superdupersimple.com/.well-known/api-catalog
-# MCP card:      https://superdupersimple.com/.well-known/mcp/server-card.json
-# Skills index:  https://superdupersimple.com/.well-known/agent-skills/index.json
-# ARD manifest:  https://superdupersimple.com/.well-known/ai-catalog.json
+# MCP card:      https://superdupersimple.com/.well-known/mcp.json
+# MCP card (alt): https://superdupersimple.com/.well-known/mcp/server-card.json
 # A2A card:      https://superdupersimple.com/.well-known/agent.json
+# Skills index:  https://superdupersimple.com/.well-known/skills.json
+# Skills (alt):  https://superdupersimple.com/.well-known/agent-skills/index.json
+# API catalog:   https://superdupersimple.com/.well-known/api-catalog
+# ARD manifest:  https://superdupersimple.com/.well-known/ai-catalog.json
 # Install:       curl -fsSL https://superdupersimple.com/install | sh
 # npm:           npm install -g @s-i-m-p-l-e/cli

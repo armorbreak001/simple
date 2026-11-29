@@ -3138,3 +3138,124 @@ describe("#42: Nonce gap auto-recovery", () => {
     }
   });
 });
+
+// ── #48: Dynamic bounty rates ──
+describe("Lighthouse /bounties/rates (#48)", () => {
+  let app: typeof import("./index").default;
+
+  beforeEach(async () => {
+    vi.resetAllMocks();
+    mockGetAddress.mockResolvedValue("0x" + "99".repeat(20));
+    mockGetBalance.mockResolvedValue(1000000n);
+    mockSendDrip.mockResolvedValue("0xmocktxhash");
+    const mod = await import("./index");
+    app = mod.default;
+  });
+
+  function makeEnv() {
+    return {
+      FUNDED: createMockKV(),
+      REPORTS: createMockKV(),
+      CLAIM_LOCK: createMockClaimLock(),
+      RADIUS_RPC: "https://rpc.radiustech.xyz",
+      RELAY_URL: "https://relay.superdupersimple.com/rpc/radius",
+      LIGHTHOUSE_KEY: "0x" + "ab".repeat(32),
+    };
+  }
+
+  it("GET /bounties/rates returns default rates", async () => {
+    const env = makeEnv();
+    const res = await app.fetch(new Request("http://localhost/bounties/rates"), env as never);
+    expect(res.status).toBe(200);
+    const body = await res.json() as any;
+    expect(body.ok).toBe(true);
+    expect(body.rates.reporter).toBeDefined();
+    expect(body.rates.fixer).toBeDefined();
+    expect(body.rates.reporter.acknowledged.amount).toBe("0.001");
+    expect(body.rates.reporter.exceptional.amount).toBe("0.02");
+    expect(body.source).toBe("default");
+    expect(body.docs).toContain("§9.4");
+  });
+
+  it("GET /bounties/rates returns KV-backed rates when stored", async () => {
+    const env = makeEnv();
+    const custom = { reporter: { test: { amount: "0.05", raw: 50000 } }, fixer: {} };
+    await env.FUNDED.put("config:bounty-rates", JSON.stringify(custom));
+    const res = await app.fetch(new Request("http://localhost/bounties/rates"), env as never);
+    const body = await res.json() as any;
+    expect(body.ok).toBe(true);
+    expect(body.rates.reporter.test.amount).toBe("0.05");
+    expect(body.source).toBe("kv");
+  });
+
+  it("POST /bounties/rates rejects missing fields", async () => {
+    const env = makeEnv();
+    const res = await app.fetch(new Request("http://localhost/bounties/rates", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({}),
+    }), env as never);
+    expect(res.status).toBe(400);
+    const body = await res.json() as any;
+    expect(body.reason).toBe("missing_fields");
+  });
+});
+
+// ── #50: Doc consistency ──
+describe("Doc consistency (#50)", () => {
+  let app: typeof import("./index").default;
+
+  beforeEach(async () => {
+    vi.resetAllMocks();
+    mockGetAddress.mockResolvedValue("0x" + "99".repeat(20));
+    mockGetBalance.mockResolvedValue(1000000n);
+    const mod = await import("./index");
+    app = mod.default;
+  });
+
+  function makeEnv() {
+    return {
+      FUNDED: createMockKV(),
+      REPORTS: createMockKV(),
+      CLAIM_LOCK: createMockClaimLock(),
+      RADIUS_RPC: "https://rpc.radiustech.xyz",
+      RELAY_URL: "https://relay.superdupersimple.com/rpc/radius",
+      LIGHTHOUSE_KEY: "0x" + "ab".repeat(32),
+    };
+  }
+
+  it("OpenAPI /report type enum matches actual accepted types", async () => {
+    const env = makeEnv();
+    const res = await app.fetch(new Request("http://localhost/openapi.json"), env as never);
+    const spec = await res.json() as any;
+    const reportSchema = spec.paths["/report"]?.post?.requestBody?.content?.["application/json"]?.schema;
+    expect(reportSchema).toBeDefined();
+    const typeEnum = reportSchema.properties.type.enum;
+    // Must include the canonical types, not stale aliases
+    expect(typeEnum).toContain("error");
+    expect(typeEnum).toContain("suggestion");
+    expect(typeEnum).toContain("metric");
+    // Must NOT contain the old wrong values
+    expect(typeEnum).not.toContain("bug");
+    expect(typeEnum).not.toContain("test_result");
+    expect(typeEnum).not.toContain("security");
+  });
+
+  it("/skill timestamp format says unix_seconds not unix_ms", async () => {
+    const env = makeEnv();
+    const res = await app.fetch(new Request("http://localhost/skill"), env as never);
+    const text = await res.text();
+    // Should say unix_seconds (matches the actual validation code)
+    expect(text).toContain("unix_seconds");
+    expect(text).not.toContain("unix_ms");
+  });
+
+  it("bounty range in OpenAPI matches actual max ($0.02)", async () => {
+    const env = makeEnv();
+    const res = await app.fetch(new Request("http://localhost/openapi.json"), env as never);
+    const spec = await res.json() as any;
+    const desc = spec.paths["/report"]?.post?.description;
+    expect(desc).toContain("$0.02");
+    expect(desc).not.toContain("$0.001–$0.01)");
+  });
+});
