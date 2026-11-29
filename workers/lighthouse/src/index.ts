@@ -235,6 +235,11 @@ class DOKVProxy {
 /** Default drip: $0.01 SBC (6 decimals) */
 const DEFAULT_DRIP_AMOUNT = 10000n;
 
+/** Re-drip (#41): allow re-funding drained agents */
+const LOW_BALANCE_THRESHOLD = 1000n;     // $0.001 — agent is effectively drained
+const REDRIP_COOLDOWN_MS = 86_400_000;   // 24 hours between re-drips
+const MAX_LIFETIME_DRIPS = 10;           // prevent infinite leeching
+
 const SBC_ADDRESS = "0x33ad9e4BD16B69B5BFdED37D8B5D9fF9aba014Fb" as const;
 const ENTRY_POINT = "0xfA15FF1e8e3a66737fb161e4f9Fa8935daD7B04F" as const;
 const FACTORY = "0x7d8fB3E53d345601a02C3214e314f28668510b03" as const;
@@ -755,21 +760,64 @@ app.post("/fund", async (c) => {
     return c.json({ ok: false, reason: "already_funded", hint: "A funding request for this address is already in progress." }, 409);
   }
   try {
-    const existing = await c.env.FUNDED.get(dedupKey);
-    if (existing) {
+    const existingRaw = await c.env.FUNDED.get(dedupKey);
+    if (existingRaw && !sponsor) {
+      // Parse structured record (#41) with legacy fallback (old records stored ISO strings)
+      let record: { count: number; lastDripAt: number };
+      try {
+        const parsed = JSON.parse(existingRaw);
+        record = typeof parsed.count === "number"
+          ? parsed
+          : { count: 1, lastDripAt: 0 }; // legacy: treat as single old drip
+      } catch {
+        record = { count: 1, lastDripAt: 0 }; // non-JSON legacy value
+      }
+
+      // Lifetime cap
+      if (record.count >= MAX_LIFETIME_DRIPS) {
+        return c.json({ ok: false, reason: "max_drips_reached", count: record.count, max: MAX_LIFETIME_DRIPS }, 429);
+      }
+
+      // Cooldown gate (skip for legacy records with lastDripAt=0 — they waited long enough)
+      if (record.lastDripAt > 0 && Date.now() - record.lastDripAt < REDRIP_COOLDOWN_MS) {
+        const nextEligible = new Date(record.lastDripAt + REDRIP_COOLDOWN_MS).toISOString();
+        return c.json({ ok: false, reason: "cooldown", nextEligible }, 429);
+      }
+
+      // Balance gate — only re-drip if genuinely drained
+      try {
+        const recipientSA = await deriveRecipientSA(address, c.env);
+        const saBalance = await getSbcBalance(recipientSA, c.env.RADIUS_RPC);
+        if (saBalance > LOW_BALANCE_THRESHOLD) {
+          return c.json({
+            ok: false,
+            reason: "already_funded",
+            balance: `$${(Number(saBalance) / 1e6).toFixed(4)}`,
+            hint: "Balance is above $0.001 — re-drip not needed.",
+          }, 409);
+        }
+      } catch { /* on-chain check failed — block re-drip to be safe */ 
+        return c.json({ ok: false, reason: "already_funded", hint: "Could not verify balance — try again." }, 409);
+      }
+
+      // All gates passed — this is a legitimate re-drip for a drained agent
+      // Fall through to drip logic below
+    } else if (existingRaw && sponsor) {
+      // Sponsored funding: keep existing behavior — one drip per sponsor per agent
       return c.json({ ok: false, reason: "already_funded" }, 409);
     }
 
-    // Belt-and-suspenders: also check on-chain SA balance (#17)
+    // Belt-and-suspenders for first-time funding: check on-chain SA balance (#17)
     // Agents funded via batch (/send/batch/prepare) won't have a funded: key
     // but will have an on-chain balance. Don't double-drip.
-    if (!sponsor) {
+    if (!existingRaw && !sponsor) {
       try {
         const recipientSA = await deriveRecipientSA(address, c.env);
         const saBalance = await getSbcBalance(recipientSA, c.env.RADIUS_RPC);
         if (saBalance > 0n) {
           // Backfill the funded: key for future fast lookups
-          c.executionCtx.waitUntil(c.env.FUNDED.put(dedupKey, new Date().toISOString()));
+          const newRecord = JSON.stringify({ count: 1, lastDripAt: Date.now() });
+          c.executionCtx.waitUntil(c.env.FUNDED.put(dedupKey, newRecord));
           return c.json({ ok: false, reason: "already_funded", hint: "This address already has a balance." }, 409);
         }
       } catch { /* on-chain check failed — fall through to KV dedup only */ }
@@ -825,8 +873,15 @@ app.post("/fund", async (c) => {
     try {
       const txHash = await sendDrip(c.env, funderSA, recipientSA, dripAmount);
 
-      // Mark as funded
-      await c.env.FUNDED.put(dedupKey, new Date().toISOString());
+      // Mark as funded with structured record (#41)
+      const prevCount = (() => {
+        if (!existingRaw) return 0;
+        try { return JSON.parse(existingRaw).count ?? 1; } catch { return 1; }
+      })();
+      await c.env.FUNDED.put(dedupKey, JSON.stringify({
+        count: prevCount + 1,
+        lastDripAt: Date.now(),
+      }));
 
       // Increment rate limit counters for unsponsored drips
       if (!sponsor) {
@@ -7102,17 +7157,22 @@ function getPrivateKey(env: Env): Hex {
 }
 
 /**
- * Get the next nonce for a sender SA, accounting for in-flight UserOps (#18).
- * Uses KV as a best-effort pending nonce tracker: if another prepare recently
- * reserved a nonce, the next prepare gets nonce+1 to avoid collisions.
- * Falls back to on-chain nonce if KV read fails or pending has expired.
+ * Get the next nonce for a sender SA (#18, #42).
+ *
+ * On-chain EntryPoint nonce is authoritative. KV pending-nonce is a best-effort
+ * tracker for concurrent prepares, but can get ahead of chain if /send/execute
+ * fails (timeout, bundler rejection, isolate crash).
+ *
+ * Fix for #42: always trust on-chain over KV. If KV is ahead of chain, the
+ * previous execute failed and the KV nonce is stale — reset to on-chain.
+ * The 30s KV TTL provides additional safety net.
  */
 async function getNextNonce(
   publicClient: ReturnType<typeof createPublicClient>,
   senderSA: Hex,
   env: Env,
 ): Promise<bigint> {
-  // Read on-chain nonce
+  // On-chain nonce is the source of truth
   const onChainNonce: bigint = await publicClient.readContract({
     address: ENTRY_POINT,
     abi: [{ name: "getNonce", type: "function", inputs: [{ name: "sender", type: "address" }, { name: "key", type: "uint192" }], outputs: [{ name: "", type: "uint256" }], stateMutability: "view" }],
@@ -7120,25 +7180,27 @@ async function getNextNonce(
     args: [senderSA, 0n],
   });
 
-  // Check KV for a pending nonce (set by a concurrent prepare)
   const pendingKey = `pending-nonce:${senderSA.toLowerCase()}`;
   try {
     const pendingRaw = await env.FUNDED.get(pendingKey);
     if (pendingRaw) {
       const pendingNonce = BigInt(pendingRaw);
-      // Only trust pending nonce if it's within 2 of on-chain — beyond that
-      // it's stale from killed processes and we should reset to on-chain
-      if (pendingNonce > onChainNonce && (pendingNonce - onChainNonce) > 2n) {
+      if (pendingNonce > onChainNonce) {
+        // KV is ahead of chain — previous execute failed, nonce is stale (#42).
+        // Auto-reset to on-chain value. Log for observability.
+        console.warn(`Nonce gap: KV=${pendingNonce} > on-chain=${onChainNonce} for ${senderSA}. Auto-resetting.`);
         await env.FUNDED.delete(pendingKey);
+        // Fall through to use on-chain nonce
       } else {
-        const nonce = onChainNonce > pendingNonce ? onChainNonce : pendingNonce;
-        await env.FUNDED.put(pendingKey, (nonce + 1n).toString(), { expirationTtl: 30 });
-        return nonce;
+        // KV ≤ on-chain: chain has caught up or passed KV. Use on-chain.
+        // Reserve on-chain+1 for any concurrent prepare.
+        await env.FUNDED.put(pendingKey, (onChainNonce + 1n).toString(), { expirationTtl: 30 });
+        return onChainNonce;
       }
     }
   } catch { /* KV failure — fall through to on-chain nonce */ }
 
-  // No pending nonce — reserve on-chain nonce+1 for concurrent prepares
+  // No pending nonce or it was stale — use on-chain, reserve +1
   try {
     await env.FUNDED.put(pendingKey, (onChainNonce + 1n).toString(), { expirationTtl: 30 });
   } catch { /* best-effort */ }
