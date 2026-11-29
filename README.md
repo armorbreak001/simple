@@ -19,8 +19,8 @@ Ask a team member for the direct CWS link. One click to install, auto-updates in
 
 ### Option B: From source
 ```bash
-git clone <repo-url>
-cd simple-wallet
+git clone https://github.com/superdupersimple/simple.git
+cd simple
 pnpm install
 pnpm build
 ```

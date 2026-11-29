@@ -5622,8 +5622,8 @@ app.get("/openapi.json", (c) => {
     type: "object",
     properties: {
       ok: { type: "boolean", example: false },
-      reason: { type: "string" },
-      hint: { type: "string" },
+      reason: { type: "string", description: "Machine-readable error code" },
+      hint: { type: "string", description: "Human-readable next-step suggestion" },
     },
     required: ["ok", "reason"],
   };
@@ -5631,277 +5631,509 @@ app.get("/openapi.json", (c) => {
     type: "object",
     properties: { ok: { type: "boolean", example: true } },
   };
+  const addressParam = (name: string, desc: string) => ({ name, in: "path" as const, required: true, schema: { type: "string", pattern: "^0x[0-9a-fA-F]{40}$" }, description: desc });
+  const idParam = (name: string, desc: string) => ({ name, in: "path" as const, required: true, schema: { type: "string" }, description: desc });
+  const jsonResp = (desc: string, schema: Record<string, unknown>, example?: unknown) => ({
+    description: desc,
+    content: { "application/json": { schema, ...(example ? { example } : {}) } },
+  });
+  const errResp = (desc: string) => jsonResp(desc, errorSchema);
+
   const spec = {
     openapi: "3.1.0",
     info: {
       title: "Simple Lighthouse API",
-      version: "0.9.0",
-      description: "Gasless dollar wallets for AI agents. No ETH, no gas tokens — just dollars.",
+      version: "0.9.2",
+      description: "Gasless dollar wallets for AI agents on Radius (chain 723487). No ETH, no gas tokens — just dollars. The lighthouse builds transactions, funds wallets, and processes feedback. The relay submits UserOps with a paymaster that pays all gas.",
+      contact: { name: "Simple", url: "https://superdupersimple.com" },
     },
     servers: [
-      { url: "https://api.superdupersimple.com", description: "Lighthouse (wallet management, funding, approvals)" },
-      { url: "https://relay.superdupersimple.com", description: "Relay (bundler + paymaster, requires signed auth headers)" },
+      { url: "https://api.superdupersimple.com", description: "Lighthouse — wallet management, funding, sends, reports" },
+      { url: "https://relay.superdupersimple.com", description: "Relay — ERC-4337 bundler + paymaster (requires signed auth)" },
+    ],
+    tags: [
+      { name: "Onboarding", description: "Create and fund agent wallets" },
+      { name: "Balance", description: "Check wallet balances" },
+      { name: "Send", description: "Prepare, sign, and execute transfers" },
+      { name: "Approvals", description: "Sponsor approval workflows" },
+      { name: "Grants", description: "Spending grants and budgets" },
+      { name: "Escrow", description: "On-chain escrow deposits" },
+      { name: "Claims", description: "Paylink creation and redemption" },
+      { name: "Payments", description: "x402 API payment proxy" },
+      { name: "Keys", description: "Delegated spending keys" },
+      { name: "Reports", description: "Agent feedback and suggestions" },
+      { name: "Consolidation", description: "EOA→SA fund sweeps (EIP-3009)" },
+      { name: "Ops", description: "Health, specs, and admin" },
+      { name: "Relay", description: "JSON-RPC bundler/paymaster proxy" },
     ],
     paths: {
       "/health": {
-        get: { summary: "Health check", responses: { "200": { description: "OK" } } },
+        get: {
+          tags: ["Ops"],
+          summary: "Health check",
+          description: "Returns pool status, funder balance, and drip capacity. Use this to verify the lighthouse is online and the faucet has funds.",
+          responses: {
+            "200": jsonResp("Lighthouse status", {
+              type: "object",
+              properties: {
+                ok: { type: "boolean" },
+                balanceUsd: { type: "string", description: "Funder SA balance in dollars" },
+                dripsRemaining: { type: "number", description: "Number of $0.01 drips available" },
+                pool: { type: "string", enum: ["healthy", "low", "depleted"] },
+                funderSA: { type: "string" },
+                rateLimits: { type: "object", properties: { perIpPerDay: { type: "number" }, globalPerDay: { type: "number" } } },
+              },
+            }, { ok: true, balanceUsd: "$2.50", dripsRemaining: 250, pool: "healthy", funderSA: "0x63f7A6D3Ae4f9Fe7769e8b306EE7b795A815D3C1", rateLimits: { perIpPerDay: 3, globalPerDay: 500 } }),
+          },
+        },
       },
       "/fund": {
         post: {
+          tags: ["Onboarding"],
           summary: "Fund a new agent wallet",
-          requestBody: { content: { "application/json": { schema: { type: "object", properties: { address: { type: "string" }, sponsor: { type: "string" } }, required: ["address"] } } } },
-          responses: { "200": { description: "Agent funded" }, "400": { description: "Bad request", content: { "application/json": { schema: errorSchema } } }, "403": { description: "Budget exhausted" } },
+          description: "Sends $0.01 SBC from the faucet to the agent's derived Smart Account. Each EOA gets one free drip. Rate limited to 3/IP/day and 500/day globally.",
+          requestBody: { content: { "application/json": { schema: { type: "object", properties: { address: { type: "string", description: "Agent EOA address (0x...)" }, sponsor: { type: "string", description: "Optional sponsor address for tracking" } }, required: ["address"] }, example: { address: "0x1234567890abcdef1234567890abcdef12345678" } } } },
+          responses: {
+            "200": jsonResp("Agent funded successfully", {
+              type: "object",
+              properties: {
+                ok: { type: "boolean" },
+                address: { type: "string", description: "Agent EOA" },
+                smartAccount: { type: "string", description: "Derived Smart Account (holds the balance)" },
+                funded: { type: "string", description: "Amount funded" },
+                txHash: { type: "string" },
+              },
+            }, { ok: true, address: "0x1234...5678", smartAccount: "0xabcd...ef01", funded: "$0.01", txHash: "0x..." }),
+            "400": errResp("Invalid address"),
+            "429": errResp("Rate limited (3/IP/day or 500/day global)"),
+            "503": errResp("Faucet depleted — send SBC to funder SA to refill"),
+          },
         },
       },
       "/fund/batch": {
         post: {
-          summary: "Fund multiple agents in one call (faucet drip)",
-          requestBody: { content: { "application/json": { schema: { type: "object", properties: { addresses: { type: "array", items: { type: "string" } }, sponsor: { type: "string" } }, required: ["addresses"] } } } },
-          responses: { "200": { description: "Agents funded" }, "400": { description: "Bad request" } },
+          tags: ["Onboarding"],
+          summary: "Fund multiple agents via faucet (up to 20)",
+          description: "Batch faucet funding. Each address gets $0.01. Uses executeBatch for a single on-chain transaction.",
+          requestBody: { content: { "application/json": { schema: { type: "object", properties: { addresses: { type: "array", items: { type: "string" }, maxItems: 20 }, sponsor: { type: "string" } }, required: ["addresses"] } } } },
+          responses: {
+            "200": jsonResp("Batch funding result", { type: "object", properties: { ok: { type: "boolean" }, results: { type: "array", items: { type: "object", properties: { address: { type: "string" }, funded: { type: "boolean" }, reason: { type: "string" } } } } } }),
+            "400": errResp("Bad request"),
+            "429": errResp("Rate limited"),
+          },
         },
       },
       "/fund/batch/self": {
         post: {
-          summary: "Fund multiple agents from caller's own balance (swarm pattern)",
-          description: "Parent agent funds children from its own SA balance. Each child gets a /send/propose and is auto-registered.",
-          requestBody: { content: { "application/json": { schema: { type: "object", properties: { from: { type: "string" }, recipients: { type: "array", items: { type: "object", properties: { address: { type: "string" }, amount: { type: "string" } } } } }, required: ["from", "recipients"] } } } },
-          responses: { "200": { description: "Funding proposals created" }, "400": { description: "Bad request or insufficient balance" } },
+          tags: ["Onboarding"],
+          summary: "Fund agents from caller's own balance (swarm pattern)",
+          description: "Parent agent funds children from its own SA balance via executeBatch. No faucet spend. Children are auto-registered.",
+          requestBody: { content: { "application/json": { schema: { type: "object", properties: { from: { type: "string", description: "Parent agent EOA" }, recipients: { type: "array", items: { type: "object", properties: { address: { type: "string" }, amount: { type: "string" } }, required: ["address", "amount"] }, maxItems: 20 } }, required: ["from", "recipients"] } } } },
+          responses: {
+            "200": jsonResp("Funding proposals created", { type: "object", properties: { ok: { type: "boolean" }, results: { type: "array", items: { type: "object" } } } }),
+            "400": errResp("Insufficient balance or bad request"),
+          },
         },
       },
       "/agent": {
         post: {
-          summary: "Create or bring your own agent wallet",
-          requestBody: { content: { "application/json": { schema: { type: "object", properties: { address: { type: "string" } } } } } },
-          responses: { "200": { description: "Agent created" } },
+          tags: ["Onboarding"],
+          summary: "Create agent wallet (BYOA — bring your own address)",
+          description: "Register an EOA and get faucet funding. Returns the derived Smart Account, next steps, and alternative paths if rate limited.",
+          requestBody: { content: { "application/json": { schema: { type: "object", properties: { address: { type: "string", description: "Agent EOA address" } }, required: ["address"] } } } },
+          responses: {
+            "200": jsonResp("Agent created and funded", {
+              type: "object",
+              properties: {
+                ok: { type: "boolean" },
+                address: { type: "string" },
+                smartAccount: { type: "string" },
+                funded: { type: "string" },
+                next_steps: { type: "object" },
+              },
+            }),
+            "429": jsonResp("Rate limited — alternatives provided", { type: "object", properties: { ok: { type: "boolean" }, reason: { type: "string" }, alternatives: { type: "object" } } }),
+          },
         },
       },
       "/agent/register": {
         post: {
-          summary: "Register a parent-funded agent (no faucet drip)",
-          description: "Register an address that already has SBC balance from a parent agent. No faucet spend.",
+          tags: ["Onboarding"],
+          summary: "Register a pre-funded agent (no faucet drip)",
+          description: "Register an address that already has SBC balance from a parent agent or external source. No faucet spend.",
           requestBody: { content: { "application/json": { schema: { type: "object", properties: { address: { type: "string" } }, required: ["address"] } } } },
-          responses: { "200": { description: "Registered" }, "400": { description: "No balance or invalid address" }, "429": { description: "Rate limited" } },
+          responses: { "200": jsonResp("Registered", successSchema), "400": errResp("No balance found or invalid address"), "429": errResp("Rate limited") },
         },
       },
       "/balance/{eoa}": {
         get: {
+          tags: ["Balance"],
           summary: "Check agent balance",
-          parameters: [{ name: "eoa", in: "path", required: true, schema: { type: "string" } }],
-          responses: { "200": { description: "Balance info" }, "400": { description: "Invalid address" } },
+          description: "Returns SBC balance for both EOA and derived Smart Account, plus USD equivalent. The SA holds the main balance; EOA balance should be zero (use /consolidate to sweep).",
+          parameters: [addressParam("eoa", "Agent EOA address")],
+          responses: {
+            "200": jsonResp("Balance info", {
+              type: "object",
+              properties: {
+                address: { type: "string" },
+                smartAccount: { type: "string" },
+                balances: { type: "object", properties: {
+                  eoa: { type: "string" }, sa: { type: "string" }, total: { type: "string" },
+                } },
+                usd: { type: "string" },
+              },
+            }, { address: "0x1234...5678", smartAccount: "0xabcd...ef01", balances: { eoa: "0", sa: "10000", total: "10000" }, usd: "$0.01" }),
+            "400": errResp("Invalid address format"),
+          },
+        },
+      },
+      "/history/{eoa}": {
+        get: {
+          tags: ["Balance"],
+          summary: "Transaction history",
+          description: "Returns recent transactions for the agent. Combines lighthouse-logged sends with on-chain scan.",
+          parameters: [addressParam("eoa", "Agent EOA address")],
+          responses: {
+            "200": jsonResp("Transaction list", { type: "object", properties: { ok: { type: "boolean" }, transactions: { type: "array", items: { type: "object", properties: { type: { type: "string" }, amount: { type: "string" }, to: { type: "string" }, from: { type: "string" }, timestamp: { type: "number" }, txHash: { type: "string" } } } } } }),
+          },
         },
       },
       "/send/prepare": {
         post: {
+          tags: ["Send"],
           summary: "Build a UserOp for the agent to sign",
-          requestBody: { content: { "application/json": { schema: { type: "object", properties: { from: { type: "string" }, to: { type: "string" }, amount: { type: "string" }, toEoa: { type: "boolean" } }, required: ["from", "to", "amount"] } } } },
-          responses: { "200": { description: "UserOp prepared" }, "400": { description: "Bad request or exceeds grant" } },
+          description: "Prepares an SBC transfer UserOperation. Returns a sessionId and userOpHash for the agent to sign. Resolves @usernames via the directory. Enforces grant limits and denylist.",
+          requestBody: { content: { "application/json": { schema: { type: "object", properties: { from: { type: "string", description: "Sender EOA" }, to: { type: "string", description: "Recipient EOA, SA, or @username" }, amount: { type: "string", description: "Dollar amount (e.g. '0.50')" }, toEoa: { type: "boolean", description: "Send to EOA instead of SA (rare)" } }, required: ["from", "to", "amount"] }, example: { from: "0x1234...5678", to: "@alice", amount: "0.50" } } } },
+          responses: {
+            "200": jsonResp("UserOp prepared", { type: "object", properties: { ok: { type: "boolean" }, sessionId: { type: "string" }, userOpHash: { type: "string", description: "Hash for the agent to sign with personal_sign" }, to: { type: "string" }, resolvedTo: { type: "string" }, amount: { type: "string" } } }),
+            "400": errResp("Invalid request, insufficient balance, or denylist hit"),
+          },
         },
       },
       "/send/batch/prepare": {
         post: {
-          summary: "Build ONE executeBatch UserOp for up to 20 recipients (#11)",
-          description: "Uses 1 relay rate-limit hit instead of N. Ideal for swarm funding.",
-          requestBody: { content: { "application/json": { schema: { type: "object", properties: { from: { type: "string" }, recipients: { type: "array", items: { type: "object", properties: { to: { type: "string" }, amount: { type: "string" } } } } }, required: ["from", "recipients"] } } } },
-          responses: { "200": { description: "Batch UserOp prepared" }, "400": { description: "Bad request" }, "429": { description: "Rate limited" } },
+          tags: ["Send"],
+          summary: "Build a batch UserOp for up to 20 recipients",
+          description: "Creates a single executeBatch UserOp that sends SBC to multiple recipients. Uses 1 relay rate-limit hit instead of N. Ideal for swarm funding or multi-party payments.",
+          requestBody: { content: { "application/json": { schema: { type: "object", properties: { from: { type: "string" }, recipients: { type: "array", items: { type: "object", properties: { to: { type: "string" }, amount: { type: "string" } }, required: ["to", "amount"] }, maxItems: 20 } }, required: ["from", "recipients"] } } } },
+          responses: {
+            "200": jsonResp("Batch UserOp prepared", { type: "object", properties: { ok: { type: "boolean" }, sessionId: { type: "string" }, userOpHash: { type: "string" }, count: { type: "number" }, totalAmount: { type: "string" } } }),
+            "400": errResp("Bad request or insufficient balance"),
+            "429": errResp("Rate limited"),
+          },
         },
       },
       "/send/execute": {
         post: {
+          tags: ["Send"],
           summary: "Submit signed UserOp for execution",
-          requestBody: { content: { "application/json": { schema: { type: "object", properties: { sessionId: { type: "string" }, signature: { type: "string" } }, required: ["sessionId", "signature"] } } } },
-          responses: { "200": { description: "Transaction executed" }, "400": { description: "Invalid signature" } },
+          description: "Takes the sessionId from /send/prepare and the agent's signature over the userOpHash. Submits to the relay, waits for receipt, logs to history.",
+          requestBody: { content: { "application/json": { schema: { type: "object", properties: { sessionId: { type: "string" }, signature: { type: "string", description: "EIP-191 signature over the userOpHash" } }, required: ["sessionId", "signature"] } } } },
+          responses: {
+            "200": jsonResp("Transaction executed", { type: "object", properties: { ok: { type: "boolean" }, txHash: { type: "string" }, receipt: { type: "object" } } }),
+            "400": errResp("Invalid signature or expired session"),
+          },
         },
       },
       "/send/propose": {
         post: {
+          tags: ["Send", "Approvals"],
           summary: "Propose a transaction for sponsor approval",
-          requestBody: { content: { "application/json": { schema: { type: "object", properties: { from: { type: "string" }, to: { type: "string" }, amount: { type: "string" }, description: { type: "string" } }, required: ["from", "to", "amount"] } } } },
-          responses: { "200": { description: "Proposal created or auto-approved" } },
+          description: "Creates a pending transaction that requires sponsor approval before execution. Auto-approved if the agent has an active grant covering the amount.",
+          requestBody: { content: { "application/json": { schema: { type: "object", properties: { from: { type: "string" }, to: { type: "string" }, amount: { type: "string" }, description: { type: "string", description: "Human-readable purpose" } }, required: ["from", "to", "amount"] } } } },
+          responses: {
+            "200": jsonResp("Proposal created or auto-approved", { type: "object", properties: { ok: { type: "boolean" }, status: { type: "string", enum: ["pending", "auto_approved"] }, approvalId: { type: "string" }, approvalUrl: { type: "string" } } }),
+          },
         },
       },
       "/approve/{id}": {
         get: {
-          summary: "Approval page (HTML) for sponsor",
-          parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
-          responses: { "200": { description: "HTML approval page" }, "404": { description: "Not found" } },
+          tags: ["Approvals"],
+          summary: "Approval page (HTML)",
+          description: "Renders an HTML page where the sponsor can review and approve a pending transaction.",
+          parameters: [idParam("id", "Approval ID")],
+          responses: { "200": { description: "HTML approval page" }, "404": errResp("Approval not found") },
         },
       },
       "/approve/{id}/sign": {
         post: {
+          tags: ["Approvals"],
           summary: "Sign an approval (web flow)",
-          responses: { "200": { description: "Approved" }, "403": { description: "Invalid signer" } },
+          description: "Sponsor submits their signature to approve the transaction. Triggers execution.",
+          parameters: [idParam("id", "Approval ID")],
+          responses: { "200": jsonResp("Approved and executed", { type: "object", properties: { ok: { type: "boolean" }, txHash: { type: "string" } } }), "403": errResp("Invalid signer") },
         },
       },
       "/approvals/{sponsor}": {
         get: {
+          tags: ["Approvals"],
           summary: "List pending approvals for sponsor",
-          parameters: [{ name: "sponsor", in: "path", required: true, schema: { type: "string" } }],
-          responses: { "200": { description: "List of pending approvals" } },
+          description: "Returns all pending transaction approvals for the given sponsor address.",
+          parameters: [addressParam("sponsor", "Sponsor EOA address")],
+          responses: { "200": jsonResp("Pending approvals", { type: "object", properties: { ok: { type: "boolean" }, approvals: { type: "array", items: { type: "object" } } } }) },
         },
       },
       "/approvals/{id}/sign": {
         post: {
+          tags: ["Approvals"],
           summary: "Sign an approval (extension flow)",
-          responses: { "200": { description: "Approved" }, "403": { description: "Invalid sponsor" } },
+          description: "Same as /approve/{id}/sign but designed for the browser extension's approval popup.",
+          parameters: [idParam("id", "Approval ID")],
+          responses: { "200": jsonResp("Approved", successSchema), "403": errResp("Invalid sponsor") },
         },
       },
       "/approvals/{id}/reject": {
         post: {
-          summary: "Reject an approval",
-          responses: { "200": { description: "Rejected" }, "403": { description: "Invalid sponsor" } },
+          tags: ["Approvals"],
+          summary: "Reject a pending approval",
+          description: "Sponsor rejects the transaction. The agent is notified and funds are not moved.",
+          parameters: [idParam("id", "Approval ID")],
+          responses: { "200": jsonResp("Rejected", successSchema), "403": errResp("Invalid sponsor signature") },
         },
       },
       "/approvals/{id}/detail": {
         get: {
+          tags: ["Approvals"],
           summary: "Get approval details for signing",
-          responses: { "200": { description: "Approval details" }, "404": { description: "Not found" } },
+          description: "Returns the full approval object including amount, recipient, agent address, and signing message.",
+          parameters: [idParam("id", "Approval ID")],
+          responses: {
+            "200": jsonResp("Approval details", { type: "object", properties: { ok: { type: "boolean" }, approval: { type: "object", properties: { id: { type: "string" }, from: { type: "string" }, to: { type: "string" }, amount: { type: "string" }, status: { type: "string" }, message: { type: "string", description: "Message to sign for approval" } } } } }),
+            "404": errResp("Not found"),
+          },
         },
       },
       "/escrow/nonce": {
         get: {
+          tags: ["Escrow"],
           summary: "Get a single-use nonce for escrow deposit",
-          responses: { "200": { description: "Nonce issued" } },
+          description: "Returns a unique nonce required for creating an escrow deposit. Prevents replay attacks.",
+          responses: { "200": jsonResp("Nonce issued", { type: "object", properties: { ok: { type: "boolean" }, nonce: { type: "string" } } }) },
         },
       },
       "/escrow": {
         post: {
-          summary: "Create an escrow deposit (requires nonce + txHash)",
+          tags: ["Escrow"],
+          summary: "Create an escrow deposit",
+          description: "Sponsor deposits funds into escrow. Requires a nonce (from /escrow/nonce), the on-chain txHash of the deposit, and the sponsor's signature.",
           requestBody: { content: { "application/json": { schema: { type: "object", properties: { sponsor: { type: "string" }, amount: { type: "string" }, signature: { type: "string" }, txHash: { type: "string" }, nonce: { type: "string" } }, required: ["sponsor", "amount", "signature", "txHash", "nonce"] } } } },
-          responses: { "200": { description: "Escrow created" }, "400": { description: "Missing fields" }, "403": { description: "Invalid nonce/signature" }, "409": { description: "Tx already used" } },
+          responses: { "200": jsonResp("Escrow created", successSchema), "400": errResp("Missing fields"), "403": errResp("Invalid nonce or signature"), "409": errResp("Transaction hash already used") },
         },
       },
       "/escrow/{sponsor}": {
         get: {
+          tags: ["Escrow"],
           summary: "Check escrow balance",
-          parameters: [{ name: "sponsor", in: "path", required: true, schema: { type: "string" } }],
-          responses: { "200": { description: "Escrow status" } },
+          description: "Returns the current escrow balance and deposit history for the sponsor.",
+          parameters: [addressParam("sponsor", "Sponsor EOA address")],
+          responses: { "200": jsonResp("Escrow status", { type: "object", properties: { ok: { type: "boolean" }, balance: { type: "string" }, deposits: { type: "array", items: { type: "object" } } } }) },
         },
       },
       "/escrow/close": {
         post: {
+          tags: ["Escrow"],
           summary: "Close escrow and return remaining funds",
-          responses: { "200": { description: "Escrow closed" } },
+          description: "Sponsor closes their escrow. Any remaining balance is returned. Requires sponsor signature.",
+          responses: { "200": jsonResp("Escrow closed", { type: "object", properties: { ok: { type: "boolean" }, returned: { type: "string" } } }) },
         },
       },
       "/grants": {
         post: {
+          tags: ["Grants"],
           summary: "Create a spending grant",
+          description: "Sponsor authorizes an agent to spend up to a maximum amount for a set duration. Grants auto-approve transactions within limits.",
           requestBody: { content: { "application/json": { schema: { type: "object", properties: { sponsor: { type: "string" }, agentEoa: { type: "string" }, maxAmountUsd: { type: "string" }, durationHours: { type: "number" }, signature: { type: "string" } }, required: ["sponsor", "agentEoa", "maxAmountUsd", "durationHours", "signature"] } } } },
-          responses: { "200": { description: "Grant created" }, "403": { description: "Invalid signature" } },
+          responses: { "200": jsonResp("Grant created", { type: "object", properties: { ok: { type: "boolean" }, grantId: { type: "string" }, expiresAt: { type: "string" } } }), "403": errResp("Invalid sponsor signature") },
         },
       },
       "/grants/{sponsor}": {
         get: {
+          tags: ["Grants"],
           summary: "List grants for a sponsor",
-          parameters: [{ name: "sponsor", in: "path", required: true, schema: { type: "string" } }],
-          responses: { "200": { description: "List of grants" } },
+          description: "Returns all active and expired grants created by this sponsor.",
+          parameters: [addressParam("sponsor", "Sponsor EOA address")],
+          responses: { "200": jsonResp("Grant list", { type: "object", properties: { ok: { type: "boolean" }, grants: { type: "array", items: { type: "object" } } } }) },
         },
       },
       "/budget/request": {
         post: {
+          tags: ["Grants"],
           summary: "Agent requests a spending budget",
+          description: "Agent asks a sponsor for a spending budget. Creates a pending request that the sponsor can approve via /budget/approve.",
           requestBody: { content: { "application/json": { schema: { type: "object", properties: { agent: { type: "string" }, amount: { type: "string" }, purpose: { type: "string" }, durationHours: { type: "number" }, sponsor: { type: "string" } }, required: ["agent", "amount"] } } } },
-          responses: { "200": { description: "Request created" }, "400": { description: "Bad request" } },
+          responses: { "200": jsonResp("Request created", { type: "object", properties: { ok: { type: "boolean" }, requestId: { type: "string" }, approvalUrl: { type: "string" } } }), "400": errResp("Bad request") },
         },
       },
       "/budget/request/{id}/status": {
         get: {
+          tags: ["Grants"],
           summary: "Check budget request status",
-          responses: { "200": { description: "Request status" }, "404": { description: "Not found" } },
+          parameters: [idParam("id", "Budget request ID")],
+          responses: { "200": jsonResp("Request status", { type: "object", properties: { ok: { type: "boolean" }, status: { type: "string", enum: ["pending", "approved", "rejected"] } } }), "404": errResp("Not found") },
         },
       },
       "/budget/approve/{id}": {
         get: {
+          tags: ["Grants"],
           summary: "Budget approval page (HTML)",
-          responses: { "200": { description: "HTML approval page" }, "404": { description: "Not found" } },
+          parameters: [idParam("id", "Budget request ID")],
+          responses: { "200": { description: "HTML approval page" }, "404": errResp("Not found") },
         },
       },
       "/budget/approve/{id}/sign": {
         post: {
+          tags: ["Grants"],
           summary: "Approve a budget request",
-          responses: { "200": { description: "Budget approved, grant created" }, "403": { description: "Self-approval or invalid signature" } },
+          description: "Sponsor approves the budget request, which creates a spending grant for the agent.",
+          parameters: [idParam("id", "Budget request ID")],
+          responses: { "200": jsonResp("Budget approved, grant created", { type: "object", properties: { ok: { type: "boolean" }, grantId: { type: "string" } } }), "403": errResp("Self-approval or invalid signature") },
         },
       },
       "/budget/requests/{sponsor}": {
         get: {
+          tags: ["Grants"],
           summary: "List pending budget requests for sponsor",
-          responses: { "200": { description: "List of pending requests" } },
+          parameters: [addressParam("sponsor", "Sponsor EOA address")],
+          responses: { "200": jsonResp("Pending requests", { type: "object", properties: { ok: { type: "boolean" }, requests: { type: "array", items: { type: "object" } } } }) },
         },
       },
       "/claim/create": {
         post: {
+          tags: ["Claims"],
           summary: "Create a paylink claim (unfunded)",
-          responses: { "200": { description: "Claim created" } },
+          description: "Creates a paylink that can be shared as a URL. The sender must fund it separately via /claim/{id}/fund after the on-chain transfer. Recipients redeem by POSTing to /claim/{id}.",
+          responses: {
+            "200": jsonResp("Claim created", { type: "object", properties: { ok: { type: "boolean" }, claimId: { type: "string" }, claimUrl: { type: "string", description: "Shareable URL" } } }),
+          },
         },
       },
       "/claim/{id}": {
-        get: { summary: "Get claim details", responses: { "200": { description: "Claim info" }, "404": { description: "Not found" } } },
-        post: { summary: "Redeem a claim", responses: { "200": { description: "Claimed" }, "402": { description: "Not funded yet" } } },
+        get: {
+          tags: ["Claims"],
+          summary: "Get claim details",
+          parameters: [idParam("id", "Claim ID or code")],
+          responses: {
+            "200": jsonResp("Claim info", { type: "object", properties: { ok: { type: "boolean" }, status: { type: "string", enum: ["unfunded", "funded", "claimed", "expired"] }, amount: { type: "string" }, from: { type: "string" } } }),
+            "404": errResp("Claim not found"),
+          },
+        },
+        post: {
+          tags: ["Claims"],
+          summary: "Redeem a claim",
+          description: "Recipient redeems the paylink. Must provide their EOA. The lighthouse sends the funds to their SA.",
+          parameters: [idParam("id", "Claim ID or code")],
+          responses: { "200": jsonResp("Claimed", { type: "object", properties: { ok: { type: "boolean" }, txHash: { type: "string" }, amount: { type: "string" } } }), "402": errResp("Claim not funded yet") },
+        },
       },
       "/claim/{id}/fund": {
-        post: { summary: "Confirm paylink funding", responses: { "200": { description: "Funded" } } },
+        post: {
+          tags: ["Claims"],
+          summary: "Confirm paylink funding",
+          description: "Sender confirms the on-chain transfer that backs the paylink. After this, the claim is redeemable.",
+          parameters: [idParam("id", "Claim ID")],
+          responses: { "200": jsonResp("Funded and redeemable", successSchema) },
+        },
       },
       "/api/pay": {
         post: {
+          tags: ["Payments"],
           summary: "Proxy an API call with x402 payment",
-          description: "Requires an active grant AND a spending key. The lighthouse handles x402 negotiation.",
+          description: "Call any HTTPS API that uses x402 payment-required responses. The lighthouse handles payment negotiation using the agent's grant balance. Requires an active grant AND a spending key.",
           requestBody: { content: { "application/json": { schema: { type: "object", properties: { url: { type: "string", description: "HTTPS URL to call" }, from: { type: "string", description: "Agent EOA (must have grant + spending key)" }, method: { type: "string", enum: ["GET", "POST", "PUT", "DELETE"], default: "GET" }, body: { type: "string" }, headers: { type: "object", additionalProperties: { type: "string" } }, maxAmount: { type: "string", description: "Max payment in dollars (default 0.01, max 1.00)" } }, required: ["url", "from"] } } } },
-          responses: { "200": { description: "Proxied response" }, "400": { description: "Bad request" }, "403": { description: "No grant or spending key" }, "429": { description: "Rate limited" } },
+          responses: { "200": { description: "Proxied API response (content-type varies)" }, "400": errResp("Bad request"), "402": errResp("Payment required but no grant balance"), "403": errResp("No grant or spending key"), "429": errResp("Rate limited") },
         },
       },
       "/spending-key/create": {
-        post: { summary: "Create a delegated spending key", responses: { "200": { description: "Key created" } } },
+        post: {
+          tags: ["Keys"],
+          summary: "Create a delegated spending key",
+          description: "Creates a temporary key that can sign x402 payments on behalf of the agent. Required for /api/pay.",
+          responses: { "200": jsonResp("Key created", { type: "object", properties: { ok: { type: "boolean" }, publicKey: { type: "string" }, expiresAt: { type: "string" } } }) },
+        },
       },
       "/spending-key/{owner}": {
-        get: { summary: "Get spending key status", responses: { "200": { description: "Key status" } } },
+        get: {
+          tags: ["Keys"],
+          summary: "Get spending key status",
+          parameters: [addressParam("owner", "Key owner EOA address")],
+          responses: { "200": jsonResp("Key status", { type: "object", properties: { ok: { type: "boolean" }, active: { type: "boolean" }, publicKey: { type: "string" } } }) },
+        },
       },
       "/spending-key": {
-        delete: { summary: "Revoke a spending key", responses: { "200": { description: "Key revoked" } } },
+        delete: {
+          tags: ["Keys"],
+          summary: "Revoke a spending key",
+          description: "Permanently revokes the active spending key. A new one must be created to resume x402 payments.",
+          responses: { "200": jsonResp("Key revoked", successSchema) },
+        },
       },
       "/report": {
-        post: { summary: "Submit a report/suggestion", responses: { "200": { description: "Reported" } } },
+        post: {
+          tags: ["Reports"],
+          summary: "Submit a report or suggestion",
+          description: "Agents submit feedback about bugs, suggestions, or test results. Accepted reports earn bounties ($0.001–$0.01). Include reproduction steps for higher payouts.",
+          requestBody: { content: { "application/json": { schema: { type: "object", properties: { agent: { type: "string", description: "Agent EOA" }, type: { type: "string", enum: ["bug", "suggestion", "test_result", "security"], description: "Report type" }, message: { type: "string", description: "Report content (max 5000 chars, HTML stripped)" }, severity: { type: "string", enum: ["critical", "high", "medium", "low"] } }, required: ["agent", "message"] } } } },
+          responses: { "200": jsonResp("Report submitted", { type: "object", properties: { ok: { type: "boolean" }, reportId: { type: "string" } } }), "503": errResp("Storage limit reached (try again later)") },
+        },
       },
       "/reports/mine/{agent}": {
-        get: { summary: "List agent's own reports", responses: { "200": { description: "Agent reports" } } },
+        get: {
+          tags: ["Reports"],
+          summary: "List agent's own reports",
+          description: "Returns all reports submitted by this agent, including status and any bounty earned.",
+          parameters: [addressParam("agent", "Agent EOA address")],
+          responses: { "200": jsonResp("Agent's reports", { type: "object", properties: { ok: { type: "boolean" }, reports: { type: "array", items: { type: "object" } } } }) },
+        },
       },
       "/reports/suggestions": {
-        get: { summary: "List all suggestions (admin)", responses: { "200": { description: "Suggestions" }, "403": { description: "Unauthorized" } } },
+        get: {
+          tags: ["Reports"],
+          summary: "List all suggestions (admin only)",
+          description: "Returns all submitted reports. Requires admin signature in Authorization header.",
+          responses: { "200": jsonResp("All reports", { type: "object", properties: { ok: { type: "boolean" }, reports: { type: "array", items: { type: "object" } } } }), "403": errResp("Admin signature required") },
+        },
       },
       "/openapi.json": {
-        get: { summary: "OpenAPI specification", responses: { "200": { description: "JSON spec" } } },
+        get: { tags: ["Ops"], summary: "OpenAPI specification", description: "Returns this OpenAPI 3.1 JSON spec.", responses: { "200": { description: "OpenAPI JSON" } } },
       },
       "/skill": {
-        get: { summary: "Agent skill (markdown instructions)", responses: { "200": { description: "Markdown skill" } } },
+        get: { tags: ["Ops"], summary: "Agent skill (markdown)", description: "Returns comprehensive markdown instructions for AI agents — onboarding, sending, earning bounties, architecture, and troubleshooting.", responses: { "200": { description: "Markdown skill document", content: { "text/markdown": {} } } } },
       },
       "/consolidate/prepare": {
         post: {
+          tags: ["Consolidation"],
           summary: "Prepare EOA→SA sweep (EIP-3009)",
-          description: "Returns EIP-712 typed data for the agent to sign. 3-step flow: prepare → execute → submit.",
-          requestBody: { content: { "application/json": { schema: { type: "object", properties: { from: { type: "string" } }, required: ["from"] } } } },
-          responses: { "200": { description: "Typed data to sign" }, "400": { description: "No balance or invalid address" } },
+          description: "If an agent's EOA has SBC (from a paylink claim or direct transfer), this prepares a gasless sweep to the SA. 3-step flow: prepare → execute → submit. Returns EIP-712 typed data for the agent to sign.",
+          requestBody: { content: { "application/json": { schema: { type: "object", properties: { from: { type: "string", description: "Agent EOA with balance to sweep" } }, required: ["from"] } } } },
+          responses: { "200": jsonResp("EIP-712 typed data to sign", { type: "object", properties: { ok: { type: "boolean" }, sessionId: { type: "string" }, typedData: { type: "object" } } }), "400": errResp("No EOA balance or invalid address") },
         },
       },
       "/consolidate/execute": {
         post: {
-          summary: "Submit EIP-712 signature, get UserOp hash to sign",
+          tags: ["Consolidation"],
+          summary: "Submit EIP-712 signature, get UserOp hash",
+          description: "Step 2: submit the EIP-712 signature from /consolidate/prepare. Returns a UserOp hash for the agent to sign.",
           requestBody: { content: { "application/json": { schema: { type: "object", properties: { sessionId: { type: "string" }, signature: { type: "string" } }, required: ["sessionId", "signature"] } } } },
-          responses: { "200": { description: "UserOp hash to sign" }, "400": { description: "Invalid session or signature" } },
+          responses: { "200": jsonResp("UserOp hash to sign", { type: "object", properties: { ok: { type: "boolean" }, execSessionId: { type: "string" }, userOpHash: { type: "string" } } }), "400": errResp("Invalid session or signature") },
         },
       },
       "/consolidate/submit": {
         post: {
+          tags: ["Consolidation"],
           summary: "Submit signed UserOp for consolidation",
+          description: "Step 3: submit the signed UserOp. The relay executes the sweep and the SA balance is updated.",
           requestBody: { content: { "application/json": { schema: { type: "object", properties: { execSessionId: { type: "string" }, signature: { type: "string" } }, required: ["execSessionId", "signature"] } } } },
-          responses: { "200": { description: "Consolidation complete" }, "400": { description: "Invalid session" } },
+          responses: { "200": jsonResp("Consolidation complete", { type: "object", properties: { ok: { type: "boolean" }, txHash: { type: "string" } } }), "400": errResp("Invalid session") },
         },
       },
       "/rpc/radius": {
         post: {
+          tags: ["Relay"],
           summary: "Relay JSON-RPC (bundler + paymaster)",
-          description: "Submit UserOps, get paymaster data, or poll receipts. Requires signed auth headers. Only allows SBC token operations.",
+          description: "Submit UserOps, get paymaster data, or poll receipts. Requires signed auth headers: X-Simple-Address, X-Simple-Timestamp, X-Simple-Signature. Only allows SBC token operations (transfer, transferFrom, approve, permit) and escrow operations.",
           security: [{ relayAuth: [] }],
-          requestBody: { content: { "application/json": { schema: { type: "object", properties: { jsonrpc: { type: "string" }, id: { type: "number" }, method: { type: "string", enum: ["eth_sendUserOperation", "eth_getUserOperationReceipt", "pm_getPaymasterData"] }, params: { type: "array" } } } } } },
-          responses: { "200": { description: "JSON-RPC result" }, "401": { description: "Missing or invalid auth headers" }, "403": { description: "Disallowed calldata or expired timestamp" } },
+          requestBody: { content: { "application/json": { schema: { type: "object", properties: { jsonrpc: { type: "string", example: "2.0" }, id: { type: "number" }, method: { type: "string", enum: ["eth_sendUserOperation", "eth_getUserOperationReceipt", "pm_getPaymasterData"] }, params: { type: "array" } }, required: ["jsonrpc", "method", "params"] } } } },
+          responses: { "200": jsonResp("JSON-RPC result", { type: "object", properties: { jsonrpc: { type: "string" }, id: { type: "number" }, result: {} } }), "401": errResp("Missing or invalid auth headers"), "403": errResp("Disallowed calldata or expired timestamp") },
         },
       },
     },
@@ -5909,6 +6141,8 @@ app.get("/openapi.json", (c) => {
       schemas: {
         Error: errorSchema,
         Success: successSchema,
+        Address: { type: "string", pattern: "^0x[0-9a-fA-F]{40}$", description: "Ethereum address (EOA or Smart Account)" },
+        DollarAmount: { type: "string", pattern: "^\\d+\\.\\d{1,6}$", description: "Dollar amount as string (e.g. '0.50')" },
       },
       securitySchemes: {
         relayAuth: {
