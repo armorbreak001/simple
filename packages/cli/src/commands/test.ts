@@ -11,7 +11,7 @@
  * Reports are tagged type:canary so they're easy to filter.
  */
 import { parseArgs } from "node:util";
-import { LIGHTHOUSE_URL, DIRECTORY_URL } from "@superdupersimple/agent";
+import { LIGHTHOUSE_URL, DIRECTORY_URL } from "@s-i-m-p-l-e/agent";
 import { privateKeyToAccount } from "viem/accounts";
 import { resolveStore, loadCredentials } from "../store.js";
 import { onboard } from "./onboard.js";

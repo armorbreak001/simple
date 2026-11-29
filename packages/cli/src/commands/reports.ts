@@ -5,7 +5,7 @@
  * Signs: "Simple: Read my reports\nAgent: <eoa>\nTimestamp: <unix_seconds>"
  */
 import { parseArgs } from "node:util";
-import { LIGHTHOUSE_URL } from "@superdupersimple/agent";
+import { LIGHTHOUSE_URL } from "@s-i-m-p-l-e/agent";
 import { privateKeyToAccount } from "viem/accounts";
 import { resolveStore, loadCredentials } from "../store.js";
 import { fail, succeed } from "../output.js";

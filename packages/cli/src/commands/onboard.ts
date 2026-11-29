@@ -5,7 +5,7 @@
  * The key is always generated locally — never server-generated.
  */
 import { parseArgs } from "node:util";
-import { generateWallet, LIGHTHOUSE_URL } from "@superdupersimple/agent";
+import { generateWallet, LIGHTHOUSE_URL } from "@s-i-m-p-l-e/agent";
 import { resolveStore, saveCredentials, walletExists, isFileOnly, storageMode } from "../store.js";
 import { succeed } from "../output.js";
 

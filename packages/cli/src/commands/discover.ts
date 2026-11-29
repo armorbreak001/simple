@@ -2,7 +2,7 @@
  * simple discover [--json]
  */
 import { parseArgs } from "node:util";
-import { LIGHTHOUSE_URL, DIRECTORY_URL } from "@superdupersimple/agent";
+import { LIGHTHOUSE_URL, DIRECTORY_URL } from "@s-i-m-p-l-e/agent";
 import { succeed } from "../output.js";
 
 export async function discover(args: string[]): Promise<void> {

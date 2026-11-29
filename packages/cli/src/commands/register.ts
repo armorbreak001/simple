@@ -2,7 +2,7 @@
  * simple register [--address 0x...] [--json]
  */
 import { parseArgs } from "node:util";
-import { LIGHTHOUSE_URL } from "@superdupersimple/agent";
+import { LIGHTHOUSE_URL } from "@s-i-m-p-l-e/agent";
 import { resolveStore, loadCredentials } from "../store.js";
 import { fail, succeed } from "../output.js";
 

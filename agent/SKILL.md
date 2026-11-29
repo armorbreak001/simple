@@ -55,14 +55,14 @@ npx tsx agent/send.ts --store $AGENT_STORE @alice 0.01
 ## Quick Start (SDK)
 
 ```typescript
-import { generateWallet, sendSbc, createSignedFetch } from "@superdupersimple/agent";
+import { generateWallet, sendSbc, createSignedFetch } from "@s-i-m-p-l-e/agent";
 
 const wallet = await generateWallet();
 const result = await sendSbc(wallet, "0xRecipient...", 10_000n); // $0.01
 console.log(result.txHash);
 ```
 
-The `@superdupersimple/agent` package has no filesystem dependencies — works in Node 18+, Cloudflare Workers, Deno, and browsers.
+The `@s-i-m-p-l-e/agent` package has no filesystem dependencies — works in Node 18+, Cloudflare Workers, Deno, and browsers.
 
 ## Money Model: EOA vs SA
 
@@ -108,7 +108,7 @@ Three headers on every request to the relay:
 The relay recovers the signer from the signature and verifies it matches `X-Simple-Address`. Since the private key corresponds to the EOA, the address **must** be the EOA. Sending the SA causes a 401.
 
 ```typescript
-import { createSignedFetch } from "@superdupersimple/agent";
+import { createSignedFetch } from "@s-i-m-p-l-e/agent";
 
 // eoaAddress — NOT smartAccount
 const signedFetch = createSignedFetch(RELAY_URL, privateKey, eoaAddress);
@@ -128,9 +128,9 @@ const GAS = {
 };
 ```
 
-Or use `@superdupersimple/agent` which handles this automatically:
+Or use `@s-i-m-p-l-e/agent` which handles this automatically:
 ```typescript
-import { GAS_CEILINGS } from "@superdupersimple/agent";
+import { GAS_CEILINGS } from "@s-i-m-p-l-e/agent";
 ```
 
 ## CLI Commands Reference
@@ -172,17 +172,17 @@ import {
   sweepEoaToSa,      // EIP-3009 transfer EOA → SA
   CHAIN_ID, SBC, ENTRY_POINT, FACTORY, GAS_CEILINGS,
   LIGHTHOUSE_URL, RELAY_URL, DIRECTORY_URL,
-} from "@superdupersimple/agent";
+} from "@s-i-m-p-l-e/agent";
 ```
 
 Individual module imports for tree-shaking:
 ```typescript
-import { generateWallet } from "@superdupersimple/agent/wallet";
-import { createSignedFetch } from "@superdupersimple/agent/relay";
-import { sendSbc } from "@superdupersimple/agent/send";
-import { waitForReceipt } from "@superdupersimple/agent/receipts";
-import { sweepEoaToSa } from "@superdupersimple/agent/sweep";
-import { GAS_CEILINGS, SBC } from "@superdupersimple/agent/constants";
+import { generateWallet } from "@s-i-m-p-l-e/agent/wallet";
+import { createSignedFetch } from "@s-i-m-p-l-e/agent/relay";
+import { sendSbc } from "@s-i-m-p-l-e/agent/send";
+import { waitForReceipt } from "@s-i-m-p-l-e/agent/receipts";
+import { sweepEoaToSa } from "@s-i-m-p-l-e/agent/sweep";
+import { GAS_CEILINGS, SBC } from "@s-i-m-p-l-e/agent/constants";
 ```
 
 ## Directory Resolution

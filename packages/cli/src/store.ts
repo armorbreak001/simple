@@ -20,7 +20,7 @@ import {
   CHAIN_ID, RADIUS_RPC, RELAY_URL, SBC, ENTRY_POINT, FACTORY,
   DIRECTORY_URL, LIGHTHOUSE_URL,
   type AgentCredentials,
-} from "@superdupersimple/agent";
+} from "@s-i-m-p-l-e/agent";
 import { keychainAvailable, keychainSave, keychainLoad, keychainBackend } from "./keychain.js";
 
 const DEFAULT_STORE = join(homedir(), ".simple");
@@ -87,7 +87,7 @@ function reconstructCredentials(
 
   if (!map.eoa || !map.smartAccount) return null;
 
-  // Use the constants imported at top-level from @superdupersimple/agent
+  // Use the constants imported at top-level from @s-i-m-p-l-e/agent
   return {
     privateKey: privateKey as `0x${string}`,
     eoa: map.eoa as `0x${string}`,

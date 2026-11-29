@@ -14,11 +14,15 @@ function log(msg: string) {
 }
 
 async function getBalances(): Promise<{ parent: string; pool: string }> {
-  const [pRes, hRes] = await Promise.all([
-    fetch(`${LIGHTHOUSE}/balance/0x25A64853102e0E3f8637033739A2b3e2252b8Dd2`).then(r => r.json()) as any,
-    fetch(`${LIGHTHOUSE}/health`).then(r => r.json()) as any,
-  ]);
-  return { parent: pRes.displayTotal ?? "?", pool: hRes.balanceUsd ?? "?" };
+  try {
+    const [pRes, hRes] = await Promise.all([
+      fetch(`${LIGHTHOUSE}/balance/0x25A64853102e0E3f8637033739A2b3e2252b8Dd2`).then(r => r.json()) as any,
+      fetch(`${LIGHTHOUSE}/health`).then(r => r.json()) as any,
+    ]);
+    return { parent: pRes.displayTotal ?? "?", pool: hRes.balanceUsd ?? "?" };
+  } catch {
+    return { parent: "?", pool: "?" };
+  }
 }
 
 async function countTxs(): Promise<number> {

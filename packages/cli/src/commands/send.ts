@@ -9,7 +9,7 @@
  * --direct   Force direct relay path only (skip lighthouse fallback)
  */
 import { parseArgs } from "node:util";
-import { LIGHTHOUSE_URL, DIRECTORY_URL, type AgentCredentials } from "@superdupersimple/agent";
+import { LIGHTHOUSE_URL, DIRECTORY_URL, type AgentCredentials } from "@s-i-m-p-l-e/agent";
 import { privateKeyToAccount } from "viem/accounts";
 import { resolveStore, loadCredentials } from "../store.js";
 import { fail, succeed } from "../output.js";
@@ -46,7 +46,7 @@ async function resolveRecipient(to: string, json: boolean, toEoa?: boolean): Pro
 
     // Plain address: derive the SA so funds land in the recipient's smart account
     try {
-      const { deriveSmartAccount } = await import("@superdupersimple/agent");
+      const { deriveSmartAccount } = await import("@s-i-m-p-l-e/agent");
       const sa = await deriveSmartAccount(to as Hex);
       if (sa && sa !== to) {
         if (!json) console.log(`📍 ${to.slice(0, 12)}... → SA ${sa.slice(0, 12)}...`);
@@ -78,7 +78,7 @@ async function resolveRecipient(to: string, json: boolean, toEoa?: boolean): Pro
 
   const destination = data.routes[0].destination;
   try {
-    const { deriveSmartAccount } = await import("@superdupersimple/agent");
+    const { deriveSmartAccount } = await import("@s-i-m-p-l-e/agent");
     const sa = await deriveSmartAccount(destination as Hex);
     if (!json) console.log(`📍 Resolved ${to} → ${sa.slice(0, 12)}... (SA of ${destination.slice(0, 12)}...)`);
     return sa;
@@ -96,7 +96,7 @@ async function sendDirect(
   json: boolean,
 ): Promise<{ ok: boolean; submitted: boolean; txHash?: string; userOpHash?: string; pending?: boolean; error?: string }> {
   try {
-    const { sendSbc } = await import("@superdupersimple/agent");
+    const { sendSbc } = await import("@s-i-m-p-l-e/agent");
     const amountMicro = BigInt(Math.round(Number(amountDollars) * 1e6));
     if (!json) console.log("   ⚡ Direct relay path...");
     const result = await sendSbc(creds, to, amountMicro);

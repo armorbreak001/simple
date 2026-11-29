@@ -1,7 +1,7 @@
 /**
  * Agent wallet lifecycle — generate, store, and load.
  *
- * The core wallet generation is now in @superdupersimple/agent.
+ * The core wallet generation is now in @s-i-m-p-l-e/agent.
  * This module wraps it with filesystem persistence for CLI scripts.
  *
  * Private keys NEVER leave this module as strings.

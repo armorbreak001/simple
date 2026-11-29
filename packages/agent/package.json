@@ -1,5 +1,5 @@
 {
-  "name": "@superdupersimple/agent",
+  "name": "@s-i-m-p-l-e/agent",
   "version": "0.9.0",
   "description": "SDK for AI agents using Simple wallets on Radius",
   "repository": {
@@ -8,7 +8,7 @@
     "directory": "packages/agent"
   },
   "license": "MIT",
-  "keywords": ["simple", "wallet", "ai", "agent", "radius", "stablecoin", "sdk"],
+  "keywords": ["simple", "wallet", "ai", "agent", "radius", "stablecoin", "sdk", "gasless"],
   "type": "module",
   "main": "src/index.ts",
   "types": "src/index.ts",
@@ -21,6 +21,10 @@
     "./sweep": "./src/sweep.ts",
     "./constants": "./src/constants.ts",
     "./types": "./src/types.ts"
+  },
+  "files": ["src", "tsconfig.json", "README.md"],
+  "publishConfig": {
+    "access": "public"
   },
   "dependencies": {
     "@types/node": "^26.6.6",
