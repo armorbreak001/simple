@@ -2670,3 +2670,89 @@ describe("Regression: report round 2 fixes", () => {
     expect(text).not.toMatch(/^\s*\{/);
   });
 });
+
+// ── Concurrency: race conditions found by formal verification (#36, #37) ──
+// These fire multiple requests at once against ONE shared env (so they share the
+// same ClaimLock DO + KV) and assert the atomic invariant holds. Without the locks
+// the dedup/escrow read-then-write races let them all through.
+describe("Lighthouse concurrency (#36 faucet double-drip, #37 escrow over-spend)", () => {
+  let app: typeof import("./index").default;
+
+  const FUNDER_SA = "0x9999999999999999999999999999999999999999";
+  const SPONSOR = "0xAbCdEf0123456789AbCdEf0123456789AbCdEf01";
+
+  beforeEach(async () => {
+    vi.resetAllMocks();
+    mockReceiptAmount = 5_000_000n;
+    mockReceiptFrom = "";
+    mockGetAddress.mockResolvedValue(FUNDER_SA);
+    mockGetBalance.mockResolvedValue(1_000_000n); // $1 funder balance
+    mockSendDrip.mockResolvedValue("0xmocktxhash");
+    const mod = await import("./index");
+    app = mod.default;
+  });
+
+  function makeEnv(kv: ReturnType<typeof createMockKV>) {
+    return {
+      FUNDED: kv as unknown as KVNamespace,
+      REPORTS: createMockKV() as unknown as KVNamespace,
+      LIGHTHOUSE_KEY: "0x0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      RADIUS_RPC: "https://rpc.radiustech.xyz",
+      RELAY_URL: "https://relay.superdupersimple.com/rpc/radius",
+      CLAIM_LOCK: createMockClaimLock(), // one DO namespace shared by all requests on this env
+    };
+  }
+
+  function fund(env: unknown, address: string, sponsor?: string) {
+    return app.fetch(
+      new Request("http://localhost/fund", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(sponsor ? { address, sponsor } : { address }),
+      }),
+      env as never,
+    );
+  }
+
+  it("#36: concurrent /fund for the SAME address drips exactly once", async () => {
+    const env = makeEnv(createMockKV());
+    const ADDR = "0xAbCdEf0123456789AbCdEf0123456789AbCdEf01";
+
+    const results = await Promise.all(
+      Array.from({ length: 6 }, () => fund(env, ADDR)),
+    );
+    const statuses = results.map((r) => r.status);
+    const ok = statuses.filter((s) => s === 200).length;
+    const deduped = statuses.filter((s) => s === 409).length;
+
+    expect(ok).toBe(1);          // exactly one request funded (the pool is debited once)
+    expect(deduped).toBe(5);     // the rest were deduped, not funded
+  });
+
+  it("#37: concurrent sponsored /fund cannot over-spend a one-drip budget", async () => {
+    const kv = createMockKV();
+    const env = makeEnv(kv);
+    // Fund the sponsor's escrow with exactly ONE drip ($0.01 = 10000 raw).
+    await kv.put(`escrow:${SPONSOR.toLowerCase()}`, "10000");
+
+    // Two DIFFERENT agents, same sponsor → different dedup keys (so the #36 address lock
+    // does not serialize them); only the per-sponsor escrow mutex (#37) can.
+    const AGENT_A = "0x1111111111111111111111111111111111111111";
+    const AGENT_B = "0x2222222222222222222222222222222222222222";
+
+    const results = await Promise.all([
+      fund(env, AGENT_A, SPONSOR),
+      fund(env, AGENT_B, SPONSOR),
+    ]);
+    const bodies = await Promise.all(results.map((r) => r.json() as Promise<{ ok: boolean; reason?: string }>));
+    const funded = bodies.filter((b) => b.ok).length;
+    const exhausted = bodies.filter((b) => b.reason === "sponsor_budget_exhausted").length;
+
+    expect(funded).toBe(1);      // only one drip's worth of budget existed
+    expect(exhausted).toBe(1);   // the other correctly saw an empty budget
+
+    // Final escrow is exactly 0 — never negative, never resurrected by a lost update.
+    const finalEscrow = await kv.get(`escrow:${SPONSOR.toLowerCase()}`);
+    expect(finalEscrow).toBe("0");
+  });
+});

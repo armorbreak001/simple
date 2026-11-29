@@ -713,87 +713,109 @@ app.post("/fund", async (c) => {
     ? `escrow-agent:${sponsor}:${address.toLowerCase()}`
     : `funded:${address.toLowerCase()}`;
 
-  const existing = await c.env.FUNDED.get(dedupKey);
-  if (existing) {
-    return c.json({ ok: false, reason: "already_funded" }, 409);
+  // ── #36: atomically claim this dedup key before any slow work. The ClaimLock DO
+  // serializes concurrent /fund for the same address, closing the read-then-write race
+  // (the dedup key was previously written only AFTER the on-chain drip). Fast-fail on a
+  // concurrent duplicate; the durable funded:/escrow-agent: key still guards sequential re-funds.
+  const fundLockId = `fund:${dedupKey}`;
+  if (!(await acquireClaimLock(c.env, fundLockId))) {
+    return c.json({ ok: false, reason: "already_funded", hint: "A funding request for this address is already in progress." }, 409);
   }
-
-  // Belt-and-suspenders: also check on-chain SA balance (#17)
-  // Agents funded via batch (/send/batch/prepare) won't have a funded: key
-  // but will have an on-chain balance. Don't double-drip.
-  if (!sponsor) {
-    try {
-      const recipientSA = await deriveRecipientSA(address, c.env);
-      const saBalance = await getSbcBalance(recipientSA, c.env.RADIUS_RPC);
-      if (saBalance > 0n) {
-        // Backfill the funded: key for future fast lookups
-        c.executionCtx.waitUntil(c.env.FUNDED.put(dedupKey, new Date().toISOString()));
-        return c.json({ ok: false, reason: "already_funded", hint: "This address already has a balance." }, 409);
-      }
-    } catch { /* on-chain check failed — fall through to KV dedup only */ }
-  }
-
-  // If sponsored, check and debit the escrow budget
-  if (sponsor) {
-    if (!/^0x[0-9a-fA-F]{40}$/.test(sponsor)) {
-      return c.json({ ok: false, reason: "invalid_sponsor" }, 400);
+  try {
+    const existing = await c.env.FUNDED.get(dedupKey);
+    if (existing) {
+      return c.json({ ok: false, reason: "already_funded" }, 409);
     }
-    const escrowKey = `escrow:${sponsor}`;
-    const escrowBalance = await c.env.FUNDED.get(escrowKey);
-    const budget = escrowBalance ? BigInt(escrowBalance) : 0n;
+
+    // Belt-and-suspenders: also check on-chain SA balance (#17)
+    // Agents funded via batch (/send/batch/prepare) won't have a funded: key
+    // but will have an on-chain balance. Don't double-drip.
+    if (!sponsor) {
+      try {
+        const recipientSA = await deriveRecipientSA(address, c.env);
+        const saBalance = await getSbcBalance(recipientSA, c.env.RADIUS_RPC);
+        if (saBalance > 0n) {
+          // Backfill the funded: key for future fast lookups
+          c.executionCtx.waitUntil(c.env.FUNDED.put(dedupKey, new Date().toISOString()));
+          return c.json({ ok: false, reason: "already_funded", hint: "This address already has a balance." }, 409);
+        }
+      } catch { /* on-chain check failed — fall through to KV dedup only */ }
+    }
+
     const dripAmount = getDripAmount(c.env);
 
-    if (budget < dripAmount) {
-      return c.json({ ok: false, reason: "sponsor_budget_exhausted" }, 403);
-    }
-
-    // Debit escrow
-    await c.env.FUNDED.put(escrowKey, (budget - dripAmount).toString());
-  }
-
-  // Derive the recipient's SimpleAccount address (funds go to SA, not EOA)
-  const recipientSA = await deriveRecipientSA(address, c.env);
-
-  // Check funder balance (the lighthouse SA actually sends the tokens)
-  const funderSA = await getFunderSA(c.env);
-  const balance = await getSbcBalance(funderSA, c.env.RADIUS_RPC);
-  const dripAmount = getDripAmount(c.env);
-
-  if (balance < dripAmount) {
-    // If sponsored, refund the escrow since we can't fulfill
+    // If sponsored, check and debit the escrow budget — atomically per sponsor (#37).
+    // withEscrowLock serializes all escrow:${sponsor} read-modify-write so concurrent
+    // sponsored funds cannot both read the same budget and over-spend.
     if (sponsor) {
-      const escrowKey = `escrow:${sponsor}`;
-      const current = await c.env.FUNDED.get(escrowKey);
-      const restored = (current ? BigInt(current) : 0n) + dripAmount;
-      await c.env.FUNDED.put(escrowKey, restored.toString());
+      if (!/^0x[0-9a-fA-F]{40}$/.test(sponsor)) {
+        return c.json({ ok: false, reason: "invalid_sponsor" }, 400);
+      }
+      let debited: boolean;
+      try {
+        debited = await withEscrowLock(c.env, sponsor, async () => {
+          const escrowKey = `escrow:${sponsor}`;
+          const escrowBalance = await c.env.FUNDED.get(escrowKey);
+          const budget = escrowBalance ? BigInt(escrowBalance) : 0n;
+          if (budget < dripAmount) return false;
+          await c.env.FUNDED.put(escrowKey, (budget - dripAmount).toString());
+          return true;
+        });
+      } catch {
+        return c.json({ ok: false, reason: "escrow_busy", hint: "Escrow is busy, retry shortly." }, 503);
+      }
+      if (!debited) {
+        return c.json({ ok: false, reason: "sponsor_budget_exhausted" }, 403);
+      }
     }
-    return c.json({ ok: false, reason: "depleted" }, 503);
-  }
 
-  // Build and submit sponsored UserOp — send to the recipient's SA
-  try {
-    const txHash = await sendDrip(c.env, funderSA, recipientSA, dripAmount);
+    // Derive the recipient's SimpleAccount address (funds go to SA, not EOA)
+    const recipientSA = await deriveRecipientSA(address, c.env);
 
-    // Mark as funded
-    await c.env.FUNDED.put(dedupKey, new Date().toISOString());
+    // Check funder balance (the lighthouse SA actually sends the tokens)
+    const funderSA = await getFunderSA(c.env);
+    const balance = await getSbcBalance(funderSA, c.env.RADIUS_RPC);
 
-    // Increment rate limit counters for unsponsored drips
-    if (!sponsor) {
-      const ip = c.req.header("cf-connecting-ip") ?? c.req.header("x-forwarded-for")?.split(",")[0]?.trim() ?? "unknown";
-      await incrementFaucetCounters(c.env, ip);
+    if (balance < dripAmount) {
+      // If sponsored, refund the escrow since we can't fulfill
+      if (sponsor) {
+        await withEscrowLock(c.env, sponsor, async () => {
+          const escrowKey = `escrow:${sponsor}`;
+          const current = await c.env.FUNDED.get(escrowKey);
+          await c.env.FUNDED.put(escrowKey, ((current ? BigInt(current) : 0n) + dripAmount).toString());
+        }).catch(() => { /* best-effort refund */ });
+      }
+      return c.json({ ok: false, reason: "depleted" }, 503);
     }
 
-    return c.json({ ok: true, txHash, amount: dripAmount.toString(), recipientSA, sponsor: sponsor ?? null });
-  } catch (e) {
-    // Refund escrow on failure
-    if (sponsor) {
-      const escrowKey = `escrow:${sponsor}`;
-      const current = await c.env.FUNDED.get(escrowKey);
-      const restored = (current ? BigInt(current) : 0n) + dripAmount;
-      await c.env.FUNDED.put(escrowKey, restored.toString());
+    // Build and submit sponsored UserOp — send to the recipient's SA
+    try {
+      const txHash = await sendDrip(c.env, funderSA, recipientSA, dripAmount);
+
+      // Mark as funded
+      await c.env.FUNDED.put(dedupKey, new Date().toISOString());
+
+      // Increment rate limit counters for unsponsored drips
+      if (!sponsor) {
+        const ip = c.req.header("cf-connecting-ip") ?? c.req.header("x-forwarded-for")?.split(",")[0]?.trim() ?? "unknown";
+        await incrementFaucetCounters(c.env, ip);
+      }
+
+      return c.json({ ok: true, txHash, amount: dripAmount.toString(), recipientSA, sponsor: sponsor ?? null });
+    } catch (e) {
+      // Refund escrow on failure
+      if (sponsor) {
+        await withEscrowLock(c.env, sponsor, async () => {
+          const escrowKey = `escrow:${sponsor}`;
+          const current = await c.env.FUNDED.get(escrowKey);
+          await c.env.FUNDED.put(escrowKey, ((current ? BigInt(current) : 0n) + dripAmount).toString());
+        }).catch(() => { /* best-effort refund */ });
+      }
+      console.error("[Lighthouse] Fund error:", (e as Error).message);
+      return c.json({ ok: false, reason: "send_failed", error: (e as Error).message }, 500);
     }
-    console.error("[Lighthouse] Fund error:", (e as Error).message);
-    return c.json({ ok: false, reason: "send_failed", error: (e as Error).message }, 500);
+  } finally {
+    await releaseClaimLock(c.env, fundLockId);
   }
 });
 
@@ -847,8 +869,20 @@ app.post("/onboard", async (c) => {
 
   // Check sponsor escrow
   const escrowKey = `escrow:${sponsor}`;
-  const escrowBalance = await c.env.FUNDED.get(escrowKey);
-  const budget = escrowBalance ? BigInt(escrowBalance) : 0n;
+  // Atomically reserve the sponsor's full budget per sponsor (#37): read + zero under the
+  // escrow mutex so a concurrent /fund or /onboard can't also spend it. Refunded on any
+  // failure path below.
+  let budget: bigint;
+  try {
+    budget = await withEscrowLock(c.env, sponsor, async () => {
+      const escrowBalance = await c.env.FUNDED.get(escrowKey);
+      const b = escrowBalance ? BigInt(escrowBalance) : 0n;
+      if (b > 0n) await c.env.FUNDED.put(escrowKey, "0");
+      return b;
+    });
+  } catch {
+    return c.json({ ok: false, reason: "escrow_busy", hint: "Escrow is busy, retry shortly." }, 503);
+  }
   const dripAmount = getDripAmount(c.env); // $0.01 seed from lighthouse
 
   if (budget === 0n) {
@@ -860,6 +894,11 @@ app.post("/onboard", async (c) => {
   const lighthouseBalance = await getSbcBalance(funderSA, c.env.RADIUS_RPC);
 
   if (lighthouseBalance < dripAmount) {
+    // Refund the reserved budget — we zeroed it above but can't fulfill.
+    await withEscrowLock(c.env, sponsor, async () => {
+      const current = await c.env.FUNDED.get(escrowKey);
+      await c.env.FUNDED.put(escrowKey, ((current ? BigInt(current) : 0n) + budget).toString());
+    }).catch(() => { /* best-effort refund */ });
     return c.json({ ok: false, reason: "depleted" }, 503);
   }
 
@@ -869,8 +908,7 @@ app.post("/onboard", async (c) => {
     // Step 2: Send the sponsor's full budget to the agent's wallet
     // This is the user's money — goes directly to the agent, not held by lighthouse
     const budgetTxHash = await sendDrip(c.env, funderSA, radiusSA, budget);
-    // Clear escrow — all funds now in agent's wallet
-    await c.env.FUNDED.put(escrowKey, "0");
+    // Escrow was already reserved (zeroed) atomically above; nothing more to debit.
 
     const totalFunded = dripAmount + budget;
 
@@ -939,8 +977,11 @@ app.post("/onboard", async (c) => {
       },
     });
   } catch (e) {
-    // Refund escrow
-    await c.env.FUNDED.put(escrowKey, (budget).toString());
+    // Refund the reserved budget under the escrow mutex (additive, survives concurrent deposits).
+    await withEscrowLock(c.env, sponsor, async () => {
+      const current = await c.env.FUNDED.get(escrowKey);
+      await c.env.FUNDED.put(escrowKey, ((current ? BigInt(current) : 0n) + budget).toString());
+    }).catch(() => { /* best-effort refund */ });
     return c.json({ ok: false, reason: "send_failed", error: (e as Error).message }, 500);
   }
 });
@@ -4632,13 +4673,22 @@ app.post("/escrow", async (c) => {
   }
 
   const escrowKey = `escrow:${sponsor}`;
-  const existing = await c.env.FUNDED.get(escrowKey);
-  const current = existing ? BigInt(existing) : 0n;
   // Use the verified on-chain amount (not the claimed amount)
   const verifiedAmount = transferCheck.amount!;
-  const newTotal = current + verifiedAmount;
-
-  await c.env.FUNDED.put(escrowKey, newTotal.toString());
+  // Atomic credit under the per-sponsor escrow mutex (#37) — concurrent deposits/debits
+  // must not lose this update.
+  let newTotal: bigint;
+  try {
+    newTotal = await withEscrowLock(c.env, sponsor, async () => {
+      const existing = await c.env.FUNDED.get(escrowKey);
+      const current = existing ? BigInt(existing) : 0n;
+      const total = current + verifiedAmount;
+      await c.env.FUNDED.put(escrowKey, total.toString());
+      return total;
+    });
+  } catch {
+    return c.json({ ok: false, reason: "escrow_busy", hint: "Escrow is busy, retry shortly." }, 503);
+  }
   // Mark tx hash as used to prevent replay (unified across escrow + paylink)
   await c.env.FUNDED.put(txUsedKey, JSON.stringify({
     purpose: "escrow",
@@ -4734,8 +4784,19 @@ app.post("/escrow/close", async (c) => {
     return c.json({ ok: false, reason: "invalid_signature", hint: "Signature must be from the sponsor wallet." }, 403);
   }
   const escrowKey = `escrow:${sponsor}`;
-  const balance = await c.env.FUNDED.get(escrowKey);
-  const remaining = balance ? BigInt(balance) : 0n;
+  // Atomically reserve the remaining balance (#37): read + clear under the escrow mutex so a
+  // concurrent /fund or deposit can't race the close. Restored if the send fails.
+  let remaining: bigint;
+  try {
+    remaining = await withEscrowLock(c.env, sponsor, async () => {
+      const balance = await c.env.FUNDED.get(escrowKey);
+      const r = balance ? BigInt(balance) : 0n;
+      if (r > 0n) await c.env.FUNDED.delete(escrowKey);
+      return r;
+    });
+  } catch {
+    return c.json({ ok: false, reason: "escrow_busy", hint: "Escrow is busy, retry shortly." }, 503);
+  }
 
   if (remaining === 0n) {
     return c.json({ ok: true, returned: "0", message: "No remaining budget" });
@@ -4747,8 +4808,7 @@ app.post("/escrow/close", async (c) => {
     const sponsorSA = await deriveRecipientSA(sponsor, c.env);
     const txHash = await sendDrip(c.env, funderSA, sponsorSA, remaining);
 
-    // Clear the escrow
-    await c.env.FUNDED.delete(escrowKey);
+    // Escrow already cleared atomically above.
 
     return c.json({
       ok: true,
@@ -4757,6 +4817,11 @@ app.post("/escrow/close", async (c) => {
       displayReturned: `$${(Number(remaining) / 1e6).toFixed(2)}`,
     });
   } catch (e) {
+    // Send failed — restore the reserved balance under the escrow mutex.
+    await withEscrowLock(c.env, sponsor, async () => {
+      const current = await c.env.FUNDED.get(escrowKey);
+      await c.env.FUNDED.put(escrowKey, ((current ? BigInt(current) : 0n) + remaining).toString());
+    }).catch(() => { /* best-effort restore */ });
     return c.json({ ok: false, reason: "send_failed", error: (e as Error).message }, 500);
   }
 });
@@ -5184,6 +5249,37 @@ async function acquireClaimLock(env: Env, claimId: string): Promise<boolean> {
 async function releaseClaimLock(env: Env, claimId: string): Promise<void> {
   const stub = env.CLAIM_LOCK.get(env.CLAIM_LOCK.idFromName(claimId));
   await stub.fetch(new Request("https://lock/release", { method: "POST" }));
+}
+
+// ── Per-sponsor escrow mutex (#37) ──
+// Serializes every read-modify-write of `escrow:${sponsor}` so concurrent sponsored
+// funding cannot lose an update or over-spend the budget. Uses the ClaimLock DO
+// (single-threaded per id) under a distinct `escrow-lock:` id namespace.
+// Blocking (bounded retry) — distinct-agent funding for the same sponsor is legitimate
+// and should serialize, not error. ~12s budget covers a slow on-chain send held by
+// /onboard or /escrow/close for the same sponsor.
+async function acquireEscrowLock(env: Env, sponsor: string): Promise<boolean> {
+  const id = `escrow-lock:${sponsor.toLowerCase()}`;
+  for (let i = 0; i < 60; i++) {
+    if (await acquireClaimLock(env, id)) return true;
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  return false;
+}
+
+async function releaseEscrowLock(env: Env, sponsor: string): Promise<void> {
+  await releaseClaimLock(env, `escrow-lock:${sponsor.toLowerCase()}`);
+}
+
+// Run `fn` holding the per-sponsor escrow mutex. Throws "escrow_lock_timeout" if the
+// lock cannot be acquired within the retry budget. Always releases.
+async function withEscrowLock<T>(env: Env, sponsor: string, fn: () => Promise<T>): Promise<T> {
+  if (!(await acquireEscrowLock(env, sponsor))) throw new Error("escrow_lock_timeout");
+  try {
+    return await fn();
+  } finally {
+    await releaseEscrowLock(env, sponsor);
+  }
 }
 
 // POST /claim/create — create a receive code (paylink)
