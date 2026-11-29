@@ -141,11 +141,11 @@ const app = new Hono<{ Bindings: Env }>();
 app.use("*", cors());
 
 // ── Faucet rate limiting ──
-// Per-IP: max 10 funded wallets per day (anti-abuse, not budget).
-// Global: unlimited — if the pool has funds, serve them. The funder SA balance IS the limit.
-const FAUCET_IP_LIMIT = 10;
-const FAUCET_GLOBAL_LIMIT = 1_000_000; // effectively unlimited — pool balance is the real cap
-const FAUCET_WINDOW = 86400; // 24 hours in seconds
+// No artificial limits — the funder SA balance is the real cap.
+// If the pool has funds, serve them. If it's empty, /fund returns "depleted".
+const FAUCET_IP_LIMIT = Infinity;
+const FAUCET_GLOBAL_LIMIT = Infinity;
+const FAUCET_WINDOW = 86400; // 24 hours in seconds (TTL for KV counters)
 
 async function checkFaucetRateLimit(env: Env, ip: string): Promise<{ allowed: boolean; reason?: string }> {
   const today = new Date().toISOString().slice(0, 10); // YYYY-MM-DD
@@ -180,11 +180,9 @@ async function incrementFaucetCounters(env: Env, ip: string): Promise<void> {
 }
 
 // ── Relay rate limiting (per-address) ──
-// Prevents abuse, not budget — the paymaster sponsors gas, we control it.
-// Per-address: 200/day (enough for 200 sends or 10 batches of 20).
-// Global: 50,000/day (enough for 10K+ agents with economy transactions).
-const RELAY_ADDR_LIMIT = 200;
-const RELAY_GLOBAL_LIMIT = 50_000;
+// No artificial limits — the paymaster budget is the real constraint.
+const RELAY_ADDR_LIMIT = Infinity;
+const RELAY_GLOBAL_LIMIT = Infinity;
 
 async function checkRelayRateLimit(env: Env, address: string): Promise<{ allowed: boolean; reason?: string }> {
   const today = new Date().toISOString().slice(0, 10);
@@ -3499,9 +3497,9 @@ app.post("/fund/batch", async (c) => {
   if (!body?.addresses || !Array.isArray(body.addresses) || body.addresses.length === 0) {
     return c.json({ ok: false, reason: "missing_addresses" }, 400);
   }
-  // Reduce batch size to match per-IP rate limit
-  if (body.addresses.length > FAUCET_IP_LIMIT) {
-    return c.json({ ok: false, reason: `max_${FAUCET_IP_LIMIT}_per_batch` }, 400);
+  // Batch size cap — 50 per request to keep KV writes reasonable
+  if (body.addresses.length > 50) {
+    return c.json({ ok: false, reason: "max_50_per_batch" }, 400);
   }
 
   const dripAmount = getDripAmount(c.env);
@@ -3551,9 +3549,8 @@ app.post("/fund/batch", async (c) => {
 // ── Batch fund from caller's own SA (swarm pattern) ──
 // Parent agent funds multiple children from its own balance, not the faucet.
 // Returns a batch of /send/propose results (each child gets its own proposal).
-// Per-wallet swarm limit (#7) — anti-abuse, not budget.
-// With batch prepare (20 per UserOp), 500 children = 25 relay hits.
-const SWARM_PER_PARENT_DAILY_LIMIT = 500;
+// Per-wallet swarm limit — no artificial cap.
+const SWARM_PER_PARENT_DAILY_LIMIT = Infinity;
 
 app.post("/fund/batch/self", async (c) => {
   const body = await c.req.json<{
