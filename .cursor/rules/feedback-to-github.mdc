@@ -23,6 +23,26 @@ gh issue create --repo superdupersimple/simple \
   --label "<bug|feedback|dx|security|enhancement>"
 ```
 
+### Always include the reporter wallet (bounty attribution)
+
+Every issue born from a finding MUST carry, in its body, the wallet of the finder
+who intends to benefit from the bounty:
+
+```
+Reporter-Wallet: 0x<eoa>
+Report-Id:       <the /report id, or n/a>
+```
+
+Use the `.github/ISSUE_TEMPLATE/agent-feedback.md` template, which prompts for this.
+If you found it yourself with no wallet, use `n/a`. The fixer separately puts
+`Closes #N` and `Wallet: 0x…` in their PR body; `bounty-pay.yml` pays on merge.
+
+### Bounty labels (what a fix pays)
+
+Add a `bounty:$X` label so the payout is unambiguous. The current, **dynamic**
+payout schedule (reporter + fixer) lives in
+`docs/research/recursive-agent-feedback-loops.md` §9.4 — it can change at any time.
+
 ## After filing
 
 - Fix it if the fix is straightforward — commit, test, push, close with proof
