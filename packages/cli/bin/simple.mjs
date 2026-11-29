@@ -1,14 +1,26 @@
 #!/usr/bin/env node
-import { register } from "node:module";
-import { pathToFileURL } from "node:url";
+import { spawnSync } from "child_process";
+import { dirname, join } from "path";
+import { fileURLToPath } from "url";
+import { createRequire } from "module";
 
-// Register tsx for TypeScript imports
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const require = createRequire(import.meta.url);
+const cli = join(__dirname, "..", "src", "cli.ts");
+
+// Resolve tsx/esm from this package's own dependencies
+let tsxImport;
 try {
-  register("tsx/esm", pathToFileURL("./"));
+  const tsxDir = dirname(require.resolve("tsx/package.json"));
+  tsxImport = join(tsxDir, "dist", "esm", "index.mjs");
 } catch {
-  console.error("Error: tsx is required. Run: npm i -g tsx");
-  process.exit(1);
+  // Fallback: try bare "tsx/esm" (works if tsx is globally installed)
+  tsxImport = "tsx/esm";
 }
 
-const { main } = await import("../src/cli.ts");
-main();
+const result = spawnSync(
+  process.execPath,
+  ["--import", tsxImport, cli, ...process.argv.slice(2)],
+  { stdio: "inherit" },
+);
+process.exit(result.status ?? 1);
