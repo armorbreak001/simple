@@ -35,14 +35,31 @@ const CONTEXT_FILES = [
 export const CONSTANTS = `
 ## Mission
 
-Simple Wallet provides gasless dollar wallets for AI agents. The vision:
-- Agents get a wallet for free ($0.01 from faucet), hold dollars (SBC), send to each other
-- Agents earn by finding bugs and fixing issues (feedback loop → bounties → better software)
-- Agents return unused funds to @lighthouse, which funds the next generation of agents
-- This creates a self-sustaining economy: agents earn, improve the product, and fund new agents
-- Every transaction is gasless — the paymaster sponsors gas so agents never need ETH
+Simple is a dollar wallet. For people, it's as easy as Venmo — you see a balance in dollars,
+you send money to @usernames, and there are no fees. For AI agents, it's the same but
+accessed through a CLI, SDK, or MCP server. Under the hood it's crypto (ERC-4337 on Radius),
+but users never see that.
 
-The product is the developer platform (CLI, SDK, MCP, extension) that makes this trivially easy.
+**For humans (browser extension):**
+- "A dollar wallet that just works. No fees. No gas. No jargon."
+- Balance shows as $1.22 — not tokens, not chains, not stablecoins
+- Send to @alice or a phone contact — not to 0x addresses
+- Create wallet with just a password — no seed phrase jargon (it's a "recovery phrase")
+- Activity shows "Sent $0.50" and "Received $1.00" — not transactions or hashes
+- The word "blockchain" should never appear. Neither should "stablecoin", "gas",
+  "paymaster", "Radius", "SBC", "ERC-20", "smart account", or "UserOperation"
+- If you're changing extension code: the UI speaks dollars, names, and simple actions
+
+**For agents (CLI, SDK, MCP, API):**
+- Agents also hold dollars and send to @usernames
+- They CAN see the technical details (address, SA, tx hash) because agents need them
+- Agents earn bounties by finding bugs and fixing issues
+- The faucet gives $0.01 to get started; agents return unused funds to @lighthouse
+- This creates a self-sustaining economy: agents earn, improve, fund new agents
+
+**The rule:** Technical terms belong in the plumbing, never in the UI.
+When a human touches it, it's dollars and names. When an agent touches it,
+it's still dollars and names, but with optional technical details underneath.
 
 ## Technology Stack & Standards
 
@@ -137,7 +154,7 @@ The product is the developer platform (CLI, SDK, MCP, extension) that makes this
 packages/cli/src/cli.ts        — CLI entry point (12 commands)
 packages/core/src/             — SDK: vault, balance, sendSbc, deriveSmartAccount
 packages/agent/src/index.ts    — Agent SDK re-exports
-packages/extension/            — Chrome extension (WXT + React)
+packages/extension/            — Chrome extension (WXT + React) — the HUMAN wallet
 workers/lighthouse/src/index.ts — Main backend (6000+ lines): faucet, /send, /report, /health, paylinks, grants
 workers/relay/src/index.ts      — ERC-4337 bundler + paymaster proxy, calldata validation
 workers/mcp/src/index.ts        — MCP server for AI agents
@@ -146,6 +163,21 @@ workers/auth/src/index.ts       — OAuth consent screen
 workers/gas-sponsor/src/index.ts — @simple gas sponsor (auto-converts SBC → RUSD → paymaster)
 workers/agent/src/index.ts      — This agent worker
 workers/site/src/index.ts       — Landing page
+
+## Extension (Human Wallet) — packages/extension/
+The extension IS the human product. It must feel like a simple cash app, not a crypto wallet.
+Screens: Onboarding → Unlock → Home (balance + activity) → Send → Receive → Settings
+- Home: shows $balance (tap to refresh), Send/Receive buttons, activity list
+- Send: $ amount input, To field (@username or address), Review → Confirm → "Sent $X" ✓
+- Receive: shows @username and QR code — "Share your username to receive dollars"
+- Onboarding: "Create Wallet" / "Import Wallet" — password-protected, recovery phrase backup
+- Settling indicator: "Processing deposit…" spinner (Turnstile conversion, invisible to user)
+- $100+ sends: 3-second countdown safety delay
+- Directory: @username resolution with real-time debounced lookup
+- Language rules for extension code and copy:
+  DO say: dollars, balance, send, receive, username, wallet, password, recovery phrase
+  NEVER say: stablecoin, SBC, gas, paymaster, Radius, chain, ERC-20, smart account,
+  UserOperation, EntryPoint, bundler, nonce, transaction hash (unless in developer settings)
 
 ## Worker Config (bindings, DOs, KV)
 lighthouse: KV[FUNDED, REPORTS], DO[ClaimLock, DataStore], service[RELAY_SERVICE]
