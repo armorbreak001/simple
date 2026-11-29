@@ -1360,13 +1360,8 @@ app.post("/send/prepare", async (c) => {
       args: [SBC, 0n, calldata],
     });
 
-    // Get nonce from EntryPoint
-    const nonce = await publicClient.readContract({
-      address: ENTRY_POINT,
-      abi: [{ name: "getNonce", type: "function", inputs: [{ name: "sender", type: "address" }, { name: "key", type: "uint192" }], outputs: [{ name: "", type: "uint256" }], stateMutability: "view" }],
-      functionName: "getNonce",
-      args: [senderSA, 0n],
-    });
+    // Get nonce with pending-nonce tracking to avoid concurrent collisions (#18)
+    const nonce = await getNextNonce(publicClient, senderSA, c.env);
 
     // Check if account is deployed (need initCode if not)
     const code = await publicClient.getCode({ address: senderSA });
@@ -1614,13 +1609,8 @@ app.post("/send/batch/prepare", async (c) => {
       ],
     });
 
-    // Get nonce from EntryPoint
-    const nonce = await publicClient.readContract({
-      address: ENTRY_POINT,
-      abi: [{ name: "getNonce", type: "function", inputs: [{ name: "sender", type: "address" }, { name: "key", type: "uint192" }], outputs: [{ name: "", type: "uint256" }], stateMutability: "view" }],
-      functionName: "getNonce",
-      args: [senderSA, 0n],
-    });
+    // Get nonce with pending-nonce tracking to avoid concurrent collisions (#18)
+    const nonce = await getNextNonce(publicClient, senderSA, c.env);
 
     // Check if account is deployed
     const code = await publicClient.getCode({ address: senderSA });
@@ -1840,7 +1830,17 @@ app.post("/send/execute", async (c) => {
 
     const result = await resp.json() as { result?: string; error?: { message: string } };
     if (result.error) {
-      return c.json({ ok: false, reason: "bundler_rejected", error: result.error.message }, 400);
+      const errMsg = result.error.message || "";
+      // Detect nonce conflicts (AA25) so callers know to re-prepare (#18)
+      if (/AA25|invalid.*nonce|nonce.*invalid|already known|replacement underpriced/i.test(errMsg)) {
+        return c.json({
+          ok: false,
+          reason: "nonce_conflict",
+          hint: "Another transaction from this wallet is pending or just landed. Call /send/prepare again to get a fresh nonce.",
+          error: errMsg,
+        }, 409);
+      }
+      return c.json({ ok: false, reason: "bundler_rejected", error: errMsg }, 400);
     }
 
     const opHash = result.result;
@@ -6748,6 +6748,7 @@ All lighthouse errors follow the shape: \`{ ok: false, reason: "...", hint?: "..
 | \`already_funded\` | 409 | Address was already onboarded |
 | \`depleted\` | 503 | Lighthouse pool empty |
 | \`relay_rate_limited\` | 429 | Per-address daily limit hit |
+| \`nonce_conflict\` | 409 | Another tx from this wallet is pending — re-prepare |
 | \`bundler_rejected\` | 400 | Bundler refused the UserOp |
 | \`paymaster_rate_limited\` | 429 | Paymaster rate-limited — retry in 30-60s |
 | \`paymaster_error\` | 502 | Paymaster returned an error (not rate limit) |
@@ -6854,6 +6855,47 @@ function getDripAmount(env: Env): bigint {
 function getPrivateKey(env: Env): Hex {
   const key = env.LIGHTHOUSE_KEY;
   return (key.startsWith("0x") ? key : `0x${key}`) as Hex;
+}
+
+/**
+ * Get the next nonce for a sender SA, accounting for in-flight UserOps (#18).
+ * Uses KV as a best-effort pending nonce tracker: if another prepare recently
+ * reserved a nonce, the next prepare gets nonce+1 to avoid collisions.
+ * Falls back to on-chain nonce if KV read fails or pending has expired.
+ */
+async function getNextNonce(
+  publicClient: ReturnType<typeof createPublicClient>,
+  senderSA: Hex,
+  env: Env,
+): Promise<bigint> {
+  // Read on-chain nonce
+  const onChainNonce: bigint = await publicClient.readContract({
+    address: ENTRY_POINT,
+    abi: [{ name: "getNonce", type: "function", inputs: [{ name: "sender", type: "address" }, { name: "key", type: "uint192" }], outputs: [{ name: "", type: "uint256" }], stateMutability: "view" }],
+    functionName: "getNonce",
+    args: [senderSA, 0n],
+  });
+
+  // Check KV for a pending nonce (set by a concurrent prepare)
+  const pendingKey = `pending-nonce:${senderSA.toLowerCase()}`;
+  try {
+    const pendingRaw = await env.FUNDED.get(pendingKey);
+    if (pendingRaw) {
+      const pendingNonce = BigInt(pendingRaw);
+      // Use the higher of on-chain and pending — on-chain advances as txs land
+      const nonce = onChainNonce > pendingNonce ? onChainNonce : pendingNonce;
+      // Reserve nonce+1 for the next concurrent prepare (30s TTL)
+      await env.FUNDED.put(pendingKey, (nonce + 1n).toString(), { expirationTtl: 30 });
+      return nonce;
+    }
+  } catch { /* KV failure — fall through to on-chain nonce */ }
+
+  // No pending nonce — reserve on-chain nonce+1 for concurrent prepares
+  try {
+    await env.FUNDED.put(pendingKey, (onChainNonce + 1n).toString(), { expirationTtl: 30 });
+  } catch { /* best-effort */ }
+
+  return onChainNonce;
 }
 
 /** Derive a recipient EOA's SimpleAccount address on Radius */
