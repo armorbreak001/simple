@@ -1203,9 +1203,9 @@ function personalSign(hash, privateKey) {
         },
         consolidate: {
           method: "POST",
-          url: "https://api.superdupersimple.com/consolidate",
+          url: "https://api.superdupersimple.com/consolidate/prepare",
           body: { from: eoa },
-          note: "Move funds stuck on your EOA back to your SA — gasless via EIP-3009.",
+          note: "Move funds stuck on your EOA back to your SA — gasless via EIP-3009. 3-step flow: /consolidate/prepare → sign → /consolidate/execute → sign → /consolidate/submit.",
         },
         balance: `https://api.superdupersimple.com/balance/${eoa}`,
         swap: "https://swap.stablecoin.xyz",
@@ -1554,7 +1554,7 @@ app.post("/send/prepare", async (c) => {
       // Also check EOA balance — if funds are stranded on EOA, hint to sweep
       const eoaBalance = await getSbcBalance(senderEoa, c.env.RADIUS_RPC);
       const sweepHint = eoaBalance > 0n
-        ? `Your EOA has $${(Number(eoaBalance) / 1e6).toFixed(4)} — call POST /consolidate to sweep EOA funds into your SA first.`
+        ? `Your EOA has $${(Number(eoaBalance) / 1e6).toFixed(4)} — call POST /consolidate/prepare to sweep EOA funds into your SA first.`
         : undefined;
       return c.json({
         ok: false,
@@ -1566,7 +1566,7 @@ app.post("/send/prepare", async (c) => {
           ?? (paylinkHolds > 0n
             ? `$${(Number(paylinkHolds) / 1e6).toFixed(4)} held for pending paylinks.`
             : "Check your balance with GET /balance/{eoa}."),
-        ...(sweepHint ? { action: "sweep", endpoint: "POST /consolidate", body: { eoa: senderEoa } } : {}),
+        ...(sweepHint ? { action: "sweep", endpoint: "POST /consolidate/prepare", body: { from: senderEoa } } : {}),
       }, 400);
     }
 
