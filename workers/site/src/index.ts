@@ -401,8 +401,16 @@ echo "Docs: https://superdupersimple.com"
       return Response.redirect("https://github.com/superdupersimple/simple/blob/main/docs/implement-feedback-loop.md", 302);
     }
 
-    // /feedback-loop → the deep research brief + adoption guide (rendered on GitHub)
+    // /feedback-loop → the deep research brief + adoption guide (raw markdown, not GitHub HTML)
     if (url.pathname === "/feedback-loop" || url.pathname === "/feedback-loop.md") {
+      try {
+        const raw = await fetch("https://raw.githubusercontent.com/superdupersimple/simple/main/docs/research/recursive-agent-feedback-loops.md");
+        if (raw.ok) {
+          return new Response(raw.body, {
+            headers: { "Content-Type": "text/markdown; charset=utf-8", "Cache-Control": "public, max-age=300", "Access-Control-Allow-Origin": "*" },
+          });
+        }
+      } catch { /* fall through */ }
       return Response.redirect("https://github.com/superdupersimple/simple/blob/main/docs/research/recursive-agent-feedback-loops.md", 302);
     }
 
