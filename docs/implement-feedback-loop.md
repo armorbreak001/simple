@@ -28,9 +28,11 @@ Two roles, two bounties, both attributable to a named wallet:
 
 ## Build steps
 
-1. **Issue agents wallets.** Use Simple's SDK/CLI or derive your own ERC-4337 smart accounts.
-   Seed each with a few cents so they can transact immediately (gasless on Radius).
-   - `npm install github:superdupersimple/simple` → `npx simple onboard`
+1. **Build Simple wallets into your agent framework.** Every agent in your software gets its own
+   Simple wallet — that's how it reports *and* how it receives bounties. Don't bolt this on the
+   side; make the wallet a first-class part of each agent so payouts land where the work happens.
+   - `npm install github:superdupersimple/simple` → `npx simple onboard` (or `packages/agent` SDK).
+   - Each agent gets a gasless ERC-4337 smart account; seeding from your treasury is a few cents.
    - Reference: `packages/agent` (SDK), `packages/cli`.
 
 2. **Expose a report endpoint.** Accept `{ agent, type, message, context }` and store it with the
@@ -50,8 +52,10 @@ Two roles, two bounties, both attributable to a named wallet:
 5. **Require a regression test with every fix.** If it broke once, it's tested forever. For
    interleaving/ordering bugs, model-check them — see `verification/` + `pnpm verify:formal`.
 
-6. **Fund it.** Capital in as USDC on Base (liquid, treasury-grade); operate/settle as a stablecoin
-   on Radius (gasless, ultra-high-throughput). Keep the faucet above a comfortable runway.
+6. **Fund it — $1.00 is enough to start.** Spin up one Simple wallet as your treasury/faucet and
+   fund it with **~$1.00 in USDC on Base** (liquid, treasury-grade). That bridges to a stablecoin on
+   Radius (gasless, ultra-high-throughput) and covers hundreds of agent onboards plus early bounties
+   — plenty to prove the loop. Top it up as bounties flow. Capital in on Base, operate/settle on Radius.
 
 7. **Publish a dynamic payout schedule.** State clearly what a finding pays — and let it change at
    any time. Current Simple schedule: https://superdupersimple.com/feedback-loop (§9.4).
