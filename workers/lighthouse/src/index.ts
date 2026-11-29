@@ -38,6 +38,7 @@ interface Env {
   DRIP_AMOUNT?: string; // override via env var, default 10000 ($0.01 SBC, 6 decimals)
   MCP_INTERNAL_SECRET?: string; // shared secret for MCP→lighthouse internal calls (#48)
   CLAIM_LOCK: DurableObjectNamespace; // Durable Object for atomic claim locking (#36)
+  DATA_STORE: DurableObjectNamespace; // DO-backed KV replacement — bypasses daily write limits (#13)
 }
 
 // ── ClaimLock Durable Object (#36) ──
@@ -68,6 +69,129 @@ export class ClaimLock implements DurableObject {
     }
 
     return new Response("Not found", { status: 404 });
+  }
+}
+
+// ── DataStore Durable Object (#13) ──
+// High-frequency KV replacement using DO SQLite storage.
+// Cloudflare free-tier KV has 1000 writes/day. DO storage has no daily limit.
+// A transparent DOKVProxy wraps this DO so existing c.env.FUNDED / c.env.REPORTS
+// code works unchanged — writes go to DO, reads check DO then KV fallback.
+export class DataStore implements DurableObject {
+  constructor(private state: DurableObjectState) {}
+
+  async fetch(request: Request): Promise<Response> {
+    const url = new URL(request.url);
+    const p = url.pathname;
+
+    // GET /g/<key> — get value
+    if (request.method === "GET" && p.startsWith("/g/")) {
+      const key = decodeURIComponent(p.slice(3));
+      const entry = await this.state.storage.get<{ v: string; exp?: number }>(key);
+      if (!entry) return Response.json({ v: null }, { status: 404 });
+      if (entry.exp && entry.exp < Date.now()) {
+        this.state.storage.delete(key);
+        return Response.json({ v: null }, { status: 404 });
+      }
+      return Response.json({ v: entry.v });
+    }
+
+    // POST /p — put {k, v, ttl?}
+    if (request.method === "POST" && p === "/p") {
+      const { k, v, ttl } = await request.json() as { k: string; v: string; ttl?: number };
+      await this.state.storage.put(k, { v, exp: ttl ? Date.now() + ttl * 1000 : undefined });
+      return Response.json({ ok: true });
+    }
+
+    // POST /d — delete {k}
+    if (request.method === "POST" && p === "/d") {
+      const { k } = await request.json() as { k: string };
+      await this.state.storage.delete(k);
+      return Response.json({ ok: true });
+    }
+
+    // POST /l — list {prefix, limit?} → {keys: string[]}
+    if (request.method === "POST" && p === "/l") {
+      const { prefix, limit } = await request.json() as { prefix: string; limit?: number };
+      const entries = await this.state.storage.list<{ v: string; exp?: number }>({ prefix, limit: limit ?? 1000 });
+      const now = Date.now();
+      const keys: string[] = [];
+      for (const [k, entry] of entries) {
+        if (entry.exp && entry.exp < now) continue;
+        keys.push(k);
+      }
+      return Response.json({ keys });
+    }
+
+    // POST /lv — list with values {prefix, limit?} → {entries: Record<string,string>}
+    if (request.method === "POST" && p === "/lv") {
+      const { prefix, limit } = await request.json() as { prefix: string; limit?: number };
+      const entries = await this.state.storage.list<{ v: string; exp?: number }>({ prefix, limit: limit ?? 1000 });
+      const now = Date.now();
+      const result: Record<string, string> = {};
+      for (const [k, entry] of entries) {
+        if (entry.exp && entry.exp < now) continue;
+        result[k] = entry.v;
+      }
+      return Response.json({ entries: result });
+    }
+
+    return new Response("Not found", { status: 404 });
+  }
+}
+
+// Transparent KV proxy backed by DataStore DO. Implements the KV methods
+// used by lighthouse (get/put/delete/list) so existing code works unchanged.
+class DOKVProxy {
+  constructor(
+    private stub: DurableObjectStub,
+    private kvFallback?: KVNamespace,
+  ) {}
+
+  async get(key: string): Promise<string | null> {
+    try {
+      const res = await this.stub.fetch(new Request(`http://ds/g/${encodeURIComponent(key)}`));
+      if (res.ok) {
+        const { v } = await res.json() as { v: string };
+        return v;
+      }
+    } catch { /* fall through to KV */ }
+    return this.kvFallback ? await this.kvFallback.get(key) : null;
+  }
+
+  async put(key: string, value: string, opts?: { expirationTtl?: number }): Promise<void> {
+    await this.stub.fetch(new Request("http://ds/p", {
+      method: "POST",
+      body: JSON.stringify({ k: key, v: value, ttl: opts?.expirationTtl }),
+    }));
+  }
+
+  async delete(key: string): Promise<void> {
+    await this.stub.fetch(new Request("http://ds/d", {
+      method: "POST",
+      body: JSON.stringify({ k: key }),
+    }));
+  }
+
+  async list(opts?: { prefix?: string; limit?: number }): Promise<{ keys: { name: string }[]; list_complete: boolean }> {
+    const res = await this.stub.fetch(new Request("http://ds/l", {
+      method: "POST",
+      body: JSON.stringify({ prefix: opts?.prefix ?? "", limit: opts?.limit }),
+    }));
+    const { keys } = await res.json() as { keys: string[] };
+    const doKeySet = new Set(keys);
+
+    // Merge with KV fallback for pre-migration data
+    if (this.kvFallback) {
+      try {
+        const kvResult = await this.kvFallback.list({ prefix: opts?.prefix, limit: opts?.limit });
+        for (const k of kvResult.keys) {
+          if (!doKeySet.has(k.name)) keys.push(k.name);
+        }
+      } catch { /* KV fallback is best-effort */ }
+    }
+
+    return { keys: keys.map(name => ({ name })), list_complete: true };
   }
 }
 
@@ -5714,7 +5838,23 @@ app.notFound((c) => {
   }, 404);
 });
 
-export default app;
+// Wrap the Hono app to intercept env — replace KV with DO-backed proxies (#13)
+export default {
+  async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+    // If DATA_STORE is bound, proxy FUNDED and REPORTS through the DO
+    // to bypass Cloudflare KV daily write limits (1000/day on free tier).
+    if (env.DATA_STORE) {
+      const ds = env.DATA_STORE.get(env.DATA_STORE.idFromName("global"));
+      const wrappedEnv = {
+        ...env,
+        FUNDED: new DOKVProxy(ds, env.FUNDED) as unknown as KVNamespace,
+        REPORTS: new DOKVProxy(ds, env.REPORTS) as unknown as KVNamespace,
+      };
+      return app.fetch(request, wrappedEnv, ctx);
+    }
+    return app.fetch(request, env, ctx);
+  },
+};
 
 // ── Agent Skill (served at /skill) ──
 const AGENT_LANDING = `# Simple — Agent Wallet
