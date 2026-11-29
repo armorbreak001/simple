@@ -63,7 +63,32 @@ export function parseJson(text) {
     const obj = json.match(/(\{[\s\S]*\})/);
     if (obj) json = obj[1];
   }
-  return JSON.parse(json.trim());
+
+  try {
+    return JSON.parse(json.trim());
+  } catch (e) {
+    // Attempt to repair truncated JSON (e.g., token limit cut the response)
+    // Close any open strings and brackets
+    let repaired = json.trim();
+    // If it ends mid-string, close the string
+    const quotes = (repaired.match(/"/g) || []).length;
+    if (quotes % 2 !== 0) repaired += '"';
+    // Close open arrays/objects
+    const opens = (repaired.match(/[\[{]/g) || []).length;
+    const closes = (repaired.match(/[\]}]/g) || []).length;
+    for (let i = 0; i < opens - closes; i++) {
+      // Guess whether to close with ] or }
+      const lastOpen = repaired.lastIndexOf("{") > repaired.lastIndexOf("[") ? "}" : "]";
+      repaired += lastOpen;
+    }
+    try {
+      const result = JSON.parse(repaired);
+      console.warn("⚠️ JSON was truncated — repaired with best-effort closing brackets");
+      return result;
+    } catch {
+      throw new Error(`JSON parse failed (original: ${e.message}). First 500 chars: ${json.slice(0, 500)}`);
+    }
+  }
 }
 
 export async function askJson(system, prompt, opts = {}) {
@@ -76,7 +101,7 @@ export async function fast(system, prompt, opts = {}) {
 }
 
 export async function deep(system, prompt, opts = {}) {
-  return askJson(system, prompt, { ...opts, model: MODELS.deep, maxTokens: opts.maxTokens ?? 8192 });
+  return askJson(system, prompt, { ...opts, model: MODELS.deep, maxTokens: opts.maxTokens ?? 16384 });
 }
 
 /**
