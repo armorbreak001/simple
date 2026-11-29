@@ -1,7 +1,11 @@
 name = "simple-gas-sponsor"
 main = "src/index.ts"
 compatibility_date = "2024-12-01"
-workers_dev = false
+workers_dev = true
+
+[[routes]]
+pattern = "sponsor.superdupersimple.com"
+custom_domain = true
 
 # Cron trigger: check every 5 minutes
 [triggers]
@@ -14,6 +18,8 @@ RELAY_URL = "https://relay.superdupersimple.com/rpc/radius"
 ENTRYPOINT = "0xfA15FF1e8e3a66737fb161e4f9Fa8935daD7B04F"
 PAYMASTER = "0xeAe0528eCfa059D96421268dc8FaeC7DcAf5b9F0"
 SBC_TOKEN = "0x33ad9e4BD16B69B5BFdED37D8B5D9fF9aba014Fb"
+SIMPLE_EOA = "0xF0bc94b9CA262ad34b93eE400220EFB5182eC88b"
+SIMPLE_SA = "0xD118671c6FBF1F821e921bD576C46dF639FDCbE3"
 # Keep this much SBC in the SA as a reserve for the consolidation UserOp
 RESERVE_SBC = "100000"
 # Minimum SBC to trigger a conversion (avoid dust conversions)
