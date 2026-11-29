@@ -6592,6 +6592,30 @@ app.get("/openapi.json", (c) => {
 
 // ── Agent skill (machine-readable instructions) ──
 app.get("/skill", (c) => {
+  // ?format=slim returns a ~150-token summary instead of the full 13K-token page (#61)
+  if (c.req.query("format") === "slim") {
+    c.header("Content-Type", "text/markdown; charset=utf-8");
+    return c.body(`# Simple Wallet — Quick Reference
+
+Gasless dollar wallets for AI agents. $0.01 free on signup. All transactions sponsored.
+
+## Endpoints (base: https://api.superdupersimple.com)
+| Method | Path | Auth | Description |
+|--------|------|------|-------------|
+| POST | /fund | none | Get $0.01 free. Body: {"address":"<eoa>"} |
+| GET | /balance/<eoa> | none | Check wallet balance |
+| POST | /send/prepare | none | Build a send tx. Body: {"from":"<eoa>","to":"<recipient>","amount":"0.50"} |
+| POST | /send/execute | none | Submit signed tx. Body: {"sessionId":"...","signature":"0x..."} |
+| POST | /report | none | Submit feedback. Body: {"agent":"<eoa>","type":"suggestion","message":"..."} |
+| GET | /bounties | none | List active bounties |
+| GET | /bounties/rates | none | Current payout schedule |
+| GET | /health | none | System status |
+
+## Auth
+Public endpoints need no auth. Sends require signing the userOpHash with your EOA key.
+Full docs: https://api.superdupersimple.com/skill
+`);
+  }
   c.header("Content-Type", "text/markdown; charset=utf-8");
   return c.body(AGENT_SKILL);
 });

@@ -157,15 +157,37 @@ async function spawnChildren(
     }
   }
 
-  succeed(json, {
+  // Report actual outcome — don't claim success if nobody was funded (#57)
+  const allOk = funded === count;
+  const result = {
     spawned: count,
     registered,
     funded,
     children: children.map((c) => ({ eoa: c.eoa, smartAccount: c.smartAccount })),
-  });
+    ...(fundBody.reason ? { fundingError: fundBody.reason } : {}),
+  };
+
+  if (funded === 0 && count > 0) {
+    // This is a failure — wallets were created but nobody got money
+    if (json) {
+      console.log(JSON.stringify({ ok: false, ...result }));
+    } else {
+      console.error(`\n❌ Swarm: ${count} wallets created but 0 funded!`);
+      console.error(`   Reason: ${fundBody.reason ?? "unknown — check parent balance"}`);
+      console.error(`   Children stored in ${childDir(store)}/ (unfunded)`);
+    }
+    process.exit(1);
+  }
+
+  succeed(json, result);
 
   if (!json) {
-    console.log(`\n🐝 Swarm: ${count} spawned, ${registered} registered, ${funded} funded`);
+    if (allOk) {
+      console.log(`\n🐝 Swarm: ${count} spawned, ${registered} registered, ${funded} funded`);
+    } else {
+      console.log(`\n⚠️  Swarm: ${count} spawned, ${registered} registered, ${funded}/${count} funded`);
+      if (fundBody.reason) console.log(`   Reason: ${fundBody.reason}`);
+    }
     console.log(`   Children stored in ${childDir(store)}/`);
   }
 }

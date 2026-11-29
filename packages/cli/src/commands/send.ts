@@ -230,9 +230,18 @@ export async function send(args: string[]): Promise<void> {
   const directMs = Date.now() - t0;
 
   if (directResult.ok) {
-    succeed(json, { to, amount: amountStr, txHash: directResult.txHash, method: "direct", ms: directMs });
+    // Detect self-transfer (#58): explain what happened
+    const isSelfSend = rawTo.toLowerCase() === creds!.eoa.toLowerCase() ||
+      rawTo.toLowerCase() === `@${rawTo}`.toLowerCase();
+    succeed(json, { to, amount: amountStr, txHash: directResult.txHash, method: "direct", ms: directMs, selfTransfer: isSelfSend || undefined });
     if (!json) {
-      console.log(`✅ Sent $${amountStr} (direct, ${(directMs / 1000).toFixed(1)}s)`);
+      if (isSelfSend || to.toLowerCase() === creds!.eoa.toLowerCase()) {
+        console.log(`✅ Moved $${amountStr} from Smart Account → EOA (${(directMs / 1000).toFixed(1)}s)`);
+        console.log(`   Your EOA now holds funds for x402 API payments.`);
+        console.log(`   'simple balance' shows your Smart Account balance.`);
+      } else {
+        console.log(`✅ Sent $${amountStr} (direct, ${(directMs / 1000).toFixed(1)}s)`);
+      }
       if (directResult.txHash) console.log(`   Tx: ${directResult.txHash}`);
     }
     return;

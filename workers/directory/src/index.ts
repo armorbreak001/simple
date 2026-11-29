@@ -179,27 +179,60 @@ app.post("/register", async (c) => {
     );
   }
 
-  // Check if username is taken
-  const existing = await c.env.DIRECTORY.get(`name:${username}`);
-  if (existing) {
+  // Reserved names — cannot be registered by anyone
+  const RESERVED = new Set([
+    "admin", "simple", "support", "help", "bounty", "system",
+    "relay", "faucet", "sponsor", "lighthouse", "directory",
+    "mcp", "auth", "settle", "gas", "treasury", "root",
+  ]);
+  if (RESERVED.has(username)) {
     return c.json(
-      { type: "about:blank", title: "Conflict", status: 409, detail: "Username taken" },
-      409,
+      { type: "about:blank", title: "Forbidden", status: 403, detail: "Reserved name" },
+      403,
     );
   }
 
   // Check if address already has a username (1 registration per address)
   const existingName = await c.env.DIRECTORY.get(`addr:${walletAddress.toLowerCase()}`);
-  if (existingName) {
+  if (existingName && existingName !== username) {
     return c.json(
       { type: "about:blank", title: "Conflict", status: 409, detail: "Address already registered" },
       409,
     );
   }
 
-  // Store both mappings
+  // Atomic-ish registration: claim the name with a lock key first.
+  // The lock key includes the wallet address so only one writer wins.
+  // Pattern: write lock → verify no one else wrote the name → commit or rollback.
+  const lockKey = `lock:${username}`;
+  const lockValue = walletAddress.toLowerCase();
+
+  // Try to claim the lock (short TTL — 30s)
+  const existingLock = await c.env.DIRECTORY.get(lockKey);
+  if (existingLock && existingLock !== lockValue) {
+    // Another registration is in progress for this name
+    return c.json(
+      { type: "about:blank", title: "Conflict", status: 409, detail: "Username taken" },
+      409,
+    );
+  }
+  await c.env.DIRECTORY.put(lockKey, lockValue, { expirationTtl: 30 });
+
+  // Check if someone already committed the name (not just locked)
+  const existing = await c.env.DIRECTORY.get(`name:${username}`);
+  if (existing && existing.toLowerCase() !== walletAddress.toLowerCase()) {
+    // Name was committed by another address — clean up our lock
+    await c.env.DIRECTORY.delete(lockKey);
+    return c.json(
+      { type: "about:blank", title: "Conflict", status: 409, detail: "Username taken" },
+      409,
+    );
+  }
+
+  // Commit — store both mappings
   await c.env.DIRECTORY.put(`name:${username}`, walletAddress);
   await c.env.DIRECTORY.put(`addr:${walletAddress.toLowerCase()}`, username);
+  await c.env.DIRECTORY.delete(lockKey);
 
   return c.json({ ok: true, username, walletAddress });
 });

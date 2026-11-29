@@ -3250,6 +3250,18 @@ describe("Doc consistency (#50)", () => {
     expect(text).not.toContain("unix_ms");
   });
 
+  it("/skill?format=slim returns a short summary", async () => {
+    const env = makeEnv();
+    const res = await app.fetch(new Request("http://localhost/skill?format=slim"), env as never);
+    expect(res.status).toBe(200);
+    const text = await res.text();
+    expect(text).toContain("Quick Reference");
+    expect(text).toContain("/fund");
+    expect(text).toContain("/send/prepare");
+    // Should be much shorter than the full skill page
+    expect(text.length).toBeLessThan(2000);
+  });
+
   it("bounty range in OpenAPI matches actual max ($0.02)", async () => {
     const env = makeEnv();
     const res = await app.fetch(new Request("http://localhost/openapi.json"), env as never);
