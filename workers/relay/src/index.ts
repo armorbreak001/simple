@@ -67,9 +67,10 @@ const RATE_LIMIT_MAX_RPC = 60;           // per-IP per minute
 const RATE_LIMIT_MAX_ACTIVITY = 30;
 const RATE_LIMIT_CLEANUP_THRESHOLD = 500;
 
-// Per-sender daily sponsorship caps — prevents swarms from burning paymaster budget
+// Per-sender daily sponsorship caps — anti-abuse, not budget.
+// The paymaster is funded by us; this just prevents runaway scripts.
 const senderDailyCounts = new Map<string, { ops: number; resetAt: number }>();
-const SENDER_DAILY_OPS_MAX = 100;        // max sponsored UserOps per sender per day
+const SENDER_DAILY_OPS_MAX = 500;        // max sponsored UserOps per sender per day
 const SENDER_DAILY_WINDOW_MS = 86_400_000; // 24 hours
 
 // Dust threshold — refuse to sponsor transfers below this amount (in raw units, 6 decimals)

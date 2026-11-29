@@ -141,9 +141,10 @@ const app = new Hono<{ Bindings: Env }>();
 app.use("*", cors());
 
 // ── Faucet rate limiting ──
-// Per-IP: max 3 funded wallets per day. Global: max 500 drips per day.
-const FAUCET_IP_LIMIT = 3;
-const FAUCET_GLOBAL_LIMIT = 500;
+// Per-IP: max 10 funded wallets per day (anti-abuse, not budget).
+// Global: unlimited — if the pool has funds, serve them. The funder SA balance IS the limit.
+const FAUCET_IP_LIMIT = 10;
+const FAUCET_GLOBAL_LIMIT = 1_000_000; // effectively unlimited — pool balance is the real cap
 const FAUCET_WINDOW = 86400; // 24 hours in seconds
 
 async function checkFaucetRateLimit(env: Env, ip: string): Promise<{ allowed: boolean; reason?: string }> {
@@ -179,10 +180,11 @@ async function incrementFaucetCounters(env: Env, ip: string): Promise<void> {
 }
 
 // ── Relay rate limiting (per-address) ──
-// Prevents any single address from burning the paymaster's gas budget.
-// Limits: 50 sponsored UserOps per address per day, 2000 global per day.
-const RELAY_ADDR_LIMIT = 50;
-const RELAY_GLOBAL_LIMIT = 2000;
+// Prevents abuse, not budget — the paymaster sponsors gas, we control it.
+// Per-address: 200/day (enough for 200 sends or 10 batches of 20).
+// Global: 50,000/day (enough for 10K+ agents with economy transactions).
+const RELAY_ADDR_LIMIT = 200;
+const RELAY_GLOBAL_LIMIT = 50_000;
 
 async function checkRelayRateLimit(env: Env, address: string): Promise<{ allowed: boolean; reason?: string }> {
   const today = new Date().toISOString().slice(0, 10);
@@ -3549,8 +3551,9 @@ app.post("/fund/batch", async (c) => {
 // ── Batch fund from caller's own SA (swarm pattern) ──
 // Parent agent funds multiple children from its own balance, not the faucet.
 // Returns a batch of /send/propose results (each child gets its own proposal).
-// Per-wallet swarm limit (#7) — prevents one parent from exhausting global relay limits
-const SWARM_PER_PARENT_DAILY_LIMIT = 50; // 50 children per parent per day
+// Per-wallet swarm limit (#7) — anti-abuse, not budget.
+// With batch prepare (20 per UserOp), 500 children = 25 relay hits.
+const SWARM_PER_PARENT_DAILY_LIMIT = 500;
 
 app.post("/fund/batch/self", async (c) => {
   const body = await c.req.json<{
