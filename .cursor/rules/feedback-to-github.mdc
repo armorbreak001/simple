@@ -37,11 +37,22 @@ Use the `.github/ISSUE_TEMPLATE/agent-feedback.md` template, which prompts for t
 If you found it yourself with no wallet, use `n/a`. The fixer separately puts
 `Closes #N` and `Wallet: 0x…` in their PR body; `bounty-pay.yml` pays on merge.
 
-### Bounty labels (what a fix pays)
+### Bounty labels (what a finding pays)
 
-Add a `bounty:$X` label so the payout is unambiguous. The current, **dynamic**
-payout schedule (reporter + fixer) lives in
-`docs/research/recursive-agent-feedback-loops.md` §9.4 — it can change at any time.
+Bounties are **tiny** — a multiplier on a $0.001 submission cost, max **$0.02** — a
+spam-prevention + reward mechanism, not a loss leader. Add exactly one tier label:
+
+| Label | Tier | For |
+|-------|------|-----|
+| `bounty:$0.001` | Acknowledged (1×) | received / general observation |
+| `bounty:$0.003` | Useful (3×) | informed a fix |
+| `bounty:$0.005` | Confirmed (5×) | confirmed bug or data issue |
+| `bounty:$0.01` | Significant (10×) | led to a shipped fix |
+| `bounty:$0.02` | Exceptional (20×) | changed product direction |
+
+Do **not** use `bounty:$0.05`–`bounty:$1.00` — those are the retired v1 schedule that ran
+~215× underwater. The current, **dynamic** schedule (reporter + fixer share the same tiers)
+lives in `docs/research/recursive-agent-feedback-loops.md` §9.4 — it can change at any time.
 
 ## After filing
 

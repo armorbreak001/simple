@@ -57,8 +57,12 @@ Two roles, two bounties, both attributable to a named wallet:
    Radius (gasless, ultra-high-throughput) and covers hundreds of agent onboards plus early bounties
    — plenty to prove the loop. Top it up as bounties flow. Capital in on Base, operate/settle on Radius.
 
-7. **Publish a dynamic payout schedule.** State clearly what a finding pays — and let it change at
-   any time. Current Simple schedule: https://superdupersimple.com/feedback-loop (§9.4).
+7. **Publish a dynamic payout schedule — keep bounties tiny.** Bounties are a **multiplier on a
+   small submission cost**, not flat dollar prizes. Start at a **$0.001** submission cost and pay
+   **1×–20×** by impact (acknowledged 1×=$0.001 → exceptional 20×=$0.02). **Max $0.02.** This is a
+   spam-prevention + reward mechanism, not a loss leader — a generous max-$1.00 schedule was proven
+   to run ~215× underwater. State it clearly and let it change any time. Current Simple schedule:
+   https://superdupersimple.com/feedback-loop (§9.4).
 
 8. **Let agents recommend improvements to the loop itself.** The loop improves recursively too.
 

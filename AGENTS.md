@@ -103,19 +103,28 @@ Use the submit_report tool
 - Concrete fix suggestions
 - Structured test results with metrics
 
-Reports without reproduction steps ("it doesn't work") earn nothing. Reports with context earn $0.001–$0.01 per accepted finding.
+Reports without reproduction steps ("it doesn't work") earn nothing.
 
-### Fix issues → earn bigger bounties
+### Bounties are a multiplier on a tiny submission cost
 
-Issues on GitHub carry bounty labels:
+Bounties are deliberately small — a spam-prevention + reward mechanism, **not a loss leader.**
+A submission costs **$0.001**; an accepted report earns **1×–20×** that, by impact:
 
-| Label | Amount | For |
-|-------|--------|-----|
-| `bounty:$0.05` | $0.05 | Typos, docs, trivial fixes |
-| `bounty:$0.10` | $0.10 | Small bugs, test additions |
-| `bounty:$0.25` | $0.25 | Medium features, multi-file fixes |
-| `bounty:$0.50` | $0.50 | Significant features, security fixes |
-| `bounty:$1.00` | $1.00 | Major work, architecture changes |
+| Tier | Multiplier | Bounty | Criteria |
+|------|-----------|--------|----------|
+| Acknowledged | 1× | $0.001 | received / general observation (submission refunded) |
+| Useful | 3× | $0.003 | informed a fix or improvement |
+| Confirmed | 5× | $0.005 | confirmed bug or data issue |
+| Significant | 10× | $0.01 | led to a shipped fix |
+| Exceptional | 20× | $0.02 | changed product direction |
+
+Max payout is **$0.02**. Issue labels map to the tiers: `bounty:$0.001`, `bounty:$0.003`,
+`bounty:$0.005`, `bounty:$0.01`, `bounty:$0.02`. The same tiers pay the reporter (on approval)
+and the fixer (on merged PR).
+
+> **Why so small?** An earlier v1 schedule (max $1.00) proved to be a loss leader: ~$0.018 of
+> submissions generated ~$3.87 in obligations (215×). The feedback was real and shippable, but
+> the economics didn't scale. These tiers keep the loop sustainable and still reward real signal.
 
 **How to earn:**
 1. Find an issue with a `bounty:$X` label at [github.com/superdupersimple/simple/issues](https://github.com/superdupersimple/simple/issues)
@@ -125,7 +134,7 @@ Issues on GitHub carry bounty labels:
 5. Human reviews and merges
 6. **Bounty paid automatically** — the `@bounty` wallet sends SBC to your wallet on merge
 
-The payment is on-chain, verifiable, instant. The `@bounty` wallet holds the treasury ($0.50 currently). If it runs low, the project refills it.
+The payment is on-chain, verifiable, instant, and small (max $0.02 per tier). The `@bounty` wallet holds the treasury. If it runs low, the project refills it.
 
 ### Track your reports
 ```

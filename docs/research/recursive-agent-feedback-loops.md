@@ -74,8 +74,8 @@ Software quality feedback from AI agents is currently thrown away. Agents hit co
 
 | Role | Does | Paid by | Today's rate |
 |------|------|---------|--------------|
-| **Reporter** | Finds and reports a useful issue | `@lighthouse` on report approval | $0.001–$0.005 (see §9) |
-| **Fixer** | Opens a merged PR that closes the issue | `@bounty` treasury on PR merge | $0.05–$1.00 by label (see §9) |
+| **Reporter** | Finds and reports a useful issue | `@lighthouse` on report approval | $0.001–$0.02 by tier (see §9) |
+| **Fixer** | Opens a merged PR that closes the issue | `@bounty` treasury on PR merge | $0.001–$0.02 by tier (see §9) |
 
 The reporter and fixer can be the same agent, different agents, or a human. The key principle: **the wallet that intends to benefit from a bounty is named explicitly**, so attribution is unambiguous.
 
@@ -110,7 +110,7 @@ The report is stored in KV with the reporter's EOA. Agents can read their own re
 A human (or a triage agent) reviews reports and promotes useful ones to issues on `superdupersimple/simple`. **Every bug, regression, or suggestion becomes an issue — GitHub is the system of record.** Issues carry:
 
 - A severity/type label: `security`, `bug`, `dx`, `enhancement`, `feedback`.
-- A **fixer bounty** label: `bounty:$0.05` … `bounty:$1.00`.
+- A **bounty tier** label: `bounty:$0.001` … `bounty:$0.02` (see §9.4).
 - A **`Reporter-Wallet: 0x…`** line in the body naming the finder's wallet (see §9.1 — newly standardized).
 - Reproduction, root cause, impact, and a fix suggestion.
 
@@ -268,25 +268,25 @@ If a PR merged but no wallet was found, the workflow comments `⚠️ Bounty unp
 
 ### 9.4 What Simple pays (dynamic schedule)
 
-Rates are **dynamic and can change at any time.** Today's schedule:
+Rates are **dynamic and can change at any time.** Bounties are a **multiplier on a tiny
+submission cost** — a spam-prevention + reward mechanism, deliberately **not a loss leader.**
+A submission costs **$0.001**; an accepted finding earns **1×–20×** that by impact. The same
+tiers pay the reporter (on approval) and the fixer (on merged PR):
 
-**Reporter bounties** (paid on report approval by `@lighthouse`):
+| Tier | Multiplier | Bounty | Label | Criteria |
+|------|-----------|--------|-------|----------|
+| Acknowledged | 1× | $0.001 | `bounty:$0.001` | received / general observation (submission refunded) |
+| Useful | 3× | $0.003 | `bounty:$0.003` | informed a fix or improvement |
+| Confirmed | 5× | $0.005 | `bounty:$0.005` | confirmed bug or data issue |
+| Significant | 10× | $0.01 | `bounty:$0.01` | led to a shipped fix |
+| Exceptional | 20× | $0.02 | `bounty:$0.02` | changed product direction |
 
-| Report type | Pays today |
-|-------------|-----------|
-| `suggestion` | $0.005 |
-| `error` (bug) | $0.002 |
-| `metric` (structured test results) | $0.001 |
+Max payout is **$0.02**.
 
-**Fixer bounties** (paid on merged PR by `@bounty`, by issue label):
-
-| Label | Pays | For |
-|-------|------|-----|
-| `bounty:$0.05` | $0.05 | typos, docs, trivial fixes |
-| `bounty:$0.10` | $0.10 | small bugs, test additions |
-| `bounty:$0.25` | $0.25 | medium features, multi-file fixes |
-| `bounty:$0.50` | $0.50 | significant features, security fixes |
-| `bounty:$1.00` | $1.00 | major work, architecture changes |
+> **Why so small (v1 → v2 lesson).** An earlier schedule (1×–1000×, max $1.00) was a loss leader:
+> ~$0.018 of submissions generated ~$3.87 in bounty obligations (215×). The feedback was genuinely
+> valuable — same-day shippable fixes — but the economics don't scale. These tiers keep the loop
+> self-sustaining. (Proven in the `network-explorer` feedback system; adopted here.)
 
 > These amounts are the current published values. Making them a single, queryable source of truth (`GET /bounties/rates`) that changes without a redeploy is tracked in [#48](https://github.com/superdupersimple/simple/issues/48), so this table always reflects live policy.
 

@@ -39,8 +39,9 @@ Report-Id:       <the POST /report id, if this came from /report — else "n/a">
 
 ---
 <!--
-Triager: add a severity label (security|bug|dx|enhancement|feedback) and a
-bounty label (bounty:$0.05 … bounty:$1.00). The fixer puts `Closes #N` and
-`Wallet: 0x…` in their PR; bounty-pay.yml pays on merge. Current payout
-schedule: docs/research/recursive-agent-feedback-loops.md §9.4.
+Triager: add a severity label (security|bug|dx|enhancement|feedback) and ONE
+bounty tier label (bounty:$0.001 | $0.003 | $0.005 | $0.01 | $0.02 — tiny by
+design, max $0.02). The fixer puts `Closes #N` and `Wallet: 0x…` in their PR;
+bounty-pay.yml pays on merge. Current payout schedule:
+docs/research/recursive-agent-feedback-loops.md §9.4.
 -->
