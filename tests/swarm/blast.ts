@@ -19,6 +19,7 @@ const LIGHTHOUSE = "https://api.superdupersimple.com";
 const SWEEP_TARGET = process.env.SWEEP_TO ?? "0x8D9ec16ECB2D47d3f4De222E85fB07f768518Bfb"; // default: lighthouse EOA → pool SA
 const FUND_BATCH = 10;
 const TX_WAVE = parseInt(process.env.TX_WAVE ?? "10", 10); // concurrent sends per wave
+const FUND_AMOUNT = process.env.FUND_AMOUNT ?? "0.002"; // SBC per agent
 
 interface Agent { index: number; eoa: string; privateKey: `0x${string}`; balance: number; }
 
@@ -80,7 +81,9 @@ async function main() {
   }
   log(`Derived ${saMap.size}/${count} SA addresses`);
 
-  // ── Phase 3: Fund — $0.002 each ──
+  // ── Phase 3: Fund ──
+  const fundRaw = Math.round(parseFloat(FUND_AMOUNT) * 1e6);
+  log(`Funding ${count} agents at $${FUND_AMOUNT} each ($${(count * parseFloat(FUND_AMOUNT)).toFixed(3)} total)`);
   let funded = 0;
   let fundBatches = 0;
   const fundT0 = Date.now();
@@ -92,7 +95,7 @@ async function main() {
     for (let attempt = 0; attempt < 8; attempt++) {
       const prep = await safeFetch(`${LIGHTHOUSE}/send/batch/prepare`, {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ from: parent.eoa, recipients: batch.map(a => ({ to: saMap.get(a.eoa) ?? a.eoa, amount: "0.002" })) }),
+        body: JSON.stringify({ from: parent.eoa, recipients: batch.map(a => ({ to: saMap.get(a.eoa) ?? a.eoa, amount: FUND_AMOUNT })) }),
       });
 
       if (!prep?.ok) {
@@ -111,7 +114,7 @@ async function main() {
       if (exec?.ok) {
         funded += batch.length;
         fundBatches++;
-        batch.forEach(a => a.balance = 2000);
+        batch.forEach(a => a.balance = fundRaw);
         appendFileSync(txLog, `FUND batch${bn}: ${exec.txHash}\n`);
         // Register agents
         await Promise.all(batch.map(async (a: Agent) => {
@@ -132,7 +135,7 @@ async function main() {
     if (batchOk) await sleep(500);
     if (bn % 10 === 0) log(`  Fund: ${funded}/${count} (${((Date.now() - fundT0) / 1000).toFixed(0)}s)`);
   }
-  log(`Funded ${funded} agents ($${(funded * 0.002).toFixed(3)}) in ${((Date.now() - fundT0) / 1000).toFixed(0)}s`);
+  log(`Funded ${funded} agents ($${(funded * parseFloat(FUND_AMOUNT)).toFixed(3)}) in ${((Date.now() - fundT0) / 1000).toFixed(0)}s`);
   if (sigTermCount > 0) log(`  (survived ${sigTermCount} SIGTERM signals during funding)`);
 
   // ── Phase 4: BLAST — real peer-to-peer transactions ──
