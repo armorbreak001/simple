@@ -556,6 +556,100 @@ describe("Lighthouse /escrow", () => {
   });
 });
 
+describe("Lighthouse /reports/:id/approve — bounty tiers (1×–20×, max $0.02)", () => {
+  let app: typeof import("./index").default;
+  let reportsKV: ReturnType<typeof createMockKV>;
+
+  beforeEach(async () => {
+    vi.resetAllMocks();
+    mockReceiptAmount = 5_000_000n;
+    mockReceiptFrom = "";
+    reportsKV = createMockKV();
+    mockGetAddress.mockResolvedValue("0x9999999999999999999999999999999999999999");
+    mockGetBalance.mockResolvedValue(5000000n);
+    const mod = await import("./index");
+    app = mod.default;
+  });
+
+  function makeEnv() {
+    return {
+      FUNDED: createMockKV() as unknown as KVNamespace,
+      REPORTS: reportsKV as unknown as KVNamespace,
+      LIGHTHOUSE_KEY: "0x0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      RADIUS_RPC: "https://rpc.radiustech.xyz",
+      RELAY_URL: "https://relay.superdupersimple.com/rpc/radius",
+      CLAIM_LOCK: createMockClaimLock(),
+    };
+  }
+
+  async function seedReport(id: string, type = "suggestion") {
+    await reportsKV.put(`report:${id}`, JSON.stringify({
+      id, agent: "0xABCDEF1234567890abcdef1234567890ABCDEF12",
+      type, message: "x", context: {}, ts: new Date().toISOString(),
+    }));
+  }
+
+  const auth = { signature: "0xsig", signer: "0x1234567890123456789012345678901234567890" };
+
+  async function approve(id: string, extra: Record<string, unknown>) {
+    const res = await app.fetch(new Request(`http://localhost/reports/${id}/approve`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...auth, ...extra }),
+    }), makeEnv() as never);
+    return { res, body: (await res.json()) as any };
+  }
+
+  it("pays the exceptional tier (20× = $0.02 = 20000 raw)", async () => {
+    await seedReport("r-exc");
+    const { res, body } = await approve("r-exc", { tier: "exceptional" });
+    expect(res.status).toBe(200);
+    expect(body.ok).toBe(true);
+    expect(body.tier).toBe("exceptional");
+    expect(body.reward).toBe("20000");
+  });
+
+  it("pays the useful tier (3× = $0.003 = 3000 raw)", async () => {
+    await seedReport("r-use");
+    const { body } = await approve("r-use", { tier: "useful" });
+    expect(body.reward).toBe("3000");
+  });
+
+  it("never pays above the $0.02 (20000 raw) cap for any valid tier", async () => {
+    for (const [tier, max] of [["acknowledged", 1000n], ["confirmed", 5000n], ["significant", 10000n]] as const) {
+      await seedReport(`r-${tier}`);
+      const { body } = await approve(`r-${tier}`, { tier });
+      expect(BigInt(body.reward)).toBe(max);
+      expect(BigInt(body.reward)).toBeLessThanOrEqual(20000n);
+    }
+  });
+
+  it("rejects an unknown tier with 400 invalid_tier", async () => {
+    await seedReport("r-bad");
+    const { res, body } = await approve("r-bad", { tier: "mega" });
+    expect(res.status).toBe(400);
+    expect(body.reason).toBe("invalid_tier");
+  });
+
+  it("legacy (no tier) payouts stay within the new schedule", async () => {
+    await seedReport("r-leg", "suggestion");
+    const { body } = await approve("r-leg", {});
+    expect(body.ok).toBe(true);
+    expect(body.reward).toBe("3000"); // suggestion → useful default
+    expect(BigInt(body.reward)).toBeLessThanOrEqual(20000n);
+  });
+
+  it("requires admin auth (no signature → 403)", async () => {
+    await seedReport("r-auth");
+    const res = await app.fetch(new Request("http://localhost/reports/r-auth/approve", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ tier: "useful" }),
+    }), makeEnv() as never);
+    expect(res.status).toBe(403);
+  });
+});
+
 describe("Lighthouse /report", () => {
   let app: typeof import("./index").default;
   let reportsKV: ReturnType<typeof createMockKV>;

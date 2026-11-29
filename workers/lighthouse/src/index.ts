@@ -3911,19 +3911,36 @@ app.post("/reports/:id/approve", async (c) => {
   const reportId = c.req.param("id");
 
   // Require admin signature — only the lighthouse funder can approve reports
-  const body = await c.req.json<{ signature?: string; signer?: string }>().catch(() => ({}));
+  const body = await c.req.json<{ signature?: string; signer?: string; tier?: string }>().catch(() => ({}));
   if (!body.signature || !body.signer) {
     return c.json({
       ok: false,
       reason: "auth_required",
-      hint: "Requires admin signature: sign 'Simple: Approve report\\nReport: <id>' and POST with {signature, signer}",
+      hint: "Requires admin signature: sign 'Simple: Approve report\\nReport: <id>' (optionally with '\\nTier: <tier>') and POST with {signature, signer, tier?}",
     }, 403);
   }
 
-  // Verify signer is the lighthouse admin
+  // Bounty tiers: a multiplier on the $0.001 submission cost (1×–20×, max $0.02).
+  // Deliberately tiny — a spam-prevention + reward mechanism, not a loss leader.
+  const TIERS: Record<string, bigint> = {
+    acknowledged: 1000n,   //  1× — $0.001
+    useful: 3000n,         //  3× — $0.003
+    confirmed: 5000n,      //  5× — $0.005
+    significant: 10000n,   // 10× — $0.01
+    exceptional: 20000n,   // 20× — $0.02
+  };
+  const tier = (body.tier ?? "").toLowerCase();
+  if (tier && !(tier in TIERS)) {
+    return c.json({ ok: false, reason: "invalid_tier", hint: "tier ∈ acknowledged|useful|confirmed|significant|exceptional" }, 400);
+  }
+
+  // Verify signer is the lighthouse admin. The tier is bound into the signed
+  // message so the payout amount cannot be altered in flight.
   const funderSA = await getFunderSA(c.env);
   const { verifyMessage, recoverMessageAddress } = await import("viem");
-  const approveMessage = `Simple: Approve report\nReport: ${reportId}`;
+  const approveMessage = tier
+    ? `Simple: Approve report\nReport: ${reportId}\nTier: ${tier}`
+    : `Simple: Approve report\nReport: ${reportId}`;
   let isAdmin = false;
   try {
     isAdmin = await verifyMessage({
@@ -3956,13 +3973,14 @@ app.post("/reports/:id/approve", async (c) => {
     return c.json({ ok: false, reason: "already_approved" }, 409);
   }
 
-  // Reward based on report type
-  const rewards: Record<string, bigint> = {
-    suggestion: 5000n,  // $0.005
-    error: 2000n,       // $0.002
-    metric: 1000n,      // $0.001
+  // Reward: explicit tier if provided, else a legacy per-type default — both
+  // capped at the max $0.02 tier. Legacy callers keep working without a tier.
+  const LEGACY: Record<string, bigint> = {
+    suggestion: 3000n,  // useful  — $0.003
+    error: 5000n,       // confirmed — $0.005
+    metric: 1000n,      // acknowledged — $0.001
   };
-  const reward = rewards[report.type] ?? 2000n;
+  const reward = tier ? TIERS[tier] : (LEGACY[report.type] ?? 1000n);
 
   try {
     // Pay the agent who submitted the report
@@ -3981,7 +3999,7 @@ app.post("/reports/:id/approve", async (c) => {
     report.context = { ...report.context, approved: true, txHash, reward: reward.toString() };
     await c.env.REPORTS.put(`report:${reportId}`, JSON.stringify(report));
 
-    return c.json({ ok: true, agent: report.agent, reward: reward.toString(), txHash });
+    return c.json({ ok: true, agent: report.agent, tier: tier || "legacy", reward: reward.toString(), txHash });
   } catch (e) {
     return c.json({ ok: false, reason: "payout_failed", error: (e as Error).message }, 500);
   }
