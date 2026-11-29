@@ -18,7 +18,7 @@ process.on("unhandledRejection", (e: any) => {
 const LIGHTHOUSE = "https://api.superdupersimple.com";
 const LIGHTHOUSE_EOA = "0x8D9ec16ECB2D47d3f4De222E85fB07f768518Bfb";
 const FUND_BATCH = 10;
-const TX_WAVE = 10; // concurrent sends per wave
+const TX_WAVE = parseInt(process.env.TX_WAVE ?? "10", 10); // concurrent sends per wave
 
 interface Agent { index: number; eoa: string; privateKey: `0x${string}`; balance: number; }
 
