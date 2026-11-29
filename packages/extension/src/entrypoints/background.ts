@@ -489,6 +489,11 @@ async function handleUnlock(password: string) {
         setSignedFetchConfig(buildSignedFetchConfig(keys.evmPrivateKeyHex, addresses.eoa));
       }
 
+      // Reset settle skip flags on every unlock — a previous transient failure
+      // (e.g. Base RPC timeout) shouldn't permanently block settlement
+      baseSettleSkippedForAddress = null;
+      consolidationSkippedForAddress = null;
+
       pollBalance();
       pollActivity();
       tryAutoSettle();
@@ -709,8 +714,13 @@ async function tryAutoSettle() {
     const { aesKey } = await chrome.storage.session.get("aesKey");
     if (!aesKey) return;
 
-    // Check pending cross-chain settle orders
-    const { pendingSettle } = await chrome.storage.local.get("pendingSettle");
+    // Check pending cross-chain settle orders (clear stale ones older than 10 minutes)
+    let { pendingSettle } = await chrome.storage.local.get("pendingSettle");
+    if (pendingSettle?.orderId && pendingSettle.ts && Date.now() - pendingSettle.ts > 600_000) {
+      console.warn("[Simple] Clearing stale pendingSettle (>10 min old)");
+      await chrome.storage.local.remove("pendingSettle");
+      pendingSettle = null;
+    }
     if (pendingSettle?.orderId) {
       try {
         const status = await checkSettleStatus(pendingSettle.orderId);
