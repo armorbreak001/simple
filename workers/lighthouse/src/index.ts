@@ -68,6 +68,26 @@ export class ClaimLock implements DurableObject {
       return Response.json({ ok: true });
     }
 
+    // ── Lease-based lock (#39) ──
+    // Unlike /acquire (permanent boolean), leases auto-expire after LEASE_MS.
+    // If a Worker isolate crashes between acquire and release, the lease
+    // expires naturally and the resource becomes available again.
+    const LEASE_MS = 30_000;
+
+    if (request.method === "POST" && url.pathname === "/lease-acquire") {
+      const rec = await this.state.storage.get<{ lockedAt: number }>("lease");
+      if (rec && Date.now() - rec.lockedAt < LEASE_MS) {
+        return Response.json({ ok: false, reason: "busy" }, { status: 409 });
+      }
+      await this.state.storage.put("lease", { lockedAt: Date.now() });
+      return Response.json({ ok: true });
+    }
+
+    if (request.method === "POST" && url.pathname === "/lease-release") {
+      await this.state.storage.delete("lease");
+      return Response.json({ ok: true });
+    }
+
     return new Response("Not found", { status: 404 });
   }
 }
@@ -727,12 +747,11 @@ app.post("/fund", async (c) => {
     ? `escrow-agent:${sponsor}:${address.toLowerCase()}`
     : `funded:${address.toLowerCase()}`;
 
-  // ── #36: atomically claim this dedup key before any slow work. The ClaimLock DO
-  // serializes concurrent /fund for the same address, closing the read-then-write race
-  // (the dedup key was previously written only AFTER the on-chain drip). Fast-fail on a
-  // concurrent duplicate; the durable funded:/escrow-agent: key still guards sequential re-funds.
+  // ── #36/#39: atomically claim this dedup key before any slow work. Uses lease-based
+  // lock (#39) so if the isolate crashes, the lock auto-expires after 30s instead of
+  // staying stranded forever. The durable funded:/escrow-agent: key still guards sequential re-funds.
   const fundLockId = `fund:${dedupKey}`;
-  if (!(await acquireClaimLock(c.env, fundLockId))) {
+  if (!(await acquireLeaseLock(c.env, fundLockId))) {
     return c.json({ ok: false, reason: "already_funded", hint: "A funding request for this address is already in progress." }, 409);
   }
   try {
@@ -829,7 +848,7 @@ app.post("/fund", async (c) => {
       return c.json({ ok: false, reason: "send_failed", error: (e as Error).message }, 500);
     }
   } finally {
-    await releaseClaimLock(c.env, fundLockId);
+    await releaseLeaseLock(c.env, fundLockId);
   }
 });
 
@@ -5265,6 +5284,20 @@ async function releaseClaimLock(env: Env, claimId: string): Promise<void> {
   await stub.fetch(new Request("https://lock/release", { method: "POST" }));
 }
 
+// ── Lease-based lock helpers (#39) ──
+// Same as acquireClaimLock/releaseClaimLock but uses lease endpoints that auto-expire.
+// Use for faucet dedup and escrow where isolate crash must not strand the lock.
+async function acquireLeaseLock(env: Env, lockId: string): Promise<boolean> {
+  const stub = env.CLAIM_LOCK.get(env.CLAIM_LOCK.idFromName(lockId));
+  const res = await stub.fetch(new Request("https://lock/lease-acquire", { method: "POST" }));
+  return res.ok; // 200 = acquired, 409 = busy (within lease window)
+}
+
+async function releaseLeaseLock(env: Env, lockId: string): Promise<void> {
+  const stub = env.CLAIM_LOCK.get(env.CLAIM_LOCK.idFromName(lockId));
+  await stub.fetch(new Request("https://lock/lease-release", { method: "POST" }));
+}
+
 // ── Per-sponsor escrow mutex (#37) ──
 // Serializes every read-modify-write of `escrow:${sponsor}` so concurrent sponsored
 // funding cannot lose an update or over-spend the budget. Uses the ClaimLock DO
@@ -5275,14 +5308,14 @@ async function releaseClaimLock(env: Env, claimId: string): Promise<void> {
 async function acquireEscrowLock(env: Env, sponsor: string): Promise<boolean> {
   const id = `escrow-lock:${sponsor.toLowerCase()}`;
   for (let i = 0; i < 60; i++) {
-    if (await acquireClaimLock(env, id)) return true;
+    if (await acquireLeaseLock(env, id)) return true;
     await new Promise((r) => setTimeout(r, 200));
   }
   return false;
 }
 
 async function releaseEscrowLock(env: Env, sponsor: string): Promise<void> {
-  await releaseClaimLock(env, `escrow-lock:${sponsor.toLowerCase()}`);
+  await releaseLeaseLock(env, `escrow-lock:${sponsor.toLowerCase()}`);
 }
 
 // Run `fn` holding the per-sponsor escrow mutex. Throws "escrow_lock_timeout" if the

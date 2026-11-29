@@ -86,14 +86,17 @@ vi.mock("viem/account-abstraction", () => ({
   createPaymasterClient: () => ({}),
 }));
 
-// Mock Durable Object namespace for ClaimLock (#36)
+// Mock Durable Object namespace for ClaimLock (#36, #39)
 function createMockClaimLock() {
   const locks = new Map<string, boolean>();
+  const leases = new Map<string, { lockedAt: number }>();
+  const LEASE_MS = 30_000;
   return {
     idFromName: (name: string) => ({ name }),
     get: (id: { name: string }) => ({
       fetch: async (req: Request) => {
         const url = new URL(req.url);
+        // Original boolean lock (paylink one-shot semantics)
         if (req.method === "POST" && url.pathname === "/acquire") {
           if (locks.get(id.name)) {
             return Response.json({ ok: false, reason: "already_claimed" }, { status: 409 });
@@ -105,9 +108,25 @@ function createMockClaimLock() {
           locks.set(id.name, false);
           return Response.json({ ok: true });
         }
+        // Lease-based lock (#39) — auto-expires after LEASE_MS
+        if (req.method === "POST" && url.pathname === "/lease-acquire") {
+          const rec = leases.get(id.name);
+          if (rec && Date.now() - rec.lockedAt < LEASE_MS) {
+            return Response.json({ ok: false, reason: "busy" }, { status: 409 });
+          }
+          leases.set(id.name, { lockedAt: Date.now() });
+          return Response.json({ ok: true });
+        }
+        if (req.method === "POST" && url.pathname === "/lease-release") {
+          leases.delete(id.name);
+          return Response.json({ ok: true });
+        }
         return new Response("Not found", { status: 404 });
       },
     }),
+    // Expose internals for testing (#39)
+    _leases: leases,
+    _locks: locks,
   };
 }
 
@@ -2754,5 +2773,82 @@ describe("Lighthouse concurrency (#36 faucet double-drip, #37 escrow over-spend)
     // Final escrow is exactly 0 — never negative, never resurrected by a lost update.
     const finalEscrow = await kv.get(`escrow:${SPONSOR.toLowerCase()}`);
     expect(finalEscrow).toBe("0");
+  });
+});
+
+// ── ClaimLock lease tests (#39) ──
+describe("ClaimLock lease-based locking (#39)", () => {
+  it("lease-acquire succeeds when no prior lock exists", async () => {
+    const cl = createMockClaimLock();
+    const stub = cl.get(cl.idFromName("test-lease-1"));
+    const res = await stub.fetch(new Request("https://lock/lease-acquire", { method: "POST" }));
+    expect(res.status).toBe(200);
+    const json = await res.json() as { ok: boolean };
+    expect(json.ok).toBe(true);
+  });
+
+  it("second lease-acquire within window returns 409", async () => {
+    const cl = createMockClaimLock();
+    const stub = cl.get(cl.idFromName("test-lease-2"));
+    const res1 = await stub.fetch(new Request("https://lock/lease-acquire", { method: "POST" }));
+    expect(res1.status).toBe(200);
+
+    const res2 = await stub.fetch(new Request("https://lock/lease-acquire", { method: "POST" }));
+    expect(res2.status).toBe(409);
+    const json = await res2.json() as { ok: boolean; reason: string };
+    expect(json.ok).toBe(false);
+    expect(json.reason).toBe("busy");
+  });
+
+  it("lease-acquire succeeds after lease expires (stale lock recovery)", async () => {
+    const cl = createMockClaimLock();
+    const id = cl.idFromName("test-lease-3");
+    const stub = cl.get(id);
+
+    // Acquire and then simulate a stale lock by backdating lockedAt
+    await stub.fetch(new Request("https://lock/lease-acquire", { method: "POST" }));
+    // Backdate the lease to 31 seconds ago (past the 30s window)
+    cl._leases.set("test-lease-3", { lockedAt: Date.now() - 31_000 });
+
+    // Should succeed — stale lease is overwritten
+    const res = await stub.fetch(new Request("https://lock/lease-acquire", { method: "POST" }));
+    expect(res.status).toBe(200);
+    const json = await res.json() as { ok: boolean };
+    expect(json.ok).toBe(true);
+  });
+
+  it("lease-release clears lock so next acquire succeeds immediately", async () => {
+    const cl = createMockClaimLock();
+    const stub = cl.get(cl.idFromName("test-lease-4"));
+
+    await stub.fetch(new Request("https://lock/lease-acquire", { method: "POST" }));
+    // Should be busy now
+    const busy = await stub.fetch(new Request("https://lock/lease-acquire", { method: "POST" }));
+    expect(busy.status).toBe(409);
+
+    // Release
+    const rel = await stub.fetch(new Request("https://lock/lease-release", { method: "POST" }));
+    expect(rel.status).toBe(200);
+
+    // Should be free again
+    const free = await stub.fetch(new Request("https://lock/lease-acquire", { method: "POST" }));
+    expect(free.status).toBe(200);
+  });
+
+  it("lease lock is independent from boolean lock (paylink semantics preserved)", async () => {
+    const cl = createMockClaimLock();
+    const stub = cl.get(cl.idFromName("test-lease-5"));
+
+    // Acquire boolean lock (paylink)
+    const boolRes = await stub.fetch(new Request("https://lock/acquire", { method: "POST" }));
+    expect(boolRes.status).toBe(200);
+
+    // Lease-acquire should still work (different storage key)
+    const leaseRes = await stub.fetch(new Request("https://lock/lease-acquire", { method: "POST" }));
+    expect(leaseRes.status).toBe(200);
+
+    // Boolean lock is still held
+    const boolRes2 = await stub.fetch(new Request("https://lock/acquire", { method: "POST" }));
+    expect(boolRes2.status).toBe(409);
   });
 });
