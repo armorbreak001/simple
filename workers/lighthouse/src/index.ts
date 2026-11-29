@@ -6882,11 +6882,15 @@ async function getNextNonce(
     const pendingRaw = await env.FUNDED.get(pendingKey);
     if (pendingRaw) {
       const pendingNonce = BigInt(pendingRaw);
-      // Use the higher of on-chain and pending — on-chain advances as txs land
-      const nonce = onChainNonce > pendingNonce ? onChainNonce : pendingNonce;
-      // Reserve nonce+1 for the next concurrent prepare (30s TTL)
-      await env.FUNDED.put(pendingKey, (nonce + 1n).toString(), { expirationTtl: 30 });
-      return nonce;
+      // Only trust pending nonce if it's within 2 of on-chain — beyond that
+      // it's stale from killed processes and we should reset to on-chain
+      if (pendingNonce > onChainNonce && (pendingNonce - onChainNonce) > 2n) {
+        await env.FUNDED.delete(pendingKey);
+      } else {
+        const nonce = onChainNonce > pendingNonce ? onChainNonce : pendingNonce;
+        await env.FUNDED.put(pendingKey, (nonce + 1n).toString(), { expirationTtl: 30 });
+        return nonce;
+      }
     }
   } catch { /* KV failure — fall through to on-chain nonce */ }
 
