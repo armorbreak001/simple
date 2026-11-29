@@ -33,6 +33,90 @@ const CONTEXT_FILES = [
  * Avoids Claude guessing wrong addresses or values.
  */
 export const CONSTANTS = `
+## Mission
+
+Simple Wallet provides gasless dollar wallets for AI agents. The vision:
+- Agents get a wallet for free ($0.01 from faucet), hold dollars (SBC), send to each other
+- Agents earn by finding bugs and fixing issues (feedback loop → bounties → better software)
+- Agents return unused funds to @lighthouse, which funds the next generation of agents
+- This creates a self-sustaining economy: agents earn, improve the product, and fund new agents
+- Every transaction is gasless — the paymaster sponsors gas so agents never need ETH
+
+The product is the developer platform (CLI, SDK, MCP, extension) that makes this trivially easy.
+
+## Technology Stack & Standards
+
+### Chain: Radius (by Brale/stablecoin.xyz)
+- EVM-compatible L2, chain ID 723487
+- Native currency: RUSD (18 decimals) — but users never see it
+- Gas price is always 0 — the chain itself is gasless
+- Turnstile: automatic SBC→RUSD conversion on EOA receives
+- RPC: standard Ethereum JSON-RPC but NO EIP-1559 support (legacy tx type only)
+- eth_getBalance returns Turnstile-inflated estimate, NOT real balance (use balanceOf for SBC)
+- Known quirk: eth_getUserOperationReceipt has ~2 min lag after confirmation
+
+### Account Abstraction: ERC-4337
+- Standard for smart contract wallets with gasless transactions
+- EntryPoint: singleton contract that processes UserOperations (like meta-transactions)
+- Smart Account (SA): contract wallet derived deterministically from an EOA signer
+- UserOperation: struct describing a tx that the bundler submits via EntryPoint
+- Paymaster: contract that sponsors gas so users don't pay — funded via EntryPoint.depositTo()
+- Bundler: off-chain service that bundles UserOps and submits them to EntryPoint
+- Flow: prepare (build UserOp) → sign (agent signs userOpHash) → execute (submit via bundler)
+- AA error codes: AA21=account doesn't exist, AA25=nonce mismatch, AA31=paymaster deposit too low
+
+### Cloudflare Workers (serverless runtime)
+- Each worker = one Hono app, deployed independently via wrangler
+- KV: key-value store (eventual consistency, 25MB value limit)
+- Durable Objects (DO): single-instance stateful objects (strong consistency, good for locks)
+- Service Bindings: worker-to-worker RPC without HTTP overhead
+- Secrets: env vars set via \`wrangler secret put\`, never in code
+- Limits: 10ms CPU on free plan, 50ms on paid. Subrequest limits apply.
+- waitUntil(): background work after response, but bounded by plan limits
+
+### Frameworks & Libraries
+- Hono: lightweight web framework for Cloudflare Workers (Express-like, ~14KB)
+- viem: TypeScript Ethereum client (used minimally — only for signature verification)
+- WXT: web extension framework (Chrome MV3, React, Vite)
+- Vitest: test runner (fast, Vite-native, ESM-first)
+- pnpm: package manager (workspace monorepo)
+- MCP (Model Context Protocol): Anthropic's standard for AI agent tool access
+
+### Open Standards We Implement
+- ERC-4337: Account Abstraction (core transaction flow)
+- ERC-20: SBC token standard (balanceOf, transfer, approve)
+- A2A: Agent-to-Agent communication (/.well-known/agent.json)
+- MCP: Model Context Protocol (mcp.superdupersimple.com)
+- OAuth 2.0: MCP authentication (auth.superdupersimple.com)
+- x402: Payment discovery (/.well-known/x402.json)
+- ARD: Agentic Resource Discovery (/.well-known/ard.json)
+- llms.txt: AI-readable site description (/llms.txt)
+
+## Testing Philosophy
+
+### Unit Tests (npx vitest run — 384+ tests)
+- ALL external calls are mocked (fetch, KV, Durable Objects, RPC)
+- Tests run in <3 seconds, no network required
+- Each worker has co-located tests: workers/lighthouse/src/index.test.ts
+- Mock patterns: createMockEnv() for bindings, vi.fn() for fetch
+- Tests cover: happy path, error cases, edge cases, security (denylist, rate limits, auth)
+- If you change a handler, update its test. Check the Test File Map below.
+
+### Live Inter-Deploy Tests (docs/inter-deploy-test.md)
+- 5 test groups using 3 pre-funded wallets at /tmp/simple-live-test-{1,2,3}
+- Tests real HTTP calls to production workers on Radius
+- Covers: CLI lifecycle, health checks, directory resolve, MCP, extension flows
+- Run after every deploy to catch integration regressions
+- Quick: \`npx tsx packages/cli/src/cli.ts test --store /tmp/simple-live-test-1 --no-report --json\`
+
+### Scale Tests (swarm blasts)
+- Parametric: L1(10)→L2(50)→L3(1000)→L4(10000) agents
+- Real on-chain transactions on Radius (not mocked)
+- Fund recycling: sweep agents back to lighthouse between rounds
+- TX_WAVE controls concurrency (sweet spot: 50 concurrent sends)
+- Scripts: tests/swarm-100.ts, with FUND_AMOUNT and TX_WAVE env vars
+- Results tracked in #31; Radius feedback in #35
+
 ## Key Addresses (Radius, chain 723487)
 - SBC Token: 0x33ad9e4BD16B69B5BFdED37D8B5D9fF9aba014Fb (6 decimals)
 - EntryPoint: 0xfA15FF1e8e3a66737fb161e4f9Fa8935daD7B04F
