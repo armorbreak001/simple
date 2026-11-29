@@ -124,7 +124,7 @@ Source: https://github.com/superdupersimple/simple
         },
         entries: [
           {
-            id: "urn:air:superdupersimple.com:mcp:wallet",
+            identifier: "urn:air:superdupersimple.com:mcp:wallet",
             displayName: "Simple Wallet MCP Server",
             type: "application/json",
             url: "https://mcp.superdupersimple.com/mcp",
@@ -135,7 +135,7 @@ Source: https://github.com/superdupersimple/simple
             ],
           },
           {
-            id: "urn:air:superdupersimple.com:openapi:api",
+            identifier: "urn:air:superdupersimple.com:openapi:api",
             displayName: "Simple Lighthouse API",
             type: "application/json",
             url: "https://api.superdupersimple.com/skill",
@@ -146,7 +146,7 @@ Source: https://github.com/superdupersimple/simple
             ],
           },
           {
-            id: "urn:air:superdupersimple.com:skills:index",
+            identifier: "urn:air:superdupersimple.com:skills:index",
             displayName: "Simple Agent Skills",
             type: "application/json",
             url: "https://superdupersimple.com/.well-known/agent-skills/index.json",
