@@ -14,9 +14,11 @@
     "dev": "pnpm --filter extension dev",
     "build": "pnpm --filter extension build",
     "test": "vitest",
+    "prepare": "husky",
     "verify:formal": "bash verification/check.sh"
   },
   "devDependencies": {
+    "husky": "^9.1.7",
     "vitest": "^5.1.1"
   },
   "dependencies": {
