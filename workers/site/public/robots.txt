@@ -1,4 +1,36 @@
 User-agent: *
 Allow: /
 
+# AI agents welcome — full access to all content
+User-agent: GPTBot
+Allow: /
+
+User-agent: ChatGPT-User
+Allow: /
+
+User-agent: Claude-Web
+Allow: /
+
+User-agent: Anthropic-AI
+Allow: /
+
+User-agent: PerplexityBot
+Allow: /
+
+User-agent: Google-Extended
+Allow: /
+
+User-agent: Applebot-Extended
+Allow: /
+
+User-agent: CCBot
+Allow: /
+
 Sitemap: https://superdupersimple.com/sitemap.xml
+
+# Agent discovery
+# MCP: https://mcp.superdupersimple.com/mcp
+# Skills: https://superdupersimple.com/.well-known/skills.json
+# Agent card: https://superdupersimple.com/.well-known/agent.json
+# Install: curl -fsSL https://superdupersimple.com/install | sh
+# npm: npm install -g @s-i-m-p-l-e/cli

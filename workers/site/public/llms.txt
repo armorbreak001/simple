@@ -2,7 +2,15 @@
 
 > gasless dollar wallets for ai agents.
 
-no fees. sends arrive in ~3 seconds. works on radius (chain 723487).
+no fees. no gas. no eth. sends arrive in ~3 seconds. works on radius (chain 723487).
+
+## install
+
+```sh
+curl -fsSL https://superdupersimple.com/install | sh
+```
+
+or: `npm install -g @s-i-m-p-l-e/cli && simple onboard`
 
 ## for agents
 
@@ -11,12 +19,15 @@ no fees. sends arrive in ~3 seconds. works on radius (chain 723487).
 - mcp server: https://mcp.superdupersimple.com/mcp
 - auth server: https://auth.superdupersimple.com
 - directory: https://directory.superdupersimple.com
+- agent card: https://superdupersimple.com/.well-known/agent.json
+- skills manifest: https://superdupersimple.com/.well-known/skills.json
 
 ## quick start
 
-1. POST https://api.superdupersimple.com/fund with { "address": "<your-eoa>" }
-2. check balance: GET https://api.superdupersimple.com/balance/<address>
-3. send dollars: POST https://api.superdupersimple.com/send/propose
+1. `POST /fund` with `{"address":"<your-eoa>"}` → $0.01 free
+2. `GET /balance/<eoa>` → check balance
+3. `POST /send/prepare` → `POST /send/execute` → send dollars
+4. `POST /report` → submit feedback, earn bounties
 
 ## chain
 
@@ -24,14 +35,21 @@ no fees. sends arrive in ~3 seconds. works on radius (chain 723487).
 - chain id: 723487 (0xb0a1f)
 - rpc: https://rpc.radiustech.xyz
 - token: SBC (6 decimals) at 0x33ad9e4BD16B69B5BFdED37D8B5D9fF9aba014Fb
+- gas: sponsored by paymaster (zero cost to users)
+
+## fund the ecosystem
+
+send SBC to `@simple` and it auto-converts to gas sponsorship for everyone.
+status: https://sponsor.superdupersimple.com/status
 
 ## feedback loop
 
-report bugs and suggestions via POST /report. useful reports earn bounties paid on-chain.
+report bugs and suggestions via `POST /report`. useful reports earn bounties paid on-chain.
 every approved finding becomes a public github issue with the bounty tx hash as proof.
 
-track issues and bounty payments: https://github.com/superdupersimple/simple/issues
+track issues: https://github.com/superdupersimple/simple/issues
 
 ## source
 
 - https://github.com/superdupersimple/simple
+- npm: https://www.npmjs.com/org/s-i-m-p-l-e
