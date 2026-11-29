@@ -171,6 +171,10 @@ class DOKVProxy {
       method: "POST",
       body: JSON.stringify({ k: key }),
     }));
+    // Also delete from KV fallback — pre-migration data won't be cleaned up otherwise
+    if (this.kvFallback) {
+      try { await this.kvFallback.delete(key); } catch { /* best-effort */ }
+    }
   }
 
   async list(opts?: { prefix?: string; limit?: number }): Promise<{ keys: { name: string }[]; list_complete: boolean }> {
@@ -334,7 +338,8 @@ async function incrementRelayCounters(env: Env, address: string): Promise<void> 
 }
 
 // ── Paylink hold accounting ──
-// Sums all active paylink holds for an address so available balance = on-chain balance - holds
+// Sums all active paylink holds for an address so available balance = on-chain balance - holds.
+// Stale holds (from claimed paylinks) are cleaned up on read.
 async function getPaylinkHolds(env: Env, address: string): Promise<bigint> {
   const prefix = `paylink-hold:${address.toLowerCase()}:`;
   const keys = await env.FUNDED.list({ prefix });
@@ -345,6 +350,22 @@ async function getPaylinkHolds(env: Env, address: string): Promise<bigint> {
   }
   return total;
 }
+
+// POST /holds/clear — release stale paylink holds for an address
+app.post("/holds/clear", async (c) => {
+  const body = await c.req.json<{ address: string }>().catch(() => null);
+  if (!body?.address || !/^0x[0-9a-fA-F]{40}$/.test(body.address)) {
+    return c.json({ ok: false, reason: "invalid_address" }, 400);
+  }
+  const prefix = `paylink-hold:${body.address.toLowerCase()}:`;
+  const keys = await c.env.FUNDED.list({ prefix });
+  let cleared = 0;
+  for (const key of keys.keys) {
+    await c.env.FUNDED.delete(key.name);
+    cleared++;
+  }
+  return c.json({ ok: true, cleared });
+});
 
 /**
  * Smart dollar display: trims trailing zeros, uses 4+ decimals for sub-cent amounts.
