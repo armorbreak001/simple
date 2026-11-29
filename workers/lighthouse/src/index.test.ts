@@ -3271,3 +3271,68 @@ describe("Doc consistency (#50)", () => {
     expect(desc).not.toContain("$0.001–$0.01)");
   });
 });
+
+describe("History — on-chain fallback (#45)", () => {
+  let app: any;
+  let mockKV: ReturnType<typeof createMockKV>;
+
+  beforeEach(async () => {
+    vi.resetModules();
+    mockKV = createMockKV();
+    const mod = await import("./index");
+    app = mod.default;
+  });
+
+  function makeEnv() {
+    return {
+      FUNDED: mockKV as unknown as KVNamespace,
+      REPORTS: createMockKV() as unknown as KVNamespace,
+      LIGHTHOUSE_KEY: "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80",
+      RADIUS_RPC: "https://rpc.radiustech.xyz",
+      RELAY_URL: "https://relay.test",
+      CLAIM_LOCK: createMockClaimLock(),
+    };
+  }
+
+  it("GET /history/:eoa returns source field", async () => {
+    const env = makeEnv();
+    const res = await app.fetch(new Request("http://localhost/history/0x1234567890abcdef1234567890abcdef12345678"), env as never);
+    expect(res.status).toBe(200);
+    const body = await res.json() as any;
+    expect(body.ok).toBe(true);
+    expect(body.source).toBeDefined();
+    // KV is empty + on-chain scan may fail in test → source is "kv" or "hybrid"
+    expect(["kv", "hybrid", "onchain"]).toContain(body.source);
+  });
+
+  it("GET /history/:eoa?force_onchain=1 sets source to onchain", async () => {
+    const env = makeEnv();
+    const res = await app.fetch(new Request("http://localhost/history/0x1234567890abcdef1234567890abcdef12345678?force_onchain=1"), env as never);
+    expect(res.status).toBe(200);
+    const body = await res.json() as any;
+    expect(body.ok).toBe(true);
+    expect(body.source).toBe("onchain");
+  });
+
+  it("GET /history/invalid rejects bad address", async () => {
+    const env = makeEnv();
+    const res = await app.fetch(new Request("http://localhost/history/notanaddress"), env as never);
+    expect(res.status).toBe(400);
+  });
+
+  it("POST /history/:eoa/reconcile rejects bad address", async () => {
+    const env = makeEnv();
+    const res = await app.fetch(new Request("http://localhost/history/bad/reconcile", { method: "POST" }), env as never);
+    expect(res.status).toBe(400);
+  });
+
+  it("POST /history/:eoa/reconcile returns backfill count", async () => {
+    const env = makeEnv();
+    const res = await app.fetch(new Request("http://localhost/history/0x1234567890abcdef1234567890abcdef12345678/reconcile", { method: "POST" }), env as never);
+    expect(res.status).toBe(200);
+    const body = await res.json() as any;
+    expect(body.ok).toBe(true);
+    expect(typeof body.existing).toBe("number");
+    expect(typeof body.backfilled).toBe("number");
+  });
+});

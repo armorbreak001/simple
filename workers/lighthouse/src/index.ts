@@ -1444,35 +1444,108 @@ app.get("/balance/:address", async (c) => {
 // ── Transaction history (#2 — fallback when Brale API returns 402) ──
 // Returns recent transactions logged by the lighthouse for a given address.
 // Extension and CLI use this as a primary source, with on-chain scan as supplement.
+// ?force_onchain=1 — bypass KV, scan eth_getLogs directly (for verification / KV wipe recovery) (#45)
 
 app.get("/history/:eoa", async (c) => {
   const rawAddress = c.req.param("eoa");
   if (!/^0x[0-9a-fA-F]{40}$/.test(rawAddress)) {
     return c.json({ ok: false, reason: "invalid_address" }, 400);
   }
-  const eoa = rawAddress.toLowerCase();
+  const eoa = rawAddress.toLowerCase() as Hex;
   const limit = Math.min(parseInt(c.req.query("limit") ?? "50", 10), 200);
+  const forceOnchain = c.req.query("force_onchain") === "1";
 
   try {
-    // Fetch tx records for this address (stored as tx:<eoa>:<timestamp>)
-    const prefix = `tx:${eoa}:`;
-    const keys = await c.env.FUNDED.list({ prefix, limit });
-    const txs: unknown[] = [];
-    for (const key of keys.keys) {
-      const data = await c.env.FUNDED.get(key.name);
-      if (data) {
-        try { txs.push(JSON.parse(data)); } catch { /* skip malformed */ }
+    // 1. KV history (fast, our logged records)
+    let kvTxs: unknown[] = [];
+    if (!forceOnchain) {
+      const prefix = `tx:${eoa}:`;
+      const keys = await c.env.FUNDED.list({ prefix, limit });
+      for (const key of keys.keys) {
+        const data = await c.env.FUNDED.get(key.name);
+        if (data) {
+          try { kvTxs.push(JSON.parse(data)); } catch { /* skip malformed */ }
+        }
       }
     }
+
+    // 2. On-chain fallback: scan eth_getLogs for SBC Transfer events (#45)
+    // Triggered when: KV is empty, force_onchain=1, or as a supplement
+    let onchainTxs: unknown[] = [];
+    if (forceOnchain || kvTxs.length === 0) {
+      onchainTxs = await scanOnChainTransfers(eoa, c.env.RADIUS_RPC, limit);
+    }
+
+    // 3. Merge and deduplicate by txHash
+    const seen = new Set<string>();
+    const allTxs: unknown[] = [];
+    for (const tx of [...kvTxs, ...onchainTxs]) {
+      const hash = (tx as { txHash?: string }).txHash;
+      if (hash && seen.has(hash)) continue;
+      if (hash) seen.add(hash);
+      allTxs.push(tx);
+    }
+
     // Sort by timestamp descending (newest first)
-    txs.sort((a: unknown, b: unknown) => {
+    allTxs.sort((a: unknown, b: unknown) => {
       const ta = (a as { timestamp?: string }).timestamp ?? "";
       const tb = (b as { timestamp?: string }).timestamp ?? "";
       return tb.localeCompare(ta);
     });
-    return c.json({ ok: true, total: txs.length, transactions: txs.slice(0, limit) });
+
+    const source = forceOnchain ? "onchain" : (onchainTxs.length > 0 ? "hybrid" : "kv");
+    return c.json({ ok: true, total: allTxs.length, source, transactions: allTxs.slice(0, limit) });
   } catch (e) {
     return c.json({ ok: false, reason: "history_error", error: (e as Error).message }, 500);
+  }
+});
+
+// Reconcile: compare on-chain logs with KV and backfill missing entries (#45)
+app.post("/history/:eoa/reconcile", async (c) => {
+  const rawAddress = c.req.param("eoa");
+  if (!/^0x[0-9a-fA-F]{40}$/.test(rawAddress)) {
+    return c.json({ ok: false, reason: "invalid_address" }, 400);
+  }
+  const eoa = rawAddress.toLowerCase() as Hex;
+
+  try {
+    // Get existing KV hashes
+    const prefix = `tx:${eoa}:`;
+    const keys = await c.env.FUNDED.list({ prefix, limit: 200 });
+    const existingHashes = new Set<string>();
+    for (const key of keys.keys) {
+      const data = await c.env.FUNDED.get(key.name);
+      if (data) {
+        try {
+          const parsed = JSON.parse(data) as { txHash?: string };
+          if (parsed.txHash) existingHashes.add(parsed.txHash.toLowerCase());
+        } catch { /* skip */ }
+      }
+    }
+
+    // Scan on-chain
+    const onchainTxs = await scanOnChainTransfers(eoa, c.env.RADIUS_RPC, 200);
+
+    // Backfill missing entries into KV
+    let backfilled = 0;
+    for (const tx of onchainTxs) {
+      const hash = (tx as { txHash: string }).txHash;
+      if (existingHashes.has(hash.toLowerCase())) continue;
+
+      const timestamp = (tx as { timestamp?: string }).timestamp ?? new Date().toISOString();
+      const kvKey = `tx:${eoa}:${timestamp}:${hash.slice(0, 10)}`;
+      await c.env.FUNDED.put(kvKey, JSON.stringify(tx));
+      backfilled++;
+    }
+
+    return c.json({
+      ok: true,
+      existing: existingHashes.size,
+      onchain: onchainTxs.length,
+      backfilled,
+    });
+  } catch (e) {
+    return c.json({ ok: false, reason: "reconcile_error", error: (e as Error).message }, 500);
   }
 });
 
@@ -7439,6 +7512,135 @@ async function verifyTransferReceipt(
     return { verified: false, error: "No matching SBC Transfer event found in receipt" };
   } catch (e) {
     return { verified: false, error: `Receipt verification failed: ${(e as Error).message.slice(0, 100)}` };
+  }
+}
+
+/**
+ * Scan on-chain SBC Transfer events for a given EOA + its SA (#45).
+ * Uses eth_getLogs via raw JSON-RPC (no viem client — matches lighthouse pattern).
+ * Radius caps eth_getLogs at 1,000,000 blocks (~16 min window).
+ * Returns transactions in the same shape as KV history records.
+ */
+async function scanOnChainTransfers(eoa: Hex, rpcUrl: string, limit: number): Promise<unknown[]> {
+  // Transfer(address indexed from, address indexed to, uint256 value)
+  const TRANSFER_TOPIC = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
+
+  try {
+    // Get current block number
+    const blockRes = await fetch(rpcUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_blockNumber", params: [] }),
+    });
+    const blockData = (await blockRes.json()) as { result: string };
+    const currentBlock = BigInt(blockData.result);
+    const fromBlock = currentBlock > 900_000n ? currentBlock - 900_000n : 0n;
+
+    // Derive SA from EOA for broader scan
+    let sa: string | null = null;
+    try {
+      const client = createPublicClient({ chain: radius, transport: http(rpcUrl) });
+      sa = (await client.readContract({
+        address: FACTORY,
+        abi: factoryAbi,
+        functionName: "getAddress",
+        args: [eoa, 0n],
+      }) as string).toLowerCase();
+    } catch { /* SA derivation failed — scan EOA only */ }
+
+    // Pad address to 32 bytes for topic filter
+    const padAddr = (addr: string) => "0x" + addr.slice(2).toLowerCase().padStart(64, "0");
+    const paddedEoa = padAddr(eoa);
+    const paddedSa = sa ? padAddr(sa) : null;
+
+    // Build addresses to scan (EOA + SA if different)
+    const addresses = [eoa];
+    if (sa && sa !== eoa) addresses.push(sa as Hex);
+
+    const txs: unknown[] = [];
+
+    for (const addr of addresses) {
+      const paddedAddr = padAddr(addr);
+
+      // Incoming transfers (to = addr)
+      const inRes = await fetch(rpcUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          jsonrpc: "2.0", id: 2,
+          method: "eth_getLogs",
+          params: [{
+            address: SBC_ADDRESS,
+            topics: [TRANSFER_TOPIC, null, paddedAddr],
+            fromBlock: "0x" + fromBlock.toString(16),
+            toBlock: "0x" + currentBlock.toString(16),
+          }],
+        }),
+      });
+      const inData = (await inRes.json()) as { result?: { transactionHash: string; topics: string[]; data: string; blockNumber: string }[] };
+
+      for (const log of inData.result ?? []) {
+        const from = "0x" + log.topics[1].slice(26);
+        const rawAmount = BigInt(log.data);
+        const amount = (Number(rawAmount) / 1e6).toFixed(6);
+        txs.push({
+          txHash: log.transactionHash,
+          from,
+          to: addr,
+          amount: rawAmount.toString(),
+          amountUsd: "$" + (Number(rawAmount) / 1e6).toFixed(4),
+          timestamp: new Date().toISOString(), // block timestamp not in logs; approximate
+          source: "onchain",
+          type: "receive",
+        });
+      }
+
+      // Outgoing transfers (from = addr)
+      const outRes = await fetch(rpcUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          jsonrpc: "2.0", id: 3,
+          method: "eth_getLogs",
+          params: [{
+            address: SBC_ADDRESS,
+            topics: [TRANSFER_TOPIC, paddedAddr, null],
+            fromBlock: "0x" + fromBlock.toString(16),
+            toBlock: "0x" + currentBlock.toString(16),
+          }],
+        }),
+      });
+      const outData = (await outRes.json()) as { result?: { transactionHash: string; topics: string[]; data: string; blockNumber: string }[] };
+
+      for (const log of outData.result ?? []) {
+        const to = "0x" + log.topics[2].slice(26);
+        const rawAmount = BigInt(log.data);
+        txs.push({
+          txHash: log.transactionHash,
+          from: addr,
+          to,
+          amount: rawAmount.toString(),
+          amountUsd: "$" + (Number(rawAmount) / 1e6).toFixed(4),
+          timestamp: new Date().toISOString(),
+          source: "onchain",
+          type: "send",
+        });
+      }
+    }
+
+    // Deduplicate by txHash and sort (most recent first)
+    const seen = new Set<string>();
+    const unique = txs.filter((tx) => {
+      const hash = (tx as { txHash: string }).txHash;
+      if (seen.has(hash)) return false;
+      seen.add(hash);
+      return true;
+    });
+
+    return unique.slice(0, limit);
+  } catch (e) {
+    console.warn("[scanOnChainTransfers] failed:", (e as Error).message?.slice(0, 100));
+    return [];
   }
 }
 
