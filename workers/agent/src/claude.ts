@@ -24,8 +24,8 @@ export interface ClaudeResponse {
 
 /** Model IDs for each tier */
 const MODELS = {
-  fast: "claude-haiku-4-20250414",
-  deep: "claude-sonnet-4-20250514",
+  fast: "claude-haiku-5-5",
+  deep: "claude-sonnet-4-6",
 } as const;
 
 export function claude(env: Env) {
@@ -39,6 +39,26 @@ export function claude(env: Env) {
     const model = opts?.model ?? MODELS.fast;
     const tier = model === MODELS.deep ? "deep" : "fast";
 
+    const isThinkingModel = model.includes("5-5") || model.includes("4-6") || model.includes("4-5");
+    const maxTokens = opts?.maxTokens ?? 4096;
+
+    const body: Record<string, unknown> = {
+      model,
+      max_tokens: isThinkingModel ? maxTokens + 5000 : maxTokens,
+      system,
+      messages,
+    };
+
+    // Extended thinking: use adaptive for newer models
+    if (isThinkingModel) {
+      body.thinking = { type: "adaptive" };
+    }
+
+    // Only set temperature for models that support it (older non-thinking models)
+    if (opts?.temperature !== undefined && !isThinkingModel) {
+      body.temperature = opts.temperature;
+    }
+
     const resp = await fetch(API_URL, {
       method: "POST",
       headers: {
@@ -46,13 +66,7 @@ export function claude(env: Env) {
         "x-api-key": env.ANTHROPIC_API_KEY,
         "anthropic-version": "2023-06-01",
       },
-      body: JSON.stringify({
-        model,
-        max_tokens: opts?.maxTokens ?? 4096,
-        system,
-        messages,
-        temperature: opts?.temperature ?? 0.3,
-      }),
+      body: JSON.stringify(body),
     });
 
     if (!resp.ok) {
@@ -61,16 +75,40 @@ export function claude(env: Env) {
     }
 
     const data = (await resp.json()) as any;
-    const content = data.content?.[0]?.text ?? "";
+    // Handle extended thinking: content blocks may include "thinking" and "text" types
+    // Extract the last text block (thinking blocks come first)
+    let content = "";
+    if (Array.isArray(data.content)) {
+      for (const block of data.content) {
+        if (block.type === "text") content = block.text;
+      }
+    }
+    if (!content) {
+      console.error(`No text block in Claude response. Content types: ${JSON.stringify(data.content?.map((b: any) => b.type))}. Full response keys: ${Object.keys(data)}`);
+    }
     return { content, model: data.model, tier, usage: data.usage, raw: data };
   }
 
-  /** Parse JSON from Claude response (handles markdown fences) */
+  /** Parse JSON from Claude response (handles markdown fences, tolerant) */
   function parseJson<T>(text: string): T {
+    if (!text || !text.trim()) {
+      throw new Error(`Claude returned empty response`);
+    }
     let json = text;
+    // Try extracting from markdown fences
     const fenceMatch = json.match(/```(?:json)?\s*\n?([\s\S]*?)```/);
     if (fenceMatch) json = fenceMatch[1];
-    return JSON.parse(json.trim());
+    // Try extracting a JSON object from surrounding text
+    if (!json.trim().startsWith("{") && !json.trim().startsWith("[")) {
+      const objMatch = json.match(/(\{[\s\S]*\})/);
+      if (objMatch) json = objMatch[1];
+    }
+    try {
+      return JSON.parse(json.trim());
+    } catch (e) {
+      console.error(`Failed to parse Claude JSON. Raw response (first 500 chars): ${text.slice(0, 500)}`);
+      throw new Error(`Failed to parse Claude response as JSON: ${(e as Error).message}`);
+    }
   }
 
   /** Fast tier — Haiku. Quick triage, classification, yes/no decisions. */
@@ -78,7 +116,6 @@ export function claude(env: Env) {
     const resp = await call(system, [{ role: "user", content: prompt }], {
       model: MODELS.fast,
       maxTokens: opts?.maxTokens ?? 2048,
-      temperature: 0.2,
     });
     return { result: parseJson<T>(resp.content), response: resp };
   }
@@ -88,7 +125,6 @@ export function claude(env: Env) {
     const resp = await call(system, [{ role: "user", content: prompt }], {
       model: MODELS.deep,
       maxTokens: opts?.maxTokens ?? 8192,
-      temperature: 0.3,
     });
     return { result: parseJson<T>(resp.content), response: resp };
   }

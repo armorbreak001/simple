@@ -86,8 +86,16 @@ app.post("/webhook", async (c) => {
   }
 
   const payload = JSON.parse(body);
-  const result = await handleWebhook(event, payload, c.env);
-  return c.json(result);
+
+  // Run webhook handling in background — respond immediately to GitHub
+  const env = c.env;
+  c.executionCtx.waitUntil(
+    handleWebhook(event, payload, env)
+      .then((r) => console.log(`[agent] webhook ${event}:`, JSON.stringify(r)))
+      .catch((e) => console.error(`[agent] webhook ${event} failed:`, e.message)),
+  );
+
+  return c.json({ accepted: true, event });
 });
 
 // ── Manual trigger ──
@@ -95,24 +103,40 @@ app.post("/webhook", async (c) => {
 app.post("/run", async (c) => {
   const { action, target } = await c.req.json<{ action: string; target?: string | number }>();
 
-  switch (action) {
-    case "analyze":
-      return c.json(await analyze(c.env));
-    case "groom":
-      if (!target) return c.json({ error: "target issue number required" }, 400);
-      return c.json(await groom(Number(target), c.env));
-    case "implement":
-      if (!target) return c.json({ error: "target issue number required" }, 400);
-      return c.json(await implement(Number(target), c.env));
-    case "review":
-      if (!target) return c.json({ error: "target PR number required" }, 400);
-      return c.json(await review(Number(target), c.env));
-    case "fix-checks":
-      if (!target) return c.json({ error: "target PR number required" }, 400);
-      return c.json(await fixChecks(Number(target), c.env));
-    default:
-      return c.json({ error: `unknown action: ${action}` }, 400);
-  }
+  // Actions that call Claude can take 30-120s — too long for a sync response.
+  // Return immediately and run in the background via waitUntil.
+  const env = c.env;
+
+  const dispatch = async (): Promise<any> => {
+    switch (action) {
+      case "analyze":
+        return analyze(env);
+      case "groom":
+        if (!target) throw new Error("target issue number required");
+        return groom(Number(target), env);
+      case "implement":
+        if (!target) throw new Error("target issue number required");
+        return implement(Number(target), env);
+      case "review":
+        if (!target) throw new Error("target PR number required");
+        return review(Number(target), env);
+      case "fix-checks":
+        if (!target) throw new Error("target PR number required");
+        return fixChecks(Number(target), env);
+      default:
+        throw new Error(`unknown action: ${action}`);
+    }
+  };
+
+  // Run in background (gets up to 15 min on Workers paid plan)
+  const ctx = c.executionCtx;
+  ctx.waitUntil(
+    dispatch()
+      .then((result) => console.log(`[agent] ${action} done:`, JSON.stringify(result)))
+      .catch((e) => console.error(`[agent] ${action} failed:`, e.message)),
+  );
+
+  return c.json({ accepted: true, action, target, message: "Running in background. Check the issue/PR for results." });
 });
 
 // ── Webhook dispatch ──
