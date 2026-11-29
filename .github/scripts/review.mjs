@@ -20,6 +20,14 @@ async function main() {
   const { data: pr } = await octokit.pulls.get({ owner, repo, pull_number: prNumber });
   const { data: files } = await octokit.pulls.listFiles({ owner, repo, pull_number: prNumber });
 
+  // Read PR comments — human feedback should guide the review
+  const { data: prComments } = await octokit.issues.listComments({ owner, repo, issue_number: prNumber });
+  const humanComments = prComments.filter(c => !c.user?.login?.includes("[bot]") && !c.body?.startsWith("## 🔍"));
+  const commentContext = humanComments
+    .map(c => `@${c.user?.login}: ${c.body?.slice(0, 500)}`)
+    .join("\n\n");
+  console.log(`PR comments: ${prComments.length} total, ${humanComments.length} human`);
+
   const diffSummary = files.map(f =>
     `--- ${f.filename} (${f.status}, +${f.additions}/-${f.deletions}) ---\n${f.patch?.slice(0, 2000) ?? "(binary)"}`,
   ).join("\n\n");
@@ -42,7 +50,7 @@ async function main() {
 Check for: obvious bugs, security issues, missing error handling, hardcoded secrets.
 If it looks clean, say so. Only escalate if something actually concerns you.
 Respond with JSON only.`,
-    triagePrompt: `Quick scan this PR:\n\nTitle: ${pr.title}\n${issueContext}\n\nDiff:\n${diffSummary.slice(0, 6000)}\n\nReturn JSON:\n{"looksClean":boolean,"concerns":["concern"],"securityFlags":["flag"],"escalate":boolean,"quickVerdict":"approve|comment|escalate"}`,
+    triagePrompt: `Quick scan this PR:\n\nTitle: ${pr.title}\n${issueContext}${commentContext ? `\n\nHuman comments on this PR (read these first):\n${commentContext.slice(0, 1000)}` : ""}\n\nDiff:\n${diffSummary.slice(0, 6000)}\n\nReturn JSON:\n{"looksClean":boolean,"concerns":["concern"],"securityFlags":["flag"],"escalate":boolean,"quickVerdict":"approve|comment|escalate"}`,
     shouldEscalate: (t) => t.escalate || t.securityFlags?.length > 0,
 
     outcomeSystem: `You are a senior code reviewer for Simple Wallet. TypeScript, CF Workers, Hono, vitest.
