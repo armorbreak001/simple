@@ -13,7 +13,8 @@
   "scripts": {
     "dev": "pnpm --filter extension dev",
     "build": "pnpm --filter extension build",
-    "test": "vitest"
+    "test": "vitest",
+    "verify:formal": "bash verification/check.sh"
   },
   "devDependencies": {
     "vitest": "^5.1.1"
