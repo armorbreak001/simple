@@ -1,0 +1,29 @@
+name: "Agent: Groom Issue"
+
+on:
+  issues:
+    types: [labeled]
+
+jobs:
+  groom:
+    if: github.event.label.name == 'agent:groom'
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: npm install @octokit/rest
+
+      - name: Run groom
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+        run: node .github/scripts/groom.mjs
