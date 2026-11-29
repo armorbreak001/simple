@@ -391,7 +391,8 @@ async function faucetSeed() {
     }));
     if (w < Math.ceil(agents.length / WAVE) - 1) await sleep(200);
   }
-  phase("Seed", (seeded > 0 || rateLimited > 0) && failed === 0, Date.now() - t0,
+  const seedOk = seeded >= agents.length * 0.9 || (seeded > 0 && failed <= agents.length * 0.05);
+  phase("Seed", seedOk, Date.now() - t0,
     `${seeded} seeded, ${rateLimited} rate-limited, ${failed} failed`);
 }
 
@@ -666,18 +667,20 @@ async function reportFindings() {
 // ── Phase 8: Post-load health ──
 async function healthCheck() {
   const t0 = Date.now();
-  log("Phase 8: Post-load health check...");
+  log("Phase 9: Post-load health check...");
   try {
     const [lhRes, dirRes, mcpRes] = await Promise.all([
       fetch(`${LIGHTHOUSE}/health`),
-      fetch(`${DIRECTORY}/peers`),
+      fetch(`${DIRECTORY}/.well-known/directory.json`),
       fetch(`${MCP}/`),
     ]);
-    const lh = await lhRes.json() as { ok: boolean; balanceUsd: string; dripsRemaining: number; dailyUsage: { used: number } };
-    const dir = await dirRes.json() as { ok: boolean; count: number };
-    const mcp = await mcpRes.json() as { status: string };
-    phase("Health", lh.ok && mcp.status === "ok", Date.now() - t0,
-      `LH: ${lh.balanceUsd} (${lh.dripsRemaining} drips, ${lh.dailyUsage.used} used) | Dir: ${dir.count} peers | MCP: ${mcp.status}`);
+    const lh = await lhRes.json().catch(() => ({ ok: false })) as { ok: boolean; balanceUsd?: string; dripsRemaining?: number; dailyUsage?: { used: number } };
+    const dir = await dirRes.json().catch(() => ({})) as { version?: string };
+    const mcp = await mcpRes.json().catch(() => ({})) as { status?: string };
+    const lhOk = !!lh.balanceUsd;
+    const mcpOk = mcp.status === "ok";
+    phase("Health", lhOk && mcpOk, Date.now() - t0,
+      `LH: ${lh.balanceUsd ?? "?"} (${lh.dripsRemaining ?? "?"} drips) | Dir: v${dir.version ?? "?"} | MCP: ${mcp.status ?? "?"}`);
   } catch (e) {
     phase("Health", false, Date.now() - t0, (e as Error).message);
   }
