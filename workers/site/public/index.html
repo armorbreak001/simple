@@ -128,7 +128,41 @@
 
   <div class="foot">
     <a href="https://github.com/superdupersimple/simple">github</a> ·
+    <a href="/agent-instructions" class="dim">agents</a> ·
     <a href="/privacy.html">privacy</a>
   </div>
+
+  <!-- WebMCP: expose site actions to in-browser AI agents (declarative + imperative) -->
+  <form id="wmcp-balance" toolname="check_balance"
+        tooldescription="Check the dollar balance of a Simple wallet by its address"
+        action="https://api.superdupersimple.com/balance" method="get" hidden>
+    <input name="eoa" toolparamdescription="The wallet EOA address (0x...) to check" />
+  </form>
+  <script>
+    (function () {
+      try {
+        var mc = window.document && document.modelContext;
+        if (mc && typeof mc.registerTool === 'function') {
+          mc.registerTool({
+            name: 'check_balance',
+            description: 'Check the dollar balance of a Simple wallet by its address',
+            inputSchema: { type: 'object', properties: { eoa: { type: 'string', description: 'Wallet EOA address (0x...)' } }, required: ['eoa'] },
+            execute: async function (args) {
+              var r = await fetch('https://api.superdupersimple.com/balance/' + encodeURIComponent(args.eoa));
+              return { content: [{ type: 'text', text: await r.text() }] };
+            }
+          });
+          mc.registerTool({
+            name: 'onboard',
+            description: 'Create a new gasless Simple wallet and get $0.01 of free funding',
+            inputSchema: { type: 'object', properties: {} },
+            execute: async function () {
+              return { content: [{ type: 'text', text: 'Install the CLI and run: npx @s-i-m-p-l-e/cli onboard' }] };
+            }
+          });
+        }
+      } catch (e) { /* no-op */ }
+    })();
+  </script>
 </body>
 </html>

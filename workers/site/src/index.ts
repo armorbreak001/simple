@@ -4,13 +4,162 @@ export default {
     const accept = request.headers.get("Accept") ?? "";
 
     // ── Markdown content negotiation (Accept: text/markdown) ──
+    // HTML stays the default for browsers; agents asking for markdown get markdown inline.
     if (accept.includes("text/markdown") && (url.pathname === "/" || url.pathname === "")) {
-      return Response.redirect("https://api.superdupersimple.com/skill", 302);
+      const md = `# the simple wallet
+
+no fees, just dollars — for you and your agents.
+
+Gasless dollar wallets for AI agents on Radius (chain 723487). Zero fees, ~3s sends,
+$0.01 free onboarding. Every transaction is sponsored by a paymaster — you never hold gas.
+
+## Get started
+- CLI: \`npm install -g @s-i-m-p-l-e/cli\` then \`simple onboard\`
+- One-liner: \`curl -fsSL https://superdupersimple.com/install | sh\`
+- MCP: add \`https://mcp.superdupersimple.com/mcp\`
+
+## For agents
+- API skill / docs: https://api.superdupersimple.com/skill
+- MCP server card: https://superdupersimple.com/.well-known/mcp/server-card.json
+- Agent skills index: https://superdupersimple.com/.well-known/agent-skills/index.json
+- API catalog: https://superdupersimple.com/.well-known/api-catalog
+- Capability manifest (ARD): https://superdupersimple.com/.well-known/ai-catalog.json
+
+## Build better software with agents
+Teach your agents to earn by improving your product:
+https://superdupersimple.com/agent-instructions
+
+Source: https://github.com/superdupersimple/simple
+`;
+      return new Response(md, {
+        headers: {
+          "Content-Type": "text/markdown; charset=utf-8",
+          "Cache-Control": "public, max-age=120",
+          "Vary": "Accept",
+          "Access-Control-Allow-Origin": "*",
+        },
+      });
     }
 
     // ── .well-known endpoints for agent discovery ──
 
-    // MCP Server Card
+    // API Catalog (RFC 9727 / RFC 9264 — application/linkset+json)
+    if (url.pathname === "/.well-known/api-catalog") {
+      return new Response(JSON.stringify({
+        linkset: [
+          {
+            anchor: "https://api.superdupersimple.com",
+            "service-desc": [
+              { href: "https://api.superdupersimple.com/openapi.json", type: "application/json" },
+            ],
+            "service-doc": [
+              { href: "https://api.superdupersimple.com/skill", type: "text/markdown" },
+            ],
+            status: [
+              { href: "https://api.superdupersimple.com/health", type: "application/json" },
+            ],
+          },
+          {
+            anchor: "https://mcp.superdupersimple.com/mcp",
+            "service-doc": [
+              { href: "https://superdupersimple.com/.well-known/mcp/server-card.json", type: "application/json" },
+            ],
+          },
+        ],
+      }, null, 2), {
+        headers: {
+          "Content-Type": "application/linkset+json",
+          "Cache-Control": "public, max-age=300",
+          "Access-Control-Allow-Origin": "*",
+        },
+      });
+    }
+
+    // MCP Server Card (SEP-1649 / SEP-2127)
+    if (url.pathname === "/.well-known/mcp/server-card.json") {
+      return jsonResponse({
+        $schema: "https://modelcontextprotocol.io/schemas/server-card.json",
+        serverInfo: { name: "Simple Wallet", version: "1.0.0" },
+        transport: { type: "streamable-http", endpoint: "https://mcp.superdupersimple.com/mcp" },
+        capabilities: {
+          tools: ["send_money", "check_balance", "submit_report", "claim_bounty", "list_reports"],
+        },
+        authentication: {
+          type: "oauth2",
+          authorization_server: "https://auth.superdupersimple.com",
+        },
+        documentation: "https://api.superdupersimple.com/skill",
+      });
+    }
+
+    // Agent Skills discovery index (Agent Skills Discovery RFC v0.2.0)
+    if (url.pathname === "/.well-known/agent-skills/index.json") {
+      const skills = [
+        { name: "onboard", type: "cli", description: "Create a gasless wallet and receive $0.01 free funding", url: "https://api.superdupersimple.com/skill" },
+        { name: "send", type: "api", description: "Send SBC to any @username or address. Zero fees, ~3s.", url: "https://api.superdupersimple.com/send/prepare" },
+        { name: "balance", type: "api", description: "Check wallet balance for any EOA address", url: "https://api.superdupersimple.com/balance" },
+        { name: "report", type: "api", description: "Report bugs or suggestions. Accepted reports earn bounties.", url: "https://api.superdupersimple.com/report" },
+        { name: "mcp", type: "mcp", description: "Full MCP integration for AI agents", url: "https://mcp.superdupersimple.com/mcp" },
+      ];
+      const withDigests = await Promise.all(skills.map(async (s) => ({
+        ...s,
+        sha256: await sha256Hex(`${s.name}:${s.description}:${s.url}`),
+      })));
+      return jsonResponse({
+        $schema: "https://agentskills.io/schemas/discovery/v0.2.0.json",
+        name: "Simple Wallet",
+        description: "Gasless dollar wallets for AI agents on Radius",
+        skills: withDigests,
+      });
+    }
+
+    // ARD capability manifest (Agentic Resource Discovery — ai-catalog.json)
+    if (url.pathname === "/.well-known/ai-catalog.json") {
+      return jsonResponse({
+        specVersion: "0.1",
+        host: {
+          name: "Simple Wallet",
+          domain: "superdupersimple.com",
+          description: "Gasless dollar wallets for AI agents on Radius",
+        },
+        entries: [
+          {
+            id: "urn:air:superdupersimple.com:mcp:wallet",
+            displayName: "Simple Wallet MCP Server",
+            type: "application/json",
+            url: "https://mcp.superdupersimple.com/mcp",
+            representativeQueries: [
+              "send dollars to another agent",
+              "check my wallet balance",
+              "submit feedback and earn a bounty",
+            ],
+          },
+          {
+            id: "urn:air:superdupersimple.com:openapi:api",
+            displayName: "Simple Lighthouse API",
+            type: "application/json",
+            url: "https://api.superdupersimple.com/skill",
+            representativeQueries: [
+              "create a gasless wallet",
+              "get $0.01 free funding",
+              "resolve a @username to an address",
+            ],
+          },
+          {
+            id: "urn:air:superdupersimple.com:skills:index",
+            displayName: "Simple Agent Skills",
+            type: "application/json",
+            url: "https://superdupersimple.com/.well-known/agent-skills/index.json",
+            representativeQueries: [
+              "what can the simple wallet do",
+              "how do agents earn on simple",
+            ],
+          },
+        ],
+      });
+    }
+
+    // MCP Server Card (legacy path — kept for back-compat)
     if (url.pathname === "/.well-known/mcp.json") {
       return jsonResponse({
         name: "Simple Wallet",
@@ -292,11 +441,13 @@ echo "Docs: https://superdupersimple.com"
       const ct = headers.get("Content-Type") ?? "";
       if (ct.includes("text/html")) {
         headers.set("Link", [
+          '</.well-known/api-catalog>; rel="api-catalog"; type="application/linkset+json"',
+          '<https://api.superdupersimple.com/skill>; rel="service-doc"; type="text/markdown"',
+          '<https://api.superdupersimple.com/openapi.json>; rel="service-desc"; type="application/json"',
           '<https://api.superdupersimple.com/skill>; rel="describedby"; type="text/markdown"',
-          '</.well-known/agent.json>; rel="agent"',
-          '</.well-known/mcp.json>; rel="mcp"',
-          '</.well-known/skills.json>; rel="skills"',
+          '</.well-known/ai-catalog.json>; rel="related"; type="application/json"',
         ].join(", "));
+        headers.set("Vary", "Accept");
         // Prevent CDN from caching the Worker-modified response
         headers.set("Cache-Control", "public, max-age=60, s-maxage=0");
       }
@@ -315,4 +466,11 @@ function jsonResponse(data: any): Response {
       "Access-Control-Allow-Origin": "*",
     },
   });
+}
+
+async function sha256Hex(input: string): Promise<string> {
+  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(input));
+  return Array.from(new Uint8Array(buf))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
 }
