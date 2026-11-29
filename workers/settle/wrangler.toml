@@ -1,0 +1,32 @@
+name = "simple-settle"
+main = "src/index.ts"
+compatibility_date = "2026-11-24"
+account_id = "90767927c36d981d6a41d3e17140dd55"
+
+routes = [
+  { pattern = "settle.superdupersimple.com", custom_domain = true }
+]
+
+# Secrets (set via `wrangler secret put`):
+#   LIGHTHOUSE_KEY — hex-encoded secp256k1 private key (for relay auth signing)
+
+[durable_objects]
+bindings = [
+  { name = "SETTLE_WORKFLOW", class_name = "SettleWorkflow" }
+]
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["SettleWorkflow"]
+
+[[kv_namespaces]]
+binding = "SETTLE_KV"
+id = "b499010673764e4f98401e2f94282eff"
+
+[[services]]
+binding = "RELAY_SERVICE"
+service = "simple-relay"
+
+[vars]
+RADIUS_RPC = "https://rpc.radiustech.xyz"
+RELAY_URL = "https://relay.superdupersimple.com/rpc/radius"

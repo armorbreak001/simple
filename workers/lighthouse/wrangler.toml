@@ -12,8 +12,7 @@ routes = [
 
 [durable_objects]
 bindings = [
-  { name = "CLAIM_LOCK", class_name = "ClaimLock" },
-  { name = "SETTLE_WORKFLOW", class_name = "SettleWorkflow" }
+  { name = "CLAIM_LOCK", class_name = "ClaimLock" }
 ]
 
 [[migrations]]
@@ -23,6 +22,10 @@ new_sqlite_classes = ["ClaimLock"]
 [[migrations]]
 tag = "v2"
 new_sqlite_classes = ["SettleWorkflow"]
+
+[[migrations]]
+tag = "v3"
+deleted_classes = ["SettleWorkflow"]
 
 [[kv_namespaces]]
 binding = "FUNDED"
