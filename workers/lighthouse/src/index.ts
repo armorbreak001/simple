@@ -160,17 +160,26 @@ class DOKVProxy {
   }
 
   async put(key: string, value: string, opts?: { expirationTtl?: number }): Promise<void> {
-    await this.stub.fetch(new Request("http://ds/p", {
-      method: "POST",
-      body: JSON.stringify({ k: key, v: value, ttl: opts?.expirationTtl }),
-    }));
+    try {
+      await this.stub.fetch(new Request("http://ds/p", {
+        method: "POST",
+        body: JSON.stringify({ k: key, v: value, ttl: opts?.expirationTtl }),
+      }));
+    } catch {
+      // DO quota exhausted — fall back to KV
+      if (this.kvFallback) {
+        await this.kvFallback.put(key, value, opts?.expirationTtl ? { expirationTtl: opts.expirationTtl } : undefined);
+      }
+    }
   }
 
   async delete(key: string): Promise<void> {
-    await this.stub.fetch(new Request("http://ds/d", {
-      method: "POST",
-      body: JSON.stringify({ k: key }),
-    }));
+    try {
+      await this.stub.fetch(new Request("http://ds/d", {
+        method: "POST",
+        body: JSON.stringify({ k: key }),
+      }));
+    } catch { /* DO quota exhausted — fall through to KV delete */ }
     // Also delete from KV fallback — pre-migration data won't be cleaned up otherwise
     if (this.kvFallback) {
       try { await this.kvFallback.delete(key); } catch { /* best-effort */ }
@@ -178,14 +187,18 @@ class DOKVProxy {
   }
 
   async list(opts?: { prefix?: string; limit?: number }): Promise<{ keys: { name: string }[]; list_complete: boolean }> {
-    const res = await this.stub.fetch(new Request("http://ds/l", {
-      method: "POST",
-      body: JSON.stringify({ prefix: opts?.prefix ?? "", limit: opts?.limit }),
-    }));
-    const { keys } = await res.json() as { keys: string[] };
+    let keys: string[] = [];
+    try {
+      const res = await this.stub.fetch(new Request("http://ds/l", {
+        method: "POST",
+        body: JSON.stringify({ prefix: opts?.prefix ?? "", limit: opts?.limit }),
+      }));
+      const data = await res.json() as { keys: string[] };
+      keys = data.keys;
+    } catch { /* DO quota exhausted — fall through to KV-only */ }
     const doKeySet = new Set(keys);
 
-    // Merge with KV fallback for pre-migration data
+    // Merge with KV fallback for pre-migration data (or primary if DO failed)
     if (this.kvFallback) {
       try {
         const kvResult = await this.kvFallback.list({ prefix: opts?.prefix, limit: opts?.limit });
@@ -481,6 +494,89 @@ app.get("/health", async (c) => {
       dripsRemaining,
       pool: canFund ? "available" : "depleted",
       dailyUsage: { used: globalCount, limit: FAUCET_GLOBAL_LIMIT, remaining: FAUCET_GLOBAL_LIMIT - globalCount },
+    });
+  } catch (e) {
+    return c.json({ ok: false, error: (e as Error).message }, 500);
+  }
+});
+
+// ── Nonce debug endpoint — shows on-chain vs KV pending nonce ──
+app.get("/nonce/:address", async (c) => {
+  try {
+    const eoaRaw = c.req.param("address");
+    if (!eoaRaw || !/^0x[a-fA-F0-9]{40}$/.test(eoaRaw)) {
+      return c.json({ ok: false, reason: "invalid_address" }, 400);
+    }
+    const eoa = eoaRaw.toLowerCase() as Hex;
+    const publicClient = createPublicClient({ transport: http(c.env.RADIUS_RPC) });
+
+    // Derive SA
+    const sa = await publicClient.readContract({
+      address: FACTORY,
+      abi: factoryAbi,
+      functionName: "getAddress",
+      args: [eoa as Hex, 0n],
+    }) as Hex;
+
+    // On-chain nonce
+    const onChainNonce = await publicClient.readContract({
+      address: ENTRY_POINT,
+      abi: [{ name: "getNonce", type: "function", inputs: [{ name: "sender", type: "address" }, { name: "key", type: "uint192" }], outputs: [{ name: "", type: "uint256" }], stateMutability: "view" }],
+      functionName: "getNonce",
+      args: [sa, 0n],
+    }) as bigint;
+
+    // KV pending nonce
+    const pendingKey = `pending-nonce:${sa.toLowerCase()}`;
+    const pendingRaw = await c.env.FUNDED.get(pendingKey);
+    const pendingNonce = pendingRaw ? BigInt(pendingRaw) : null;
+
+    return c.json({
+      ok: true,
+      eoa,
+      sa,
+      onChainNonce: onChainNonce.toString(),
+      onChainNonceHex: "0x" + onChainNonce.toString(16),
+      pendingNonce: pendingNonce?.toString() ?? null,
+      pendingNonceHex: pendingNonce ? "0x" + pendingNonce.toString(16) : null,
+      mismatch: pendingNonce !== null && pendingNonce !== onChainNonce,
+    });
+  } catch (e) {
+    return c.json({ ok: false, error: (e as Error).message }, 500);
+  }
+});
+
+// ── Nonce reset — clears the KV pending nonce so prepare uses on-chain ──
+app.post("/nonce/reset/:address", async (c) => {
+  try {
+    const eoaRaw = c.req.param("address");
+    if (!eoaRaw || !/^0x[a-fA-F0-9]{40}$/.test(eoaRaw)) {
+      return c.json({ ok: false, reason: "invalid_address" }, 400);
+    }
+    const eoa = eoaRaw.toLowerCase() as Hex;
+    const publicClient = createPublicClient({ transport: http(c.env.RADIUS_RPC) });
+    const sa = await publicClient.readContract({
+      address: FACTORY,
+      abi: factoryAbi,
+      functionName: "getAddress",
+      args: [eoa as Hex, 0n],
+    }) as Hex;
+
+    const pendingKey = `pending-nonce:${sa.toLowerCase()}`;
+    await c.env.FUNDED.delete(pendingKey);
+
+    const onChainNonce = await publicClient.readContract({
+      address: ENTRY_POINT,
+      abi: [{ name: "getNonce", type: "function", inputs: [{ name: "sender", type: "address" }, { name: "key", type: "uint192" }], outputs: [{ name: "", type: "uint256" }], stateMutability: "view" }],
+      functionName: "getNonce",
+      args: [sa, 0n],
+    }) as bigint;
+
+    return c.json({
+      ok: true,
+      message: "Pending nonce cleared. Next prepare will use on-chain nonce.",
+      onChainNonce: onChainNonce.toString(),
+      onChainNonceHex: "0x" + onChainNonce.toString(16),
     });
   } catch (e) {
     return c.json({ ok: false, error: (e as Error).message }, 500);
@@ -1833,6 +1929,11 @@ app.post("/send/execute", async (c) => {
       const errMsg = result.error.message || "";
       // Detect nonce conflicts (AA25) so callers know to re-prepare (#18)
       if (/AA25|invalid.*nonce|nonce.*invalid|already known|replacement underpriced/i.test(errMsg)) {
+        // Clear the stale pending nonce so the next prepare uses on-chain nonce
+        try {
+          const pendingKey = `pending-nonce:${(userOp.sender as string).toLowerCase()}`;
+          await c.env.FUNDED.delete(pendingKey);
+        } catch { /* best-effort */ }
         return c.json({
           ok: false,
           reason: "nonce_conflict",

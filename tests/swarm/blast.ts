@@ -87,7 +87,7 @@ async function main() {
     const bn = Math.floor(i / FUND_BATCH) + 1;
     let batchOk = false;
 
-    for (let attempt = 0; attempt < 3; attempt++) {
+    for (let attempt = 0; attempt < 8; attempt++) {
       const prep = await safeFetch(`${LIGHTHOUSE}/send/batch/prepare`, {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ from: parent.eoa, recipients: batch.map(a => ({ to: saMap.get(a.eoa) ?? a.eoa, amount: "0.002" })) }),
@@ -95,7 +95,7 @@ async function main() {
 
       if (!prep?.ok) {
         if (prep?.reason === "insufficient_balance") { log(`  OUT OF FUNDS at batch ${bn}`); i = count; break; }
-        if (attempt < 2) { await sleep(3000 * (attempt + 1)); continue; }
+        if (attempt < 7) { await sleep(5000); continue; }
         log(`  ⚠ Prep failed batch ${bn}: ${prep?.reason ?? "unknown"}`);
         break;
       }
@@ -118,11 +118,11 @@ async function main() {
         batchOk = true;
         break;
       }
-      if (attempt < 2) {
-        log(`  ⚠ Exec failed batch ${bn} attempt ${attempt}: ${exec?.reason ?? "unknown"} — retrying in ${3 * (attempt + 1)}s`);
-        await sleep(3000 * (attempt + 1));
+      if (attempt < 7) {
+        log(`  ⚠ Exec failed batch ${bn} attempt ${attempt}: ${exec?.reason ?? "unknown"} — retrying in 5s`);
+        await sleep(5000);
       } else {
-        log(`  ⚠ Batch ${bn} failed after 3 attempts: ${exec?.reason ?? "unknown"}`);
+        log(`  ⚠ Batch ${bn} failed after 8 attempts: ${exec?.reason ?? "unknown"}`);
       }
     }
 

@@ -52,6 +52,11 @@ async function main() {
 
     log(`\n── Blast ${blastId}: ${agentsPerBlast}×${roundsPerBlast} ──`);
 
+    // Reset parent nonce before each blast to prevent KV drift
+    try {
+      await fetch(`${LIGHTHOUSE}/nonce/reset/${JSON.parse(readFileSync(`${parentStore}/wallet.json`, "utf8")).eoa}`, { method: "POST" });
+    } catch {}
+
     // Run the megablast synchronously
     try {
       execSync(

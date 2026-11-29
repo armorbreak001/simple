@@ -83,6 +83,10 @@ async function main() {
           break;
         }
         log(`  Fund batch ${bn} exec fail: ${exec.reason}`);
+        if (exec.reason === "nonce_conflict") {
+          await fetch(`${LIGHTHOUSE}/nonce/reset/${parent.eoa}`, { method: "POST" });
+          log(`  Nonce reset for parent wallet`);
+        }
         await new Promise(r => setTimeout(r, 3000));
       } catch (e: any) {
         log(`  Fund batch ${bn} error: ${e.message}`);
