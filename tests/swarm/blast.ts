@@ -62,7 +62,9 @@ async function main() {
     const pk = generatePrivateKey();
     return { index: i, eoa: privateKeyToAccount(pk).address, privateKey: pk, balance: 0 };
   });
-  writeFileSync("/tmp/swarm-blast-agents.json", JSON.stringify(agents));
+  const agentFile = `/tmp/swarm-blast-agents-${count}-${Date.now()}.json`;
+  writeFileSync(agentFile, JSON.stringify(agents));
+  log(`Agents saved: ${agentFile}`);
   log(`Generated ${count} wallets`);
 
   // ── Phase 2: Derive SA addresses ──

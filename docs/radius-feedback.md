@@ -1,0 +1,117 @@
+# Feedback for Radius / SBC Team
+
+From: Simple Wallet (superdupersimple.com) — gasless dollar wallets for AI agents on Radius
+Date: November 29, 2026
+Context: Scale testing with 10–10,000 agent swarms, ~25,000+ on-chain transactions
+
+---
+
+## 1. Paymaster Deposit Depletion (Critical)
+
+**What happened:** Our 10,000-agent blast test drained the paymaster's EntryPoint deposit (started at 0.02 RUSD) after ~10,500 UserOps. All subsequent transactions reverted with `AA31 paymaster deposit too low`.
+
+**Impact:** Complete system halt — no agent could send, receive, or onboard until we manually refilled the deposit.
+
+**What we did:** Built `scripts/fund-paymaster.ts` to call `EntryPoint.depositTo(paymaster)` using SBC via Turnstile conversion. Deposited 99.5 RUSD (~488K UserOps).
+
+**Feedback:**
+- The initial 0.02 RUSD deposit was extremely small. At $0.0002/tx, that's only ~100 transactions.
+- The AA endpoint at `api.aa.stablecoin.xyz` should either auto-refill the paymaster or provide a dashboard showing deposit levels.
+- Ideally, the deposit amount should scale with API key usage tier.
+
+---
+
+## 2. Turnstile Per-Transaction Limit (~10 RUSD)
+
+**What happened:** When trying to deposit 90 RUSD to the paymaster via `depositTo`, the transaction failed with "Internal Server Error". Deposits of ≤10 RUSD worked fine.
+
+**Impact:** Had to batch deposits in 10 RUSD chunks (9 transactions instead of 1).
+
+**Feedback:**
+- Document the Turnstile conversion limit per transaction
+- Consider raising it or making it configurable
+- The error message ("Internal Server Error") gives no indication it's a Turnstile limit
+
+---
+
+## 3. EIP-1559 Transaction Rejection
+
+**What happened:** Radius rejects EIP-1559 (type 2) transactions with "Internal Server Error". Only legacy transactions work. `maxFeePerGas` must equal `maxPriorityFeePerGas`.
+
+**Impact:** Most modern Ethereum tooling (viem, ethers.js) defaults to EIP-1559. Every developer hitting Radius for the first time hits this silently.
+
+**Feedback:**
+- Either support EIP-1559 or return a clear error message like `"error": "EIP-1559 not supported, use legacy transactions"`
+- "Internal Server Error" is not actionable
+- Document this prominently in RPC docs
+
+---
+
+## 4. `eth_getBalance` Lies (Turnstile Inflation)
+
+**What happened:** `eth_getBalance` returns a value inflated by Turnstile SBC→RUSD conversion estimate. `rad_getBalanceRaw` returns the real RUSD balance.
+
+**Impact:** Any standard EVM tool that checks balance before sending (which is all of them) gets confused. Code that works on every other chain breaks silently on Radius.
+
+**Feedback:**
+- `eth_getBalance` should return the real balance, not an estimate
+- If inflation is intentional, document it clearly and provide `rad_getBalanceRaw` in every SDK example
+- Consider a header or response field that indicates the balance includes Turnstile conversion
+
+---
+
+## 5. `eth_getUserOperationReceipt` 2-Minute Lag
+
+**What happened:** After a UserOp is confirmed on-chain, `eth_getUserOperationReceipt` returns null for approximately 2 minutes.
+
+**Impact:** Applications that poll for receipt (standard ERC-4337 flow) appear to hang. We had to implement custom timeouts and retry logic.
+
+**Feedback:**
+- 2 minutes is very long for receipt availability
+- Consider indexing UserOps faster or providing an alternative status endpoint
+- Document the expected lag so developers can design for it
+
+---
+
+## 6. Relay `/health/paymaster` Doesn't Report Deposit
+
+**What happened:** The relay health check at `/health/paymaster` returned `{"ok": true}` even when the paymaster had 0.0004 RUSD (less than 1 transaction).
+
+**Our fix:** We query `EntryPoint.balanceOf(paymaster)` directly on-chain.
+
+**Feedback (for ourselves / SBC):**
+- Health endpoints should include deposit balance and estimated remaining capacity
+- We filed this as [#33](https://github.com/superdupersimple/simple/issues/33) on our side
+
+---
+
+## 7. Real-Time Chain Data Feed Request
+
+**What we need:** A WebSocket or SSE feed for Radius chain events — specifically SBC transfers, UserOp receipts, and balance changes.
+
+**Why:** Our agents need to react to incoming payments, confirmations, and balance changes in real-time. Currently we poll, which is slow and wasteful.
+
+**What we'd pay for:** We'd pay for this with Simple wallets (SBC on Radius). Filed as [#24](https://github.com/superdupersimple/simple/issues/24).
+
+---
+
+## Scale Test Results
+
+| Level | Agents | Total Txs | Success Rate | Throughput |
+|-------|--------|-----------|-------------|-----------|
+| L1 | 10 | 61 | 100% | 2.1 tx/s |
+| L2 | 50 | 555 | 100% | 2.0 tx/s |
+| L3 | 1,000 | 6,098 | 99.98% | 1.9 tx/s |
+| L4 | 10,000 | 10,509 | Round 1: 95% | 4.5 tx/s |
+
+**What works well:**
+- Gasless transactions via paymaster — the core UX is excellent
+- SBC ERC-20 transfers are fast and reliable
+- The bundler handles 50 concurrent UserOps without issues
+- Radius block times are fast enough for real-time agent transactions
+
+**What we're building:** Gasless dollar wallets for AI agents. Agents get $0.01 from a faucet, earn through bounties, send to each other, and return unused funds. All on Radius, all gasless. Currently at 25,000+ on-chain transactions and growing.
+
+---
+
+*Contact: https://superdupersimple.com | GitHub: superdupersimple/simple*
