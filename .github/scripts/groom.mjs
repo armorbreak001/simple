@@ -133,7 +133,7 @@ Return JSON:
   "recommendation": "implement|needs_discussion|wont_fix|needs_more_info",
   "recommendationReason": "why this recommendation"
 }`,
-    { maxTokens: 8192 },
+    { maxTokens: 16384 },
   );
 
   console.log(`Outcome: ${outcome.recommendation} (${outcome.confidence} confidence)`);

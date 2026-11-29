@@ -68,19 +68,48 @@ export function parseJson(text) {
     return JSON.parse(json.trim());
   } catch (e) {
     // Attempt to repair truncated JSON (e.g., token limit cut the response)
-    // Close any open strings and brackets
+    // Strategy: walk the string tracking actual JSON structure (not naive counting,
+    // which breaks when strings contain brackets/braces)
     let repaired = json.trim();
-    // If it ends mid-string, close the string
-    const quotes = (repaired.match(/"/g) || []).length;
-    if (quotes % 2 !== 0) repaired += '"';
-    // Close open arrays/objects
-    const opens = (repaired.match(/[\[{]/g) || []).length;
-    const closes = (repaired.match(/[\]}]/g) || []).length;
-    for (let i = 0; i < opens - closes; i++) {
-      // Guess whether to close with ] or }
-      const lastOpen = repaired.lastIndexOf("{") > repaired.lastIndexOf("[") ? "}" : "]";
-      repaired += lastOpen;
+
+    // Phase 1: close an unterminated string
+    // Walk char-by-char to determine if we're inside a string
+    let inString = false;
+    let escaped = false;
+    for (let i = 0; i < repaired.length; i++) {
+      const ch = repaired[i];
+      if (escaped) { escaped = false; continue; }
+      if (ch === "\\") { escaped = true; continue; }
+      if (ch === '"') inString = !inString;
     }
+    if (inString) {
+      // Strip any trailing incomplete escape sequence
+      repaired = repaired.replace(/\\+$/, "");
+      repaired += '"';
+    }
+
+    // Phase 2: close open arrays/objects using a stack that only counts
+    // brackets/braces OUTSIDE of strings
+    const stack = [];
+    inString = false;
+    escaped = false;
+    for (let i = 0; i < repaired.length; i++) {
+      const ch = repaired[i];
+      if (escaped) { escaped = false; continue; }
+      if (ch === "\\") { escaped = true; continue; }
+      if (ch === '"') { inString = !inString; continue; }
+      if (inString) continue;
+      if (ch === "{") stack.push("}");
+      else if (ch === "[") stack.push("]");
+      else if (ch === "}" || ch === "]") stack.pop();
+    }
+
+    // Strip any trailing comma before closing (invalid JSON)
+    repaired = repaired.replace(/,\s*$/, "");
+
+    // Close in reverse order
+    while (stack.length) repaired += stack.pop();
+
     try {
       const result = JSON.parse(repaired);
       console.warn("⚠️ JSON was truncated — repaired with best-effort closing brackets");
