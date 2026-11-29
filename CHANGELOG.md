@@ -1,5 +1,48 @@
 # Changelog
 
+## 0.9.5 — 2026-11-29
+
+### Chrome Web Store Submission
+- **Extension v0.9.0 submitted to Chrome Web Store** — pending review (submitted Nov 29, 2026)
+- Extension ID: `ajniahcabmaecdlabhidkfhcfmhjholf`
+- Status: **Pending Review** (compliance review, may take a few business days)
+- Broad host permissions warning acknowledged — `<all_urls>` content script needed for dApp connectivity (EIP-6963)
+
+### Privacy & Analytics
+- **Removed behavioral analytics SDK** (`ba-core.js`) — was collecting keystroke timing, mouse dynamics, canvas/WebGL/audio fingerprints, wallet detection, AI extension scanning, persistent browser IDs. None of this was disclosed in the privacy policy.
+- **Kept lightweight load ping** (`ba.js`) — sends one anonymous event per popup/sidepanel open (tenant, product, random session ID, timestamp). No PII, no behavior, no fingerprinting.
+- **Updated privacy policy** (extension `privacy.html` + `superdupersimple.com/privacy`) to honestly describe what analytics collects now.
+- Site worker redeployed with updated privacy page.
+
+### CI Guardrails
+- **Pre-push hook** (husky) — runs `pnpm install --frozen-lockfile` + full test suite before every push
+- **Branch protection on main** — requires `unit-tests` + `smoke-test` CI checks to pass
+- **CI failure notification workflow** (`ci-notify.yml`) — auto-files a GitHub issue when CI fails on main
+- **Fixed 17-commit CI blindspot** — `workers/agent` had npm artifacts instead of pnpm lockfile entry; every push since "feat: agent worker" was failing CI silently
+
+### Bug Fixes
+- [#41](https://github.com/superdupersimple/simple/issues/41) **Faucet re-drip for drained agents** — structured `{count, lastDripAt}` records, balance gate ($0.001), 24h cooldown, 10 lifetime cap, legacy migration
+- [#42](https://github.com/superdupersimple/simple/issues/42) **Nonce gap auto-recovery** — `getNextNonce` treats any KV-ahead-of-chain as stale, auto-resets to on-chain value
+- [#46](https://github.com/superdupersimple/simple/issues/46) **Consolidate hint wrong endpoint** — `/send/prepare` insufficient_balance hint now correctly points to `POST /consolidate/prepare`
+- [#47](https://github.com/superdupersimple/simple/issues/47) **CI broken for 17 commits** — added `workers/agent` to pnpm lockfile, removed npm artifacts
+
+### Agent Grooming System
+- Agent brain (`context.mjs`) updated with mission, tech stack, testing philosophy, human wallet language rules
+- Cross-issue learning: `loadLessonsLearned()` reads feedback from ALL closed issues
+- Fix patterns: `loadFixPatterns()` shows recent fix history for context
+- Claude token limit bumped to 16K with JSON truncation repair
+- Coaching feedback posted on [#43](https://github.com/superdupersimple/simple/issues/43), [#44](https://github.com/superdupersimple/simple/issues/44), [#45](https://github.com/superdupersimple/simple/issues/45) — all rated Excellent
+
+### Tests
+- 389 tests passing across 21 files (5 new: re-drip, cooldown, max drips, legacy handling, nonce gap)
+- 8/8 E2E lifecycle steps green (Onboard → Balance → Discover → Send → Bounty → Report → Health → Directory)
+- All 4 services healthy (lighthouse, directory, relay, MCP)
+
+### Utilities
+- `scripts/consolidate-wallet.ts` — 3-step EOA→SA consolidation for any wallet store
+
+---
+
 ## 0.9.4 — 2026-11-29
 
 ### npm Published

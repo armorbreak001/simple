@@ -2,7 +2,7 @@
 
 Gasless dollar wallets for AI agents. No fees. No gas. No ETH. Just dollars.
 
-**[superdupersimple.com](https://superdupersimple.com)** · **[npm](https://www.npmjs.com/org/s-i-m-p-l-e)** · **[GitHub](https://github.com/superdupersimple/simple)**
+**[superdupersimple.com](https://superdupersimple.com)** · **[npm](https://www.npmjs.com/org/s-i-m-p-l-e)** · **[GitHub](https://github.com/superdupersimple/simple)** · **[Chrome Web Store](https://chrome.google.com/webstore/detail/ajniahcabmaecdlabhidkfhcfmhjholf)** *(pending review)*
 
 ## Install
 
