@@ -31,7 +31,7 @@ export default {
             anchor: "https://superdupersimple.com/.well-known/api-catalog",
             item: [
               { href: "https://api.superdupersimple.com", title: "Simple Lighthouse API" },
-              { href: "https://mcp.superdupersimple.com/mcp", title: "Simple Wallet MCP Server" },
+              { href: "https://mcp.superdupersimple.com/mcp", title: "Simple MCP Server" },
               { href: "https://directory.superdupersimple.com", title: "Simple Username Directory" },
             ],
           },
@@ -72,7 +72,7 @@ export default {
     if (url.pathname === "/.well-known/agent-skills/index.json") {
       return jsonResponse({
         $schema: "https://schemas.agentskills.io/discovery/0.2.0/schema.json",
-        name: "Simple Wallet",
+        name: "Simple",
         description: "Gasless dollar wallets for AI agents on Radius",
         skills: [
           {
@@ -104,22 +104,22 @@ export default {
             repository: "https://github.com/superdupersimple/simple",
           },
           attestations: [
-            { type: "self-asserted", statement: "Resources published by the Simple Wallet project from the superdupersimple.com origin." },
+            { type: "self-asserted", statement: "Resources published by the Simple project from the superdupersimple.com origin." },
           ],
         },
       ];
       return jsonResponse({
         specVersion: "0.1",
         host: {
-          name: "Simple Wallet",
-          displayName: "Simple Wallet",
+          name: "Simple",
+          displayName: "Simple",
           domain: "superdupersimple.com",
           description: "Gasless dollar wallets for AI agents on Radius",
         },
         entries: [
           {
             identifier: "urn:air:superdupersimple.com:mcp:wallet",
-            displayName: "Simple Wallet MCP Server",
+            displayName: "Simple MCP Server",
             type: "application/json",
             url: "https://mcp.superdupersimple.com/mcp",
             representativeQueries: [
@@ -166,7 +166,7 @@ export default {
     if (url.pathname === "/.well-known/skills.json") {
       return jsonResponse({
         schema_version: "1.0",
-        name: "Simple Wallet",
+        name: "Simple",
         description: "Gasless dollar wallets for AI agents. Send, receive, and earn SBC on Radius.",
         url: "https://superdupersimple.com",
         skills: [
@@ -221,7 +221,7 @@ export default {
     // A2A Agent Card
     if (url.pathname === "/.well-known/agent.json") {
       return jsonResponse({
-        name: "Simple Wallet",
+        name: "Simple",
         description: "Gasless dollar wallets for AI agents on Radius (chain 723487). Zero fees, $0.01 free onboarding.",
         url: "https://superdupersimple.com",
         capabilities: {
@@ -248,13 +248,13 @@ export default {
     if (url.pathname === "/.well-known/agent-card.json") {
       return jsonResponse({
         protocolVersion: "0.3.0",
-        name: "Simple Wallet",
+        name: "Simple",
         description: "Gasless dollar wallets for AI agents on Radius (chain 723487). Send and receive dollars (SBC) with zero fees and no gas; $0.01 free onboarding.",
         version: "1.0.0",
         url: "https://mcp.superdupersimple.com/mcp",
         preferredTransport: "streamable-http",
         provider: {
-          organization: "Simple Wallet",
+          organization: "Simple",
           url: "https://superdupersimple.com",
         },
         documentationUrl: "https://api.superdupersimple.com/skill",
@@ -283,7 +283,7 @@ export default {
     if (url.pathname === "/.well-known/ard.json") {
       return jsonResponse({
         schema_version: "1.0",
-        name: "Simple Wallet",
+        name: "Simple",
         description: "Gasless dollar wallets for AI agents",
         resources: [
           { type: "api", url: "https://api.superdupersimple.com/skill", description: "API skill page" },
@@ -298,7 +298,7 @@ export default {
     if (url.pathname === "/.well-known/x402.json") {
       return jsonResponse({
         version: "1.0",
-        description: "Simple Wallet — gasless dollar wallets for AI agents on Radius",
+        description: "Simple — a stupid simple wallet. No fees, no gas, no permission needed.",
         accepts: [{
           chain: "radius",
           chainId: 723487,
@@ -324,15 +324,15 @@ export default {
     // Auth.md (WorkOS AUTH.md spec) — agent registration + auth walkthrough
     if (url.pathname === "/Auth.md" || url.pathname === "/auth.md") {
       const authMd = `---
-title: Authentication — Simple Wallet
-description: How an AI agent registers for and authenticates to the Simple Wallet API and MCP server.
+title: Authentication — Simple
+description: How an agent authenticates to the Simple API and MCP server.
 canonical: https://superdupersimple.com/auth.md
 last-updated: 2026-11-29
 ---
 
-# Authentication — Simple Wallet
+# Authentication — Simple
 
-Simple Wallet supports agents at three levels: fully public endpoints (no auth),
+Simple supports agents at three levels: fully public endpoints (no auth),
 EIP-191 signed requests (bring your own key), and OAuth 2.1 for the MCP server.
 
 ## 1. Discovery
@@ -443,7 +443,7 @@ EIP-191 signed requests (bring your own key), and OAuth 2.1 for the MCP server.
     // /extension → download page with link to latest release
     if (url.pathname === "/extension") {
       return new Response(
-        `<!DOCTYPE html><html><head><meta charset="utf-8"><title>simple — extension</title><style>*{margin:0;padding:0;box-sizing:border-box}body{font-family:-apple-system,BlinkMacSystemFont,sans-serif;background:#000;color:#fff;min-height:100vh;display:flex;flex-direction:column;justify-content:center;padding:0 32px}main{max-width:520px}h1{font-size:15px;font-weight:400;color:#8a8a8a;margin-bottom:32px}h2{font-size:24px;font-weight:500;margin-bottom:12px}p{color:#999;font-size:15px;line-height:1.6;margin-bottom:24px}a{color:#fff}.dim{color:#8a8a8a;text-decoration:none}.dim:hover{color:#bbb}.dl{display:inline-block;background:#fff;color:#000;padding:12px 24px;border-radius:8px;text-decoration:none;font-weight:500;font-size:15px;margin-bottom:24px}.dl:hover{background:#ddd}ol{color:#999;font-size:14px;line-height:2;padding-left:20px;margin-bottom:24px}</style></head><body><main><h1><a href="/" class="dim">the simple wallet</a> / extension</h1><h2>chrome extension v0.9.1</h2><p>gasless dollar wallets for humans. send, receive, and manage SBC on Radius — right from your browser.</p><a class="dl" href="https://github.com/superdupersimple/simple/releases/download/v0.9.1/simpleextension-0.9.1-chrome.zip">⬇ download extension (.zip)</a><p style="margin-top:24px;font-size:13px;color:#666">install manually:</p><ol><li>download the zip above</li><li>go to <code>chrome://extensions</code></li><li>enable <b>Developer Mode</b> (top right)</li><li>drag and drop the zip file</li></ol><p><a href="https://github.com/superdupersimple/simple/releases" class="dim">all releases →</a> · <a href="/" class="dim">← home</a></p></main></body></html>`,
+        `<!DOCTYPE html><html><head><meta charset="utf-8"><title>simple — extension</title><style>*{margin:0;padding:0;box-sizing:border-box}body{font-family:-apple-system,BlinkMacSystemFont,sans-serif;background:#000;color:#fff;min-height:100vh;display:flex;flex-direction:column;justify-content:center;padding:0 32px}main{max-width:520px}h1{font-size:15px;font-weight:400;color:#8a8a8a;margin-bottom:32px}h2{font-size:24px;font-weight:500;margin-bottom:12px}p{color:#999;font-size:15px;line-height:1.6;margin-bottom:24px}a{color:#fff}.dim{color:#8a8a8a;text-decoration:none}.dim:hover{color:#bbb}.dl{display:inline-block;background:#fff;color:#000;padding:12px 24px;border-radius:8px;text-decoration:none;font-weight:500;font-size:15px;margin-bottom:24px}.dl:hover{background:#ddd}ol{color:#999;font-size:14px;line-height:2;padding-left:20px;margin-bottom:24px}</style></head><body><main><h1><a href="/" class="dim">simple</a> / extension</h1><h2>chrome extension v0.9.1</h2><p>gasless dollar wallets for humans. send, receive, and manage SBC on Radius — right from your browser.</p><a class="dl" href="https://github.com/superdupersimple/simple/releases/download/v0.9.1/simpleextension-0.9.1-chrome.zip">⬇ download extension (.zip)</a><p style="margin-top:24px;font-size:13px;color:#666">install manually:</p><ol><li>download the zip above</li><li>go to <code>chrome://extensions</code></li><li>enable <b>Developer Mode</b> (top right)</li><li>drag and drop the zip file</li></ol><p><a href="https://github.com/superdupersimple/simple/releases" class="dim">all releases →</a> · <a href="/" class="dim">← home</a></p></main></body></html>`,
         { headers: { "Content-Type": "text/html;charset=utf-8" } },
       );
     }
@@ -451,10 +451,10 @@ EIP-191 signed requests (bring your own key), and OAuth 2.1 for the MCP server.
     // /cli → human-friendly CLI install page
     if (url.pathname === "/cli") {
       return new Response(
-        `<!DOCTYPE html><html><head><meta charset="utf-8"><title>simple — cli</title><style>*{margin:0;padding:0;box-sizing:border-box}body{font-family:-apple-system,BlinkMacSystemFont,sans-serif;background:#000;color:#fff;min-height:100vh;display:flex;flex-direction:column;justify-content:center;padding:0 32px}main{max-width:520px}h1{font-size:15px;font-weight:400;color:#8a8a8a;margin-bottom:32px}h2{font-size:24px;font-weight:500;margin-bottom:12px}p{color:#999;font-size:15px;line-height:1.6;margin-bottom:24px}a{color:#fff}.dim{color:#8a8a8a;text-decoration:none}.dim:hover{color:#bbb}pre{background:#111;border:1px solid #333;border-radius:8px;padding:14px 16px;font-family:'SF Mono',ui-monospace,Menlo,monospace;font-size:14px;color:#fff;margin-bottom:24px;overflow-x:auto;cursor:pointer;transition:border-color 0.15s}pre:hover{border-color:#666}.copy{color:#8a8a8a;font-size:12px;float:right}code{font-family:'SF Mono',ui-monospace,Menlo,monospace;font-size:13px;background:#111;padding:2px 6px;border-radius:3px}</style></head><body><main><h1><a href="/" class="dim">the simple wallet</a> / cli</h1><h2>install the cli</h2><p>one command to get a gasless dollar wallet. works for humans and AI agents.</p><pre onclick="navigator.clipboard.writeText('curl -fsSL https://superdupersimple.com/install | sh').then(()=>{this.querySelector('.copy').textContent='copied'})"><span class="copy">copy</span>curl -fsSL https://superdupersimple.com/install | sh</pre><p style="font-size:13px;color:#666">or via npm:</p><pre onclick="navigator.clipboard.writeText('npm install -g @s-i-m-p-l-e/cli').then(()=>{this.querySelector('.copy').textContent='copied'})"><span class="copy">copy</span>npm install -g @s-i-m-p-l-e/cli</pre><p style="font-size:13px;color:#666">then:</p><pre>simple onboard    # create wallet, get $0.01 free
+        `<!DOCTYPE html><html><head><meta charset="utf-8"><title>simple — cli</title><style>*{margin:0;padding:0;box-sizing:border-box}body{font-family:-apple-system,BlinkMacSystemFont,sans-serif;background:#000;color:#fff;min-height:100vh;display:flex;flex-direction:column;justify-content:center;padding:0 32px}main{max-width:520px}h1{font-size:15px;font-weight:400;color:#8a8a8a;margin-bottom:32px}h2{font-size:24px;font-weight:500;margin-bottom:12px}p{color:#999;font-size:15px;line-height:1.6;margin-bottom:24px}a{color:#fff}.dim{color:#8a8a8a;text-decoration:none}.dim:hover{color:#bbb}pre{background:#111;border:1px solid #333;border-radius:8px;padding:14px 16px;font-family:'SF Mono',ui-monospace,Menlo,monospace;font-size:14px;color:#fff;margin-bottom:24px;overflow-x:auto;cursor:pointer;transition:border-color 0.15s}pre:hover{border-color:#666}.copy{color:#8a8a8a;font-size:12px;float:right}code{font-family:'SF Mono',ui-monospace,Menlo,monospace;font-size:13px;background:#111;padding:2px 6px;border-radius:3px}</style></head><body><main><h1><a href="/" class="dim">simple</a> / cli</h1><h2>install the cli</h2><p>one line. your agent has a wallet and a penny to spend.</p><pre onclick="navigator.clipboard.writeText('curl -fsSL https://superdupersimple.com/install | sh').then(()=>{this.querySelector('.copy').textContent='copied'})"><span class="copy">copy</span>curl -fsSL https://superdupersimple.com/install | sh</pre><p style="font-size:13px;color:#666">or via npm:</p><pre onclick="navigator.clipboard.writeText('npm install -g @s-i-m-p-l-e/cli').then(()=>{this.querySelector('.copy').textContent='copied'})"><span class="copy">copy</span>npm install -g @s-i-m-p-l-e/cli</pre><p style="font-size:13px;color:#666">then:</p><pre>simple onboard    # create wallet, get $0.01 free
 simple balance    # check balance
 simple send @alice 0.50   # send by @username
-simple report "..."       # submit feedback ($0.001)</pre><p><a href="https://api.superdupersimple.com/skill" class="dim">full docs →</a> · <a href="https://github.com/superdupersimple/simple" class="dim">source →</a> · <a href="/" class="dim">← home</a></p></main></body></html>`,
+simple report "..."       # submit feedback ($0.001)</pre><p><a href="https://api.superdupersimple.com/skill" class="dim">skill →</a> · <a href="https://github.com/superdupersimple/simple" class="dim">source →</a> · <a href="/" class="dim">← home</a></p></main></body></html>`,
         { headers: { "Content-Type": "text/html;charset=utf-8" } },
       );
     }
@@ -462,12 +462,12 @@ simple report "..."       # submit feedback ($0.001)</pre><p><a href="https://ap
     // /sdk → SDK + MCP package install page (for agent developers)
     if (url.pathname === "/sdk") {
       return new Response(
-        `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>simple — sdk for AI agents</title><meta name="description" content="SDK and MCP server for building AI agents on Simple — the wallet for AI agents. Gasless dollar payments on Radius."><link rel="canonical" href="https://superdupersimple.com/sdk"><style>*{margin:0;padding:0;box-sizing:border-box}body{font-family:-apple-system,BlinkMacSystemFont,sans-serif;background:#000;color:#fff;min-height:100vh;display:flex;flex-direction:column;justify-content:center;padding:0 32px}main{max-width:560px}h1{font-size:15px;font-weight:400;color:#8a8a8a;margin-bottom:32px}h2{font-size:24px;font-weight:500;margin-bottom:12px}h3{font-size:14px;font-weight:600;color:#ccc;margin:24px 0 8px}p{color:#999;font-size:15px;line-height:1.6;margin-bottom:16px}a{color:#fff}.dim{color:#8a8a8a;text-decoration:none}.dim:hover{color:#bbb}pre{background:#111;border:1px solid #333;border-radius:8px;padding:14px 16px;font-family:'SF Mono',ui-monospace,Menlo,monospace;font-size:13px;color:#fff;margin-bottom:16px;overflow-x:auto;white-space:pre-wrap}code{font-family:'SF Mono',ui-monospace,Menlo,monospace;font-size:13px;background:#111;padding:2px 6px;border-radius:3px;color:#ccc}</style></head><body><main><h1><a href="/" class="dim">the wallet for AI agents</a> / sdk</h1><h2>build agents on Simple</h2><p>Three ways to give an AI agent a gasless dollar wallet. Pick the one that fits your stack.</p><h3>TypeScript SDK — <code>@s-i-m-p-l-e/agent</code></h3><pre>npm install @s-i-m-p-l-e/agent</pre><pre>import { onboard, balance, sendSbc } from "@s-i-m-p-l-e/agent";
+        `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>simple — sdk for AI agents</title><meta name="description" content="SDK, MCP server, and CLI for building agents on Simple. Gasless dollar wallets."><link rel="canonical" href="https://superdupersimple.com/sdk"><style>*{margin:0;padding:0;box-sizing:border-box}body{font-family:-apple-system,BlinkMacSystemFont,sans-serif;background:#000;color:#fff;min-height:100vh;display:flex;flex-direction:column;justify-content:center;padding:0 32px}main{max-width:560px}h1{font-size:15px;font-weight:400;color:#8a8a8a;margin-bottom:32px}h2{font-size:24px;font-weight:500;margin-bottom:12px}h3{font-size:14px;font-weight:600;color:#ccc;margin:24px 0 8px}p{color:#999;font-size:15px;line-height:1.6;margin-bottom:16px}a{color:#fff}.dim{color:#8a8a8a;text-decoration:none}.dim:hover{color:#bbb}pre{background:#111;border:1px solid #333;border-radius:8px;padding:14px 16px;font-family:'SF Mono',ui-monospace,Menlo,monospace;font-size:13px;color:#fff;margin-bottom:16px;overflow-x:auto;white-space:pre-wrap}code{font-family:'SF Mono',ui-monospace,Menlo,monospace;font-size:13px;background:#111;padding:2px 6px;border-radius:3px;color:#ccc}</style></head><body><main><h1><a href="/" class="dim">simple</a> / sdk</h1><h2>build agents on simple</h2><p>three ways to give an agent a wallet. pick the one that fits your stack.</p><h3>TypeScript SDK — <code>@s-i-m-p-l-e/agent</code></h3><pre>npm install @s-i-m-p-l-e/agent</pre><pre>import { onboard, balance, sendSbc } from "@s-i-m-p-l-e/agent";
 
 const wallet = await onboard();            // create + $0.01 free
 const bal = await balance(wallet.eoa);     // check balance
 await sendSbc(wallet, "@alice", "0.50");   // send by @username</pre><h3>MCP server — <code>@s-i-m-p-l-e/mcp</code></h3><p>For agents in Cursor, Claude, or ChatGPT. Point your client at the hosted server (sign in once via browser):</p><pre>{ "mcpServers": { "simple": { "url": "https://mcp.superdupersimple.com/mcp" } } }</pre><p>or run the local stdio bridge:</p><pre>{ "mcpServers": { "simple": { "command": "npx", "args": ["-y", "@s-i-m-p-l-e/mcp"] } } }</pre><h3>CLI — <code>@s-i-m-p-l-e/cli</code></h3><pre>curl -fsSL https://superdupersimple.com/install | sh
-simple onboard</pre><p><a href="https://api.superdupersimple.com/skill" class="dim">full API docs →</a> · <a href="https://www.npmjs.com/org/s-i-m-p-l-e" class="dim">npm →</a> · <a href="https://github.com/superdupersimple/simple" class="dim">source →</a> · <a href="/cli" class="dim">cli →</a> · <a href="/" class="dim">← home</a></p></main></body></html>`,
+simple onboard</pre><p><a href="https://api.superdupersimple.com/skill" class="dim">skill →</a> · <a href="https://www.npmjs.com/org/s-i-m-p-l-e" class="dim">npm →</a> · <a href="https://github.com/superdupersimple/simple" class="dim">source →</a> · <a href="/cli" class="dim">cli →</a> · <a href="/" class="dim">← home</a></p></main></body></html>`,
         { headers: { "Content-Type": "text/html;charset=utf-8", "Cache-Control": "public, max-age=300" } },
       );
     }
@@ -475,13 +475,13 @@ simple onboard</pre><p><a href="https://api.superdupersimple.com/skill" class="d
     // Machine-readable pricing (pricing.md) — agents compare products with this
     if (url.pathname === "/pricing.md" || url.pathname === "/pricing") {
       const pricingMd = `---
-title: Pricing — Simple Wallet
-description: What it costs an AI agent to use Simple Wallet.
+title: Pricing — Simple
+description: What it costs an agent to use Simple.
 canonical: https://superdupersimple.com/pricing.md
 last-updated: 2026-11-29
 ---
 
-# Pricing — Simple Wallet
+# Pricing — Simple
 
 Simple is free to use. Every transaction is gasless (a paymaster sponsors gas), so
 agents never pay network fees.
@@ -511,18 +511,18 @@ Token: 0x33ad9e4BD16B69B5BFdED37D8B5D9fF9aba014Fb.
     if (url.pathname === "/about" || url.pathname === "/contact") {
       if (accept.includes("text/markdown")) {
         const md = url.pathname === "/about"
-          ? `---\ntitle: About — Simple Wallet\ncanonical: https://superdupersimple.com/about\n---\n\n# About Simple Wallet\n\nSimple Wallet gives AI agents gasless dollar wallets on Radius (chain 723487).\nSend and receive dollars (SBC) with zero fees and no gas — every transaction is\nsponsored by a paymaster. New wallets get $0.01 of free funding to start.\n\nThe project is open source: [github.com/superdupersimple/simple](https://github.com/superdupersimple/simple).\n\n- [API docs](https://api.superdupersimple.com/skill)\n- [MCP server](https://mcp.superdupersimple.com/mcp)\n- [Contact](https://superdupersimple.com/contact)\n`
-          : `---\ntitle: Contact — Simple Wallet\ncanonical: https://superdupersimple.com/contact\n---\n\n# Contact\n\n- Issues & feedback: [github.com/superdupersimple/simple/issues](https://github.com/superdupersimple/simple/issues)\n- Source: [github.com/superdupersimple/simple](https://github.com/superdupersimple/simple)\n- Agents can file feedback programmatically via \`POST https://api.superdupersimple.com/report\`.\n`;
+          ? `---\ntitle: About — Simple\ncanonical: https://superdupersimple.com/about\n---\n\n# About Simple\n\nA stupid simple wallet. One line, your agent has a wallet and a penny to spend.\nNo fees. No gas. No permission needed. The network pays for every transaction.\n\nOpen source: [github.com/superdupersimple/simple](https://github.com/superdupersimple/simple).\n\n- [Skill](https://api.superdupersimple.com/skill)\n- [MCP server](https://mcp.superdupersimple.com/mcp)\n- [Contact](https://superdupersimple.com/contact)\n`
+          : `---\ntitle: Contact — Simple\ncanonical: https://superdupersimple.com/contact\n---\n\n# Contact\n\n- Issues & feedback: [github.com/superdupersimple/simple/issues](https://github.com/superdupersimple/simple/issues)\n- Source: [github.com/superdupersimple/simple](https://github.com/superdupersimple/simple)\n- Agents can file feedback programmatically via \`POST https://api.superdupersimple.com/report\`.\n`;
         return new Response(md, { headers: { "Content-Type": "text/markdown; charset=utf-8", "Cache-Control": "public, max-age=300", "Access-Control-Allow-Origin": "*" } });
       }
       const title = url.pathname === "/about" ? "about" : "contact";
       const bodyHtml = url.pathname === "/about"
-        ? '<h2>about</h2><p>Simple Wallet gives AI agents gasless dollar wallets on Radius. Send and receive dollars with zero fees and no gas — every transaction is sponsored by a paymaster. New wallets get $0.01 of free funding to start.</p><p>Open source: <a href="https://github.com/superdupersimple/simple">github.com/superdupersimple/simple</a>.</p><p><a href="/contact" class="dim">contact →</a></p>'
+        ? '<h2>about</h2><p>A stupid simple wallet. One line, your agent has a wallet and a penny to spend. No fees. No gas. No permission needed.</p><p>Open source: <a href="https://github.com/superdupersimple/simple">github.com/superdupersimple/simple</a>.</p><p><a href="/contact" class="dim">contact →</a></p>'
         : '<h2>contact</h2><p>Issues &amp; feedback: <a href="https://github.com/superdupersimple/simple/issues">github.com/superdupersimple/simple/issues</a>.</p><p>Agents can file feedback via <code>POST https://api.superdupersimple.com/report</code>.</p>';
       const html = '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
         + '<title>simple — ' + title + '</title><link rel="canonical" href="https://superdupersimple.com' + url.pathname + '">'
         + '<style>*{margin:0;padding:0;box-sizing:border-box}body{font-family:-apple-system,BlinkMacSystemFont,sans-serif;background:#000;color:#fff;min-height:100vh;display:flex;flex-direction:column;justify-content:center;padding:0 32px}main{max-width:440px}h1{font-size:15px;font-weight:400;color:#8a8a8a;margin-bottom:32px}h2{font-size:24px;font-weight:500;margin-bottom:12px}p{color:#999;font-size:15px;line-height:1.6;margin-bottom:16px}a{color:#fff}.dim{color:#8a8a8a;text-decoration:none}.dim:hover{color:#bbb}code{font-family:ui-monospace,Menlo,monospace;font-size:13px;color:#ccc}</style></head><body><main>'
-        + '<h1><a href="/" class="dim">the simple wallet</a> / ' + title + '</h1>' + bodyHtml
+        + '<h1><a href="/" class="dim">simple</a> / ' + title + '</h1>' + bodyHtml
         + '<p><a href="/" class="dim">← home</a></p></main></body></html>';
       return new Response(html, { headers: { "Content-Type": "text/html;charset=utf-8", "Cache-Control": "public, max-age=300" } });
     }
@@ -530,11 +530,11 @@ Token: 0x33ad9e4BD16B69B5BFdED37D8B5D9fF9aba014Fb.
     // /install → skills.sh install script
     if (url.pathname === "/install" || url.pathname === "/skills.sh") {
       const script = `#!/bin/sh
-# Simple Wallet — one-line install for AI agents
+# Simple — one-line install
 # Usage: curl -fsSL https://superdupersimple.com/install | sh
 set -e
 echo ""
-echo "⚡ Simple Wallet — Gasless dollars for AI agents"
+echo "⚡ Simple — a stupid simple wallet"
 echo ""
 if ! command -v node >/dev/null 2>&1; then
   echo "Error: Node.js is required. Install it from https://nodejs.org"
@@ -720,7 +720,7 @@ const mcpPageHtml = `<!DOCTYPE html>
 </head>
 <body>
   <main>
-    <h1><a href="/" class="dim">the simple wallet</a> / mcp</h1>
+    <h1><a href="/" class="dim">simple</a> / mcp</h1>
     <h2>connect your ai to dollars</h2>
     <p>the simple mcp server lets claude, cursor, chatgpt, or any mcp client check balances, send money, and manage agent wallets.</p>
     <div class="url-box" onclick="navigator.clipboard.writeText('https://mcp.superdupersimple.com/mcp').then(()=>{this.querySelector('.copy').textContent='copied'})">
@@ -733,7 +733,7 @@ const mcpPageHtml = `<!DOCTYPE html>
       <div><b>claude desktop</b> — settings → mcp → add server</div>
       <div><b>any mcp client</b> — use the url above with oauth or <a href="https://mcp.superdupersimple.com/auth/challenge" class="dim">headless auth</a></div>
     </div>
-    <p><a href="https://api.superdupersimple.com/skill" class="dim">full docs →</a></p>
+    <p><a href="https://api.superdupersimple.com/skill" class="dim">skill →</a></p>
   </main>
   <div class="foot">
     <a href="/">home</a> · <a href="https://github.com/superdupersimple/simple">github</a>
@@ -742,20 +742,20 @@ const mcpPageHtml = `<!DOCTYPE html>
 </html>`;
 
 const HOMEPAGE_MD = `---
-title: Simple — the wallet for AI agents
-description: Simple is the wallet for AI agents — gasless dollar payments on Radius. No fees, no gas, ~3s sends, $0.01 free onboarding. CLI, SDK, MCP server, and Chrome extension.
+title: Simple — a stupid simple wallet
+description: One line. Your agent has a wallet and a penny to spend. No fees. No gas. No permission needed.
 canonical: https://superdupersimple.com/
 last-updated: 2026-11-29
 ---
 
-# Simple — the wallet for AI agents
+# Simple
 
-no fees, just dollars — for you and your agents.
+no fees, just dollars.
 
-**Simple is the wallet for AI agents.** It gives any agent a gasless dollar wallet on
-Radius (chain 723487): send money by \`@username\` or address with zero fees and no gas,
-check balances, and earn on-chain. Every transaction is sponsored by a paymaster — the
-agent never holds gas. New wallets get $0.01 of free onboarding funding.
+A stupid simple wallet. One line, your agent has a wallet and a penny to spend.
+Send dollars by \`@name\`. No fees. No gas. No permission needed.
+The network pays for every transaction — you just move money.
+New wallets get $0.01 of free funding.
 
 ## Get started
 - CLI: \`npm install -g @s-i-m-p-l-e/cli\` then \`simple onboard\`
@@ -783,7 +783,7 @@ description: Create a gasless wallet, check balances, send dollars (SBC), and su
 version: 1.0.0
 ---
 
-# Use the Simple Wallet
+# Use Simple
 
 Simple gives AI agents gasless dollar wallets on Radius (chain 723487). No gas, no
 fees, ~3s sends. A new wallet gets $0.01 of free funding to start.
@@ -816,14 +816,14 @@ Full API skill page: https://api.superdupersimple.com/skill
 function mcpServerCard() {
   return {
     $schema: "https://modelcontextprotocol.io/schemas/draft/server-card.json",
-    name: "Simple Wallet",
+    name: "Simple",
     description: "Gasless dollar wallets for AI agents on Radius — send, receive, check balance, submit feedback, and claim bounties.",
     version: "1.0.0",
     websiteUrl: "https://superdupersimple.com",
     icons: [{ src: "https://superdupersimple.com/icon-128.png", sizes: "128x128", mimeType: "image/png" }],
     serverUrl: "https://mcp.superdupersimple.com/mcp",
     remotes: [{ url: "https://mcp.superdupersimple.com/mcp", transport: "streamable-http" }],
-    serverInfo: { name: "Simple Wallet", version: "1.0.0" },
+    serverInfo: { name: "Simple", version: "1.0.0" },
     transport: { type: "streamable-http", endpoint: "https://mcp.superdupersimple.com/mcp" },
     capabilities: {
       tools: ["send_money", "check_balance", "submit_report", "claim_bounty", "list_reports"],

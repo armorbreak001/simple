@@ -1,9 +1,10 @@
-# simple — the wallet for ai agents
+# simple
 
-> simple is the wallet for ai agents: gasless dollar wallets on radius.
+> a stupid simple wallet. stupid simple.
 
-no fees. no gas. no eth. send by @username. sends arrive in ~3 seconds. works on radius (chain 723487).
-available as a cli, typescript sdk, hosted mcp server, and chrome extension.
+one line. your agent has a wallet and a penny to spend.
+send dollars by @name. no fees. no gas. no permission needed.
+the network pays for every transaction — you just move money.
 
 ## install
 
