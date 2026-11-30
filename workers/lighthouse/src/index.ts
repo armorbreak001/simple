@@ -3849,6 +3849,13 @@ interface Report {
   source?: "agent" | "test" | "harness" | "manual";    // noise filter (#69)
 }
 
+// Inverted-timestamp key fragment (#85): lexicographic ascending == newest first.
+// 9999999999999 (year 2286) − epoch ms, zero-padded to 13 digits.
+function invTs(ts: string): string {
+  const ms = new Date(ts).getTime() || 0;
+  return String(9999999999999 - ms).padStart(13, "0");
+}
+
 /**
  * Fetch reports for an agent using per-agent index, with a one-time
  * backfill for pre-index reports that were stored before agent-idx existed (#52).
@@ -3964,9 +3971,14 @@ app.post("/report", async (c) => {
   try {
     await c.env.REPORTS.put(`report:${id}`, JSON.stringify(report));
 
-    // Also add to a time-sorted index (for GET /reports)
+    // Time-sorted index (oldest-first — legacy, kept for compatibility)
     const indexKey = `idx:${report.type}:${report.ts}:${id}`;
     await c.env.REPORTS.put(indexKey, id);
+
+    // Newest-first index (#85): inverted timestamp so a small, fast list() returns
+    // the most recent reports first — no over-fetch, newest never missed.
+    const ridxKey = `ridx:${report.type}:${invTs(report.ts)}:${id}`;
+    await c.env.REPORTS.put(ridxKey, id);
 
     // Per-agent index (for GET /reports/mine — avoids full scan)
     const agentIdx = `agent-idx:${report.agent.toLowerCase()}:${report.ts}:${id}`;
@@ -4035,8 +4047,12 @@ app.get("/reports", async (c) => {
   const sourceFilter = c.req.query("source"); // optional: agent|test|harness|manual
   const excludeSource = c.req.query("exclude_source"); // optional: skip reports with this source
   const limit = Math.min(parseInt(c.req.query("limit") ?? "50", 10), 200);
+  // order=desc (default) uses the newest-first index (ridx) so recent reports are
+  // never missed and the scan stays small/fast. order=asc keeps the legacy oldest-first idx (#85).
+  const order = c.req.query("order") === "asc" ? "asc" : "desc";
 
-  const prefix = type ? `idx:${type}:` : "idx:";
+  const idxBase = order === "desc" ? "ridx" : "idx";
+  const prefix = type ? `${idxBase}:${type}:` : `${idxBase}:`;
   const keys = await c.env.REPORTS.list({ prefix, limit: limit * 3 }); // over-fetch for filtering
 
   const reports: Report[] = [];
@@ -4202,6 +4218,33 @@ app.patch("/reports/:id/status", async (c) => {
   report.status = body.status as Report["status"];
   await c.env.REPORTS.put(`report:${id}`, JSON.stringify(report));
   return c.json({ ok: true, id, status: report.status });
+});
+
+// POST /reports/reindex — backfill the newest-first (ridx) index from legacy idx keys (#85).
+// One-time / idempotent. Paginated via cursor. Admin auth (token or funder signature).
+app.post("/reports/reindex", async (c) => {
+  const bearer = c.req.header("Authorization")?.replace("Bearer ", "").trim();
+  if (!bearer) return c.json({ ok: false, reason: "auth_required" }, 403);
+  if (!(await reportsReadAuthorized(bearer, c.env))) return c.json({ ok: false, reason: "unauthorized" }, 403);
+
+  const cursor = c.req.query("cursor") || undefined;
+  const list = await c.env.REPORTS.list({ prefix: "idx:", limit: 1000, cursor });
+
+  let written = 0;
+  for (const key of list.keys) {
+    const rest = key.name.slice(4); // strip "idx:"
+    const firstColon = rest.indexOf(":");
+    const lastColon = rest.lastIndexOf(":");
+    if (firstColon < 0 || lastColon <= firstColon) continue;
+    const type = rest.slice(0, firstColon);
+    const ts = rest.slice(firstColon + 1, lastColon);
+    const id = rest.slice(lastColon + 1);
+    await c.env.REPORTS.put(`ridx:${type}:${invTs(ts)}:${id}`, id);
+    written++;
+  }
+
+  const done = (list as { list_complete?: boolean }).list_complete !== false && !(list as { cursor?: string }).cursor;
+  return c.json({ ok: true, scanned: list.keys.length, written, cursor: (list as { cursor?: string }).cursor ?? null, done });
 });
 
 // Human approves a report → agent earns bounty

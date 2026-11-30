@@ -53,6 +53,7 @@ const allStatus = has("--all-status");
 const includeMetric = has("--all");
 const sinceMs = parseSince(val("--since"));
 const markTriaged = val("--mark-triaged");
+const limit = Math.min(parseInt(val("--limit") ?? "40", 10) || 40, 200);
 
 const token = readToken();
 if (!token) {
@@ -66,7 +67,7 @@ if (!token) {
 const authHeaders = { Authorization: `Bearer ${token}` };
 
 async function fetchType(type) {
-  const res = await fetch(`${LIGHTHOUSE_URL}/reports?type=${type}&limit=200`, { headers: authHeaders });
+  const res = await fetch(`${LIGHTHOUSE_URL}/reports?type=${type}&order=desc&limit=${limit}`, { headers: authHeaders });
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
     throw new Error(`GET /reports?type=${type} → HTTP ${res.status} ${body.reason ?? ""}`.trim());

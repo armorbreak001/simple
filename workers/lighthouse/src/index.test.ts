@@ -957,6 +957,37 @@ describe("Lighthouse /report", () => {
     expect(body.status).toBe("triaged");
   });
 
+  it("POST /report writes a newest-first ridx index key (#85)", async () => {
+    const env = makeEnv();
+    const submit = await app.fetch(new Request("http://localhost/report", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ agent: "0xABCDEF1234567890abcdef1234567890ABCDEF12", type: "suggestion", message: "ridx test" }),
+    }), env as never);
+    const { id } = await submit.json() as { id: string };
+    const keys = [...reportsKV._store.keys()];
+    expect(keys.some((k) => k.startsWith("ridx:suggestion:") && k.endsWith(id))).toBe(true);
+  });
+
+  it("POST /reports/reindex backfills ridx from legacy idx keys (#85)", async () => {
+    const env = { ...makeEnv(), REPORTS_READ_TOKEN: "ro-token-85" };
+    const id = "1700000000000-legacy";
+    const ts = "2023-11-14T00:00:00.000Z";
+    await reportsKV.put(`report:${id}`, JSON.stringify({ id, agent: "0xABCDEF1234567890abcdef1234567890ABCDEF12", type: "error", message: "legacy report", ts, status: "pending" }));
+    await reportsKV.put(`idx:error:${ts}:${id}`, id);
+
+    const res = await app.fetch(new Request("http://localhost/reports/reindex", {
+      method: "POST",
+      headers: { Authorization: "Bearer ro-token-85" },
+    }), env as never);
+    expect(res.status).toBe(200);
+    const body = await res.json() as { ok: boolean; written: number; done: boolean };
+    expect(body.ok).toBe(true);
+    expect(body.written).toBeGreaterThanOrEqual(1);
+    const keys = [...reportsKV._store.keys()];
+    expect(keys.some((k) => k.startsWith("ridx:error:") && k.endsWith(id))).toBe(true);
+  });
+
   // ── Pay-for-me proxy tests ──
 
   it("POST /api/pay rejects missing fields", async () => {
