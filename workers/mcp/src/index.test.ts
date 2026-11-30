@@ -25,8 +25,8 @@ function createMockLighthouseService(responses: Record<string, unknown>) {
 }
 
 const DEFAULT_PROPS: AuthProps = {
-  walletAddress: "0xSponsorSA",
-  eoa: "0xSponsorEOA",
+  walletAddress: "0xabcdefabcdefabcdefabcdefabcdefabcdefabcd",
+  eoa: "0x1234567890abcdef1234567890abcdef12345678",
 };
 
 function createMockEnv(
@@ -118,22 +118,22 @@ describe("Read tools", () => {
 
   beforeEach(() => {
     env = createMockEnv({
-      "GET /balance/0xSponsorEOA": {
-        eoa: "0xSponsorEOA",
-        smartAccount: "0xSponsorSA",
+      "GET /balance/0x1234567890abcdef1234567890abcdef12345678": {
+        eoa: "0x1234567890abcdef1234567890abcdef12345678",
+        smartAccount: "0xabcdefabcdefabcdefabcdefabcdefabcdefabcd",
         eoaBalance: "0.005",
         saBalance: "0.82",
       },
-      "GET /grants/0xSponsorSA/0xAgent1": {
-        sponsor: "0xSponsorSA",
+      "GET /grants/0xabcdefabcdefabcdefabcdefabcdefabcdefabcd/0xAgent1": {
+        sponsor: "0xabcdefabcdefabcdefabcdefabcdefabcdefabcd",
         agent: "0xAgent1",
         maxAmount: "820000",
         spent: "0",
         remaining: "820000",
         validUntil: "2026-12-01T00:00:00Z",
       },
-      "GET /escrow/0xSponsorSA": {
-        sponsor: "0xSponsorSA",
+      "GET /escrow/0xabcdefabcdefabcdefabcdefabcdefabcdefabcd": {
+        sponsor: "0xabcdefabcdefabcdefabcdefabcdefabcdefabcd",
         balance: "1000000",
         agentsFunded: 1,
       },
@@ -160,7 +160,7 @@ describe("Read tools", () => {
     expect(res.status).toBeLessThan(400);
     const service = env.LIGHTHOUSE_SERVICE as unknown as { fetch: ReturnType<typeof vi.fn> };
     const calledReq = service.fetch.mock.calls[0][0] as Request;
-    expect(new URL(calledReq.url).pathname).toBe("/balance/0xSponsorEOA");
+    expect(new URL(calledReq.url).pathname).toBe("/balance/0x1234567890abcdef1234567890abcdef12345678");
   });
 
   it("check_balance with explicit address", async () => {
@@ -353,12 +353,12 @@ describe("Admin tools", () => {
   beforeEach(() => {
     env = createMockEnv({
       "POST /escrow": {
-        sponsor: "0xSponsorSA",
+        sponsor: "0xabcdefabcdefabcdefabcdefabcdefabcdefabcd",
         balance: "1000000",
         status: "created",
       },
       "POST /escrow/close": {
-        sponsor: "0xSponsorSA",
+        sponsor: "0xabcdefabcdefabcdefabcdefabcdefabcdefabcd",
         returned: "500000",
         status: "closed",
       },
@@ -405,7 +405,7 @@ describe("Admin tools", () => {
     const calledReq = service.fetch.mock.calls[0][0] as Request;
     expect(new URL(calledReq.url).pathname).toBe("/escrow");
     const body = await calledReq.clone().json() as Record<string, unknown>;
-    expect(body.sponsor).toBe("0xSponsorSA");
+    expect(body.sponsor).toBe("0xabcdefabcdefabcdefabcdefabcdefabcdefabcd");
     expect(body.signature).toBe("0xsponsor_sig");
   });
 
@@ -424,7 +424,7 @@ describe("Admin tools", () => {
     const calledReq = service.fetch.mock.calls[0][0] as Request;
     expect(new URL(calledReq.url).pathname).toBe("/onboard");
     const body = await calledReq.clone().json() as Record<string, unknown>;
-    expect(body.sponsor).toBe("0xSponsorSA");
+    expect(body.sponsor).toBe("0xabcdefabcdefabcdefabcdefabcdefabcdefabcd");
   });
 
   it("approve_report calls /reports/:id/approve", async () => {
@@ -494,7 +494,7 @@ describe("Phase 7 validation: EOA default and approval status", () => {
     const service = env.LIGHTHOUSE_SERVICE as unknown as { fetch: ReturnType<typeof vi.fn> };
     const calledReq = service.fetch.mock.calls[0][0] as Request;
     const body = await calledReq.clone().json() as Record<string, unknown>;
-    expect(body.from).toBe("0xSponsorEOA");
+    expect(body.from).toBe("0x1234567890abcdef1234567890abcdef12345678");
   });
 
   it("send_money prepares a transaction and returns sessionId + userOpHash", async () => {
@@ -563,7 +563,7 @@ describe("Phase 7 validation: EOA default and approval status", () => {
     const service = env.LIGHTHOUSE_SERVICE as unknown as { fetch: ReturnType<typeof vi.fn> };
     const calledReq = service.fetch.mock.calls[0][0] as Request;
     const body = await calledReq.clone().json() as Record<string, unknown>;
-    expect(body.from).toBe("0xSponsorEOA");
+    expect(body.from).toBe("0x1234567890abcdef1234567890abcdef12345678");
   });
 });
 
@@ -576,9 +576,9 @@ describe("Phase 7 validation: service binding", () => {
     };
 
     const env = createMockEnv({
-      "GET /balance/0xSponsorEOA": {
-        eoa: "0xSponsorEOA",
-        smartAccount: "0xSponsorSA",
+      "GET /balance/0x1234567890abcdef1234567890abcdef12345678": {
+        eoa: "0x1234567890abcdef1234567890abcdef12345678",
+        smartAccount: "0xabcdefabcdefabcdefabcdefabcdefabcdefabcd",
         saBalance: "1.00",
       },
     });
@@ -759,7 +759,7 @@ describe("pay_api tool", () => {
     const body = await calledReq.clone().json();
     expect(body).toEqual({
       url: "https://api.example.com/data",
-      from: "0xSponsorEOA",
+      from: "0x1234567890abcdef1234567890abcdef12345678",
       method: "GET",
       maxAmount: "0.01",
     });
@@ -792,7 +792,7 @@ describe("pay_api tool", () => {
     const body = await calledReq.clone().json();
     expect(body).toEqual({
       url: "https://api.example.com/write",
-      from: "0xSponsorEOA",
+      from: "0x1234567890abcdef1234567890abcdef12345678",
       method: "POST",
       headers: { "X-Custom": "value" },
       body: '{"key":"val"}',

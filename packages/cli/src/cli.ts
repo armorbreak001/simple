@@ -141,7 +141,7 @@ export async function main() {
     await handler(rawArgs.slice(cmdIdx + 1));
   } catch (e) {
     if (rawArgs.includes("--json")) {
-      console.log(JSON.stringify({ ok: false, error: (e as Error).message }));
+      console.log(JSON.stringify({ ok: false, reason: (e as Error).message }));
     } else {
       console.error(`\n❌ ${(e as Error).message}`);
     }

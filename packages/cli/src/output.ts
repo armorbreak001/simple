@@ -19,7 +19,7 @@ export function hasJsonFlag(args: string[]): boolean {
 /** Exit with error in human or json mode */
 export function fail(json: boolean, message: string, extra?: Record<string, unknown>): never {
   if (json) {
-    console.log(JSON.stringify({ ok: false, error: message, ...extra }));
+    console.log(JSON.stringify({ ok: false, reason: message, ...extra }));
   } else {
     console.error(`❌ ${message}`);
   }

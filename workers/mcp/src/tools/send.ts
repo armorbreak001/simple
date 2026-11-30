@@ -17,6 +17,18 @@ function result(data: unknown, ok = true) {
   };
 }
 
+/** Guard: reject if the user has no wallet address (OAuth session without key) */
+function requireWallet(eoa: string | undefined): ReturnType<typeof result> | null {
+  if (!eoa || !/^0x[0-9a-fA-F]{40}$/.test(eoa)) {
+    return result({
+      ok: false,
+      reason: "wallet_required",
+      hint: "This action requires a wallet. Use prepare_send + execute_send if you manage your own key, or authenticate via headless challenge-response to link your wallet.",
+    }, false);
+  }
+  return null;
+}
+
 export function registerSendTools(
   server: McpServer,
   props: AuthProps,
@@ -35,6 +47,8 @@ export function registerSendTools(
       },
     },
     async ({ to, amount }) => {
+      const walletCheck = requireWallet(props.eoa);
+      if (walletCheck) return walletCheck;
       const sender = props.eoa;
 
       // Resolve @username to address
@@ -156,6 +170,8 @@ export function registerSendTools(
       },
     },
     async ({ amount }) => {
+      const walletCheck = requireWallet(props.eoa);
+      if (walletCheck) return walletCheck;
       const sender = props.eoa;
       const prepRes = await env.LIGHTHOUSE_SERVICE.fetch(
         new Request("https://lighthouse/send/prepare", {
@@ -166,7 +182,7 @@ export function registerSendTools(
       );
       const prepData = (await prepRes.json()) as Record<string, unknown>;
       if (!prepRes.ok || !prepData.sessionId) {
-        return result({ ok: false, error: prepData.reason ?? "prepare failed", details: prepData }, false);
+        return result({ ok: false, reason: prepData.reason ?? "prepare failed", details: prepData }, false);
       }
       return result({
         ok: true,
@@ -194,6 +210,8 @@ export function registerSendTools(
       },
     },
     async ({ type, message }) => {
+      const walletCheck = requireWallet(props.eoa);
+      if (walletCheck) return walletCheck;
       const res = await env.LIGHTHOUSE_SERVICE.fetch(
         new Request("https://lighthouse/report", {
           method: "POST",
@@ -253,6 +271,8 @@ export function registerSendTools(
       },
     },
     async ({ url, method, headers, body: reqBody, maxAmount }) => {
+      const walletCheck = requireWallet(props.eoa);
+      if (walletCheck) return walletCheck;
       const res = await env.LIGHTHOUSE_SERVICE.fetch(
         new Request("https://lighthouse/api/pay", {
           method: "POST",
@@ -643,6 +663,8 @@ export function registerSendTools(
       },
     },
     async ({ recipients }) => {
+      const walletCheck = requireWallet(props.eoa);
+      if (walletCheck) return walletCheck;
       const prepared: { address: string; ok: boolean; sessionId?: string; userOpHash?: string; error?: string }[] = [];
       for (const r of recipients) {
         try {

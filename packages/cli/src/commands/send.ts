@@ -253,7 +253,10 @@ export async function send(args: string[]): Promise<void> {
 
   const description = (values.desc as string | undefined) ?? "";
 
-  const to = await resolveRecipient(rawTo, json, toEoa);
+  // Auto-detect self-transfer: sending to own EOA should go to EOA, not SA (#77)
+  // This enables x402 funding without requiring --to-eoa
+  const isSelfTransfer = rawTo.toLowerCase() === creds!.eoa.toLowerCase();
+  const to = await resolveRecipient(rawTo, json, toEoa || isSelfTransfer);
   if (!json) console.log(`📤 Sending $${amountStr} to ${to.slice(0, 10)}...`);
 
   // Try direct relay path first (fast, 2-3s)
