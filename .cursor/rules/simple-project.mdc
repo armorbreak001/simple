@@ -32,6 +32,20 @@ Gasless dollar wallets for AI agents on Radius (chain 723487). Monorepo with CLI
 - Rate limits: 3 drips/IP/day, 500 global/day
 - If depleted: `/fund` returns 503 `depleted`. Refill the funder SA and it resumes instantly.
 
+## Check New Feedback (canonical command)
+When asked "are there new reports?" — run this, don't hunt for endpoints/auth:
+```bash
+node scripts/reports.mjs            # new (pending) suggestions + errors, newest first
+node scripts/reports.mjs --json     # machine-readable
+node scripts/reports.mjs --since 24h
+node scripts/reports.mjs --mark-triaged <id>
+```
+Auth = read-only `REPORTS_READ_TOKEN` (read + triage only, cannot move funds). Provide via env
+or a gitignored `.reports-token` at repo root. Set the worker secret once:
+`cd workers/lighthouse && npx wrangler secret put REPORTS_READ_TOKEN`.
+`simple reports` only shows the *current wallet's own* reports — use `scripts/reports.mjs` for the
+cross-agent admin view. Promote real findings to issues (feedback-to-github rule).
+
 ## Cloudflare Account
 - Account: `b@superdupersimple.com` (ID: `90767927c36d981d6a41d3e17140dd55`)
 - **Isolated from all other Brale infrastructure** for security and testing

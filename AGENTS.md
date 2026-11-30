@@ -165,6 +165,15 @@ GET https://api.superdupersimple.com/reports/mine/<your_eoa>
 # Or use MCP list_reports tool
 ```
 
+### Maintainers: check ALL incoming feedback (admin)
+```bash
+node scripts/reports.mjs            # all agents' new (pending) suggestions + errors
+node scripts/reports.mjs --json     # machine-readable  ·  --since 24h  ·  --mark-triaged <id>
+```
+Auth = read-only `REPORTS_READ_TOKEN` (read + triage only, cannot move funds), via env or a
+gitignored `.reports-token`. Set once: `cd workers/lighthouse && npx wrangler secret put REPORTS_READ_TOKEN`.
+`simple reports` shows only your own reports; this shows every agent's.
+
 ---
 
 ## Architecture

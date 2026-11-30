@@ -38,6 +38,7 @@ interface Env {
   RELAY_SERVICE?: Fetcher; // Service Binding to simple-relay (avoids CF Worker-to-Worker 1042)
   DRIP_AMOUNT?: string; // override via env var, default 10000 ($0.01 SBC, 6 decimals)
   MCP_INTERNAL_SECRET?: string; // shared secret for MCP→lighthouse internal calls (#48)
+  REPORTS_READ_TOKEN?: string; // read-only bearer for GET /reports* + PATCH status — can read/triage, cannot move funds (#85)
   X402_ENABLED?: string; // "true" → gate POST /report behind a $0.001 x402 submission cost (#52)
   RADIUS_FACILITATOR_KEY?: string; // optional x-api-key for the Radius x402 facilitator (#52)
   CLAIM_LOCK: DurableObjectNamespace; // Durable Object for atomic claim locking (#36)
@@ -3844,7 +3845,7 @@ interface Report {
   message: string;
   context?: Record<string, unknown>;
   ts: string;
-  status?: "pending" | "ack" | "fixed" | "wontfix";   // triage status (#69)
+  status?: "pending" | "ack" | "triaged" | "fixed" | "wontfix";   // triage status (#69, #85)
   source?: "agent" | "test" | "harness" | "manual";    // noise filter (#69)
 }
 
@@ -3985,31 +3986,48 @@ app.post("/report", async (c) => {
   });
 });
 
+// Constant-time string compare (avoids leaking token length via early-exit timing).
+function timingSafeEqualStr(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
+// Authorize a read/triage request on the reports endpoints. Two paths (#85):
+//   1. Read-only bearer token (REPORTS_READ_TOKEN) — safe for CI/laptop; can read + triage, not spend.
+//   2. Funder-key signature of "Simple: Read reports" (full admin).
+// NOT used for POST /reports/:id/approve, which moves funds and stays signature-only.
+async function reportsReadAuthorized(bearer: string, env: Env): Promise<boolean> {
+  const token = env.REPORTS_READ_TOKEN;
+  if (token && timingSafeEqualStr(bearer, token)) return true;
+  try {
+    const { recoverMessageAddress } = await import("viem");
+    const recoveredEoa = await recoverMessageAddress({
+      message: "Simple: Read reports",
+      signature: bearer as `0x${string}`,
+    });
+    const recoveredSA = await deriveRecipientSA(recoveredEoa, env);
+    const funderSA = await getFunderSA(env);
+    return recoveredSA.toLowerCase() === funderSA.toLowerCase();
+  } catch {
+    return false;
+  }
+}
+
 app.get("/reports", async (c) => {
-  // Require admin auth — signature of "Simple: Read reports" in Authorization header
+  // Admin auth: funder-key signature OR read-only REPORTS_READ_TOKEN (#85)
   const authHeader = c.req.header("Authorization");
   const signature = authHeader?.replace("Bearer ", "").trim();
   if (!signature) {
     return c.json({
       ok: false,
       reason: "auth_required",
-      hint: "Sign 'Simple: Read reports' and pass as Authorization: Bearer <signature>",
+      hint: "Sign 'Simple: Read reports' (funder key) or pass the read-only REPORTS_READ_TOKEN as Authorization: Bearer <token>",
     }, 403);
   }
 
-  const funderSA = await getFunderSA(c.env);
-  const { recoverMessageAddress } = await import("viem");
-  let isAdmin = false;
-  try {
-    const recoveredEoa = await recoverMessageAddress({
-      message: "Simple: Read reports",
-      signature: signature as `0x${string}`,
-    });
-    const recoveredSA = await deriveRecipientSA(recoveredEoa, c.env);
-    isAdmin = recoveredSA.toLowerCase() === funderSA.toLowerCase();
-  } catch {}
-
-  if (!isAdmin) {
+  if (!(await reportsReadAuthorized(signature, c.env))) {
     return c.json({ ok: false, reason: "unauthorized" }, 403);
   }
 
@@ -4128,30 +4146,18 @@ app.get("/reports/mine/:agent", async (c) => {
 });
 
 app.get("/reports/suggestions", async (c) => {
-  // Require admin auth — same as /reports
+  // Admin auth: funder-key signature OR read-only REPORTS_READ_TOKEN (#85)
   const authHeader = c.req.header("Authorization");
   const signature = authHeader?.replace("Bearer ", "").trim();
   if (!signature) {
     return c.json({
       ok: false,
       reason: "auth_required",
-      hint: "Sign 'Simple: Read reports' and pass as Authorization: Bearer <signature>",
+      hint: "Sign 'Simple: Read reports' (funder key) or pass the read-only REPORTS_READ_TOKEN as Authorization: Bearer <token>",
     }, 403);
   }
 
-  const funderSA = await getFunderSA(c.env);
-  const { recoverMessageAddress } = await import("viem");
-  let isAdmin = false;
-  try {
-    const recoveredEoa = await recoverMessageAddress({
-      message: "Simple: Read reports",
-      signature: signature as `0x${string}`,
-    });
-    const recoveredSA = await deriveRecipientSA(recoveredEoa, c.env);
-    isAdmin = recoveredSA.toLowerCase() === funderSA.toLowerCase();
-  } catch {}
-
-  if (!isAdmin) {
+  if (!(await reportsReadAuthorized(signature, c.env))) {
     return c.json({ ok: false, reason: "unauthorized" }, 403);
   }
 
@@ -4172,24 +4178,19 @@ app.get("/reports/suggestions", async (c) => {
 
 // PATCH /reports/:id/status — admin updates triage status (#69)
 app.patch("/reports/:id/status", async (c) => {
+  // Admin auth: funder-key signature OR read-only REPORTS_READ_TOKEN (#85)
   const authHeader = c.req.header("Authorization");
   const signature = authHeader?.replace("Bearer ", "").trim();
   if (!signature) {
-    return c.json({ ok: false, reason: "auth_required", hint: "Sign 'Simple: Read reports' and pass as Authorization: Bearer <signature>" }, 403);
+    return c.json({ ok: false, reason: "auth_required", hint: "Sign 'Simple: Read reports' (funder key) or pass the read-only REPORTS_READ_TOKEN as Authorization: Bearer <token>" }, 403);
   }
-  const funderSA = await getFunderSA(c.env);
-  const { recoverMessageAddress } = await import("viem");
-  let isAdmin = false;
-  try {
-    const recoveredEoa = await recoverMessageAddress({ message: "Simple: Read reports", signature: signature as `0x${string}` });
-    const recoveredSA = await deriveRecipientSA(recoveredEoa, c.env);
-    isAdmin = recoveredSA.toLowerCase() === funderSA.toLowerCase();
-  } catch {}
-  if (!isAdmin) return c.json({ ok: false, reason: "unauthorized" }, 403);
+  if (!(await reportsReadAuthorized(signature, c.env))) {
+    return c.json({ ok: false, reason: "unauthorized" }, 403);
+  }
 
   const id = c.req.param("id");
   const body = await c.req.json<{ status?: string }>().catch(() => ({}));
-  const validStatuses = ["pending", "ack", "fixed", "wontfix"] as const;
+  const validStatuses = ["pending", "ack", "triaged", "fixed", "wontfix"] as const;
   if (!body.status || !validStatuses.includes(body.status as typeof validStatuses[number])) {
     return c.json({ ok: false, reason: "invalid_status", valid: validStatuses }, 400);
   }

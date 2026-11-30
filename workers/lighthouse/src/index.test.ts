@@ -909,6 +909,54 @@ describe("Lighthouse /report", () => {
     expect(res.status).toBe(403); // auth check before validation
   });
 
+  // ── Read-only REPORTS_READ_TOKEN (#85) — read + triage without a spending key ──
+
+  it("GET /reports accepts the read-only REPORTS_READ_TOKEN", async () => {
+    const env = { ...makeEnv(), REPORTS_READ_TOKEN: "ro-token-85" };
+    // Seed a report
+    await app.fetch(new Request("http://localhost/report", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ agent: "0xABCDEF1234567890abcdef1234567890ABCDEF12", type: "suggestion", message: "token read works" }),
+    }), env as never);
+
+    const res = await app.fetch(new Request("http://localhost/reports?type=suggestion", {
+      headers: { Authorization: "Bearer ro-token-85" },
+    }), env as never);
+    expect(res.status).toBe(200);
+    const body = await res.json() as { ok: boolean; reports: { message: string }[] };
+    expect(body.ok).toBe(true);
+    expect(body.reports.some((r) => r.message === "token read works")).toBe(true);
+  });
+
+  it("GET /reports with no Authorization header returns 403 auth_required", async () => {
+    const env = { ...makeEnv(), REPORTS_READ_TOKEN: "ro-token-85" };
+    const res = await app.fetch(new Request("http://localhost/reports"), env as never);
+    expect(res.status).toBe(403);
+    const body = await res.json() as { reason: string };
+    expect(body.reason).toBe("auth_required");
+  });
+
+  it("PATCH /reports/:id/status can mark a report 'triaged' with the read-only token", async () => {
+    const env = { ...makeEnv(), REPORTS_READ_TOKEN: "ro-token-85" };
+    const submit = await app.fetch(new Request("http://localhost/report", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ agent: "0xABCDEF1234567890abcdef1234567890ABCDEF12", type: "error", message: "triage me" }),
+    }), env as never);
+    const { id } = await submit.json() as { id: string };
+
+    const res = await app.fetch(new Request(`http://localhost/reports/${id}/status`, {
+      method: "PATCH",
+      headers: { Authorization: "Bearer ro-token-85", "Content-Type": "application/json" },
+      body: JSON.stringify({ status: "triaged" }),
+    }), env as never);
+    expect(res.status).toBe(200);
+    const body = await res.json() as { ok: boolean; status: string };
+    expect(body.ok).toBe(true);
+    expect(body.status).toBe("triaged");
+  });
+
   // ── Pay-for-me proxy tests ──
 
   it("POST /api/pay rejects missing fields", async () => {

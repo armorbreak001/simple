@@ -5,6 +5,7 @@ node_modules
 .wrangler/
 .swarm-creds/
 .fixer-state.json
+.reports-token
 *.key
 out/
 .output/
