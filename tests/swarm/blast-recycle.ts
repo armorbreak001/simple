@@ -1,7 +1,11 @@
 // Recycling blast — funds agents in cohorts, sweeps back, reuses funds.
 // 10,000 agents on $0.50 by recycling through 20 cohorts of 500.
-import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
-import { readFileSync, writeFileSync, appendFileSync } from "fs";
+// Agent keys are derived from a single HD seed per cohort.
+import { privateKeyToAccount } from "viem/accounts";
+import { readFileSync, writeFileSync, appendFileSync, mkdirSync } from "fs";
+import { join } from "path";
+import { homedir } from "os";
+import { createMnemonic, deriveKeys } from "../../packages/core/src/vault.js";
 
 let sigTermCount = 0;
 process.on("SIGTERM", () => { sigTermCount++; });
@@ -71,6 +75,15 @@ async function main() {
   const allAgents: { eoa: string; privateKey: string }[] = [];
   const globalT0 = Date.now();
 
+  // Single HD seed for the entire recycle blast
+  const mnemonic = createMnemonic();
+  const seedDir = join(homedir(), ".simple", "swarm-seeds");
+  mkdirSync(seedDir, { recursive: true });
+  const seedPath = join(seedDir, `swarm-recycle-${totalAgents}-${Date.now()}.json`);
+  writeFileSync(seedPath, JSON.stringify({ mnemonic, totalAgents, cohortSize: COHORT_SIZE, createdAt: new Date().toISOString() }, null, 2), { mode: 0o600 });
+  log(`🔑 Seed saved: ${seedPath}`);
+  log(`   Back this up. All ${totalAgents} agent keys can be recovered from this seed.`);
+
   for (let c = 0; c < cohorts; c++) {
     const cohortStart = Date.now();
     const remaining = totalAgents - c * COHORT_SIZE;
@@ -78,10 +91,12 @@ async function main() {
 
     log(`\n── Cohort ${c + 1}/${cohorts}: ${count} agents ──`);
 
-    // Generate
+    // Generate from HD seed (global index = c * COHORT_SIZE + i)
     const agents: Agent[] = Array.from({ length: count }, (_, i) => {
-      const pk = generatePrivateKey();
-      return { index: c * COHORT_SIZE + i, eoa: privateKeyToAccount(pk).address, privateKey: pk, balance: 0 };
+      const globalIdx = c * COHORT_SIZE + i;
+      const keys = deriveKeys(mnemonic, globalIdx);
+      const pk = keys.evmPrivateKeyHex;
+      return { index: globalIdx, eoa: privateKeyToAccount(pk).address, privateKey: pk, balance: 0 };
     });
     allAgents.push(...agents.map(a => ({ eoa: a.eoa, privateKey: a.privateKey })));
 

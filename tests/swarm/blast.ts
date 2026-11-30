@@ -1,7 +1,13 @@
 // High-volume transaction blaster. Every tx is real on-chain with a tx hash.
 // Usage: npx tsx tests/swarm/blast.ts <agent-count> <rounds> <parent-store>
-import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
-import { readFileSync, writeFileSync, appendFileSync } from "fs";
+// Agent keys are derived from a single HD seed (BIP-39) so only the seed
+// needs to be backed up. The seed is persisted to ~/.simple/swarm-seeds/
+// before any agent is funded.
+import { privateKeyToAccount } from "viem/accounts";
+import { readFileSync, writeFileSync, appendFileSync, mkdirSync } from "fs";
+import { join } from "path";
+import { homedir } from "os";
+import { createMnemonic, deriveKeys } from "../../packages/core/src/vault.js";
 
 // Ignore SIGTERM — something on this system sends it; we must survive
 let sigTermCount = 0;
@@ -58,15 +64,24 @@ async function main() {
 
   log(`🚀 BLAST: ${count} agents × ${rounds} rounds = target ${count * rounds} on-chain txs`);
 
-  // ── Phase 1: Generate ──
+  // ── Phase 1: Generate from HD seed ──
+  const mnemonic = createMnemonic();
+  const seedDir = join(homedir(), ".simple", "swarm-seeds");
+  mkdirSync(seedDir, { recursive: true });
+  const seedPath = join(seedDir, `swarm-${count}-${Date.now()}.json`);
+  writeFileSync(seedPath, JSON.stringify({ mnemonic, count, createdAt: new Date().toISOString() }, null, 2), { mode: 0o600 });
+  log(`🔑 Seed saved: ${seedPath}`);
+  log(`   Back this up. All ${count} agent keys can be recovered from this seed.`);
+
   const agents: Agent[] = Array.from({ length: count }, (_, i) => {
-    const pk = generatePrivateKey();
+    const keys = deriveKeys(mnemonic, i);
+    const pk = keys.evmPrivateKeyHex;
     return { index: i, eoa: privateKeyToAccount(pk).address, privateKey: pk, balance: 0 };
   });
   const agentFile = `/tmp/swarm-blast-agents-${count}-${Date.now()}.json`;
   writeFileSync(agentFile, JSON.stringify(agents));
-  log(`Agents saved: ${agentFile}`);
-  log(`Generated ${count} wallets`);
+  log(`Agents cached: ${agentFile} (recoverable from seed)`);
+  log(`Generated ${count} wallets from HD seed`);
 
   // ── Phase 2: Derive SA addresses ──
   const saMap = new Map<string, string>();
