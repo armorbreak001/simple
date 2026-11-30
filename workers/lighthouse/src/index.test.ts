@@ -890,6 +890,119 @@ describe("Lighthouse /report", () => {
     expect(body.valid_types).toContain("dx");
   });
 
+  it("#96: POST /webhooks requires admin auth", async () => {
+    const res = await app.fetch(new Request("http://localhost/webhooks", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ url: "https://sub.test/hook" }),
+    }), makeEnv() as never);
+    expect(res.status).toBe(403);
+  });
+
+  it("#96: registers a webhook (token auth), lists it without the secret, and deletes it", async () => {
+    const env = { ...makeEnv(), REPORTS_READ_TOKEN: "test-token" };
+    const reg = await app.fetch(new Request("http://localhost/webhooks", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Authorization": "Bearer test-token" },
+      body: JSON.stringify({ url: "https://sub.test/hook", events: ["report.status_changed"] }),
+    }), env as never);
+    expect(reg.status).toBe(200);
+    const regBody = await reg.json() as { ok: boolean; id: string; secret: string; events: string[] };
+    expect(regBody.ok).toBe(true);
+    expect(regBody.secret.length).toBeGreaterThanOrEqual(16);
+    expect(regBody.events).toEqual(["report.status_changed"]);
+
+    const list = await app.fetch(new Request("http://localhost/webhooks", {
+      headers: { "Authorization": "Bearer test-token" },
+    }), env as never);
+    const listBody = await list.json() as { webhooks: Record<string, unknown>[] };
+    expect(listBody.webhooks).toHaveLength(1);
+    expect(listBody.webhooks[0].id).toBe(regBody.id);
+    expect(listBody.webhooks[0]).not.toHaveProperty("secret"); // secret never listed
+
+    const del = await app.fetch(new Request(`http://localhost/webhooks/${regBody.id}`, {
+      method: "DELETE",
+      headers: { "Authorization": "Bearer test-token" },
+    }), env as never);
+    expect(del.status).toBe(200);
+    const after = await app.fetch(new Request("http://localhost/webhooks", {
+      headers: { "Authorization": "Bearer test-token" },
+    }), env as never);
+    expect((await after.json() as { webhooks: unknown[] }).webhooks).toHaveLength(0);
+  });
+
+  it("#96: rejects a non-https webhook url", async () => {
+    const env = { ...makeEnv(), REPORTS_READ_TOKEN: "test-token" };
+    const res = await app.fetch(new Request("http://localhost/webhooks", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Authorization": "Bearer test-token" },
+      body: JSON.stringify({ url: "http://insecure.test/hook" }),
+    }), env as never);
+    expect(res.status).toBe(400);
+    expect((await res.json() as { reason: string }).reason).toBe("invalid_url");
+  });
+
+  it("#96: delivers a signed report.status_changed event and records the delivery", async () => {
+    const env = { ...makeEnv(), REPORTS_READ_TOKEN: "test-token" };
+    const agent = "0xABCDEF1234567890abcdef1234567890ABCDEF12";
+
+    // Register a webhook for status changes.
+    const reg = await app.fetch(new Request("http://localhost/webhooks", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Authorization": "Bearer test-token" },
+      body: JSON.stringify({ url: "https://sub.test/hook", events: ["report.status_changed"] }),
+    }), env as never);
+    const { id: webhookId, secret } = await reg.json() as { id: string; secret: string };
+
+    // Create a report to transition.
+    const create = await app.fetch(new Request("http://localhost/report", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ agent, type: "error", message: "transition me" }),
+    }), env as never);
+    const { id: reportId } = await create.json() as { id: string };
+
+    // Capture the outbound webhook delivery (deliverWebhooks uses the global fetch).
+    let delivered: { url: string; headers: Record<string, string>; body: string } | null = null;
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn().mockImplementation((url: string, init: { headers: Record<string, string>; body: string }) => {
+      delivered = { url, headers: init.headers, body: init.body };
+      return Promise.resolve(new Response("ok", { status: 200 }));
+    }) as never;
+
+    try {
+      const patch = await app.fetch(new Request(`http://localhost/reports/${reportId}/status`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", "Authorization": "Bearer test-token" },
+        body: JSON.stringify({ status: "triaged" }),
+      }), env as never);
+      expect(patch.status).toBe(200);
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+
+    // The subscriber was called with a correctly-signed payload.
+    expect(delivered).not.toBeNull();
+    const d = delivered as unknown as { url: string; headers: Record<string, string>; body: string };
+    expect(d.url).toBe("https://sub.test/hook");
+    expect(d.headers["X-Simple-Event"]).toBe("report.status_changed");
+    const { createHmac } = await import("node:crypto");
+    const expectedSig = "sha256=" + createHmac("sha256", secret).update(d.body).digest("hex");
+    expect(d.headers["X-Simple-Signature"]).toBe(expectedSig);
+    const parsed = JSON.parse(d.body) as { event: string; data: { id: string; from: string; to: string } };
+    expect(parsed.event).toBe("report.status_changed");
+    expect(parsed.data).toMatchObject({ id: reportId, to: "triaged" });
+
+    // The delivery was recorded and is inspectable.
+    const deliveries = await app.fetch(new Request(`http://localhost/webhooks/${webhookId}/deliveries`, {
+      headers: { "Authorization": "Bearer test-token" },
+    }), env as never);
+    const dBody = await deliveries.json() as { ok: boolean; total: number; deliveries: { ok: boolean; status: number; event: string }[] };
+    expect(dBody.ok).toBe(true);
+    expect(dBody.total).toBeGreaterThanOrEqual(1);
+    expect(dBody.deliveries[0]).toMatchObject({ ok: true, status: 200, event: "report.status_changed" });
+  });
+
   it("#92: backfills a legacy report (no agent-idx) once and writes a sentinel", async () => {
     const env = { ...makeEnv(), MCP_INTERNAL_SECRET: "test-secret-48" };
     const agent = "0x1234567890abcdef1234567890abcdef12345678";

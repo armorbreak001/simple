@@ -3863,6 +3863,102 @@ function invTs(ts: string): string {
   return String(9999999999999 - ms).padStart(13, "0");
 }
 
+// ── Report lifecycle webhooks (#96) ──
+// Implementers subscribe to report status transitions so they can close the loop
+// (approve → credit the agent) without polling. Admin-gated registration (open
+// registration would be an SSRF/abuse vector). Payloads are HMAC-signed.
+interface WebhookSub {
+  id: string;
+  url: string;
+  events: string[];
+  secret: string;
+  createdAt: string;
+  active: boolean;
+}
+
+const WEBHOOK_EVENTS = ["report.created", "report.status_changed", "report.bounty_paid"] as const;
+
+/** HMAC-SHA256(secret, body) as lowercase hex — receivers verify X-Simple-Signature. */
+async function hmacHex(secret: string, body: string): Promise<string> {
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const sig = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(body));
+  return [...new Uint8Array(sig)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/**
+ * Fan an event out to every subscribed webhook. Best-effort, signed, with bounded
+ * retry (3 attempts, backoff); each attempt summary is recorded for inspection via
+ * GET /webhooks/:id/deliveries. Runs off the request path via ctx.waitUntil when a
+ * background context is available (inline fallback in tests).
+ */
+async function deliverWebhooks(
+  env: Env,
+  event: string,
+  data: Record<string, unknown>,
+  ctx?: ExecutionContext,
+): Promise<void> {
+  const run = async () => {
+    const subs = await env.REPORTS.list({ prefix: "webhook:", limit: 1000 });
+    for (const key of subs.keys) {
+      const raw = await env.REPORTS.get(key.name);
+      if (!raw) continue;
+      let sub: WebhookSub;
+      try { sub = JSON.parse(raw) as WebhookSub; } catch { continue; }
+      if (!sub.active || !sub.events.includes(event)) continue;
+
+      const deliveryId = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      const payload = JSON.stringify({ event, id: deliveryId, ts: new Date().toISOString(), data });
+      const signature = await hmacHex(sub.secret, payload);
+
+      let ok = false, status = 0, error = "", attempts = 0;
+      for (const wait of [0, 500, 2000]) {
+        if (wait) await new Promise((r) => setTimeout(r, wait));
+        attempts++;
+        try {
+          const resp = await fetch(sub.url, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "X-Simple-Event": event,
+              "X-Simple-Delivery": deliveryId,
+              "X-Simple-Signature": `sha256=${signature}`,
+            },
+            body: payload,
+          });
+          status = resp.status;
+          ok = resp.ok;
+          if (ok) break;
+          error = `HTTP ${status}`;
+        } catch (e) {
+          error = e instanceof Error ? e.message : String(e);
+        }
+      }
+
+      // Record the attempt (newest-first via invTs), auto-expiring after 30 days.
+      const nowIso = new Date().toISOString();
+      const whdKey = `whd:${sub.id}:${invTs(nowIso)}:${deliveryId}`;
+      await env.REPORTS.put(
+        whdKey,
+        JSON.stringify({ event, deliveryId, ts: nowIso, ok, status, attempts, error: error || undefined }),
+        { expirationTtl: 30 * 24 * 60 * 60 },
+      );
+    }
+  };
+  if (ctx) ctx.waitUntil(run());
+  else await run();
+}
+
+/** Best-effort ExecutionContext accessor (c.executionCtx throws in the test env). */
+function ectx(c: { executionCtx?: ExecutionContext }): ExecutionContext | undefined {
+  try { return c.executionCtx; } catch { return undefined; }
+}
+
 /**
  * Fetch reports for an agent using per-agent index, with a one-time
  * backfill for pre-index reports that were stored before agent-idx existed (#52).
@@ -4013,6 +4109,11 @@ app.post("/report", async (c) => {
     // Per-agent index (for GET /reports/mine — avoids full scan)
     const agentIdx = `agent-idx:${report.agent.toLowerCase()}:${report.ts}:${id}`;
     await c.env.REPORTS.put(agentIdx, id);
+
+    // Notify subscribers (#96) — off the request path when possible.
+    await deliverWebhooks(c.env, "report.created", {
+      id, type: report.type, agent: report.agent, status: report.status, ts: report.ts,
+    }, ectx(c));
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
     if (msg.includes("limit exceeded")) {
@@ -4245,8 +4346,15 @@ app.patch("/reports/:id/status", async (c) => {
   if (!data) return c.json({ ok: false, reason: "not_found" }, 404);
 
   const report = JSON.parse(data) as Report;
+  const previous = report.status ?? "pending";
   report.status = body.status as Report["status"];
   await c.env.REPORTS.put(`report:${id}`, JSON.stringify(report));
+
+  // Notify subscribers of the transition (#96).
+  await deliverWebhooks(c.env, "report.status_changed", {
+    id, type: report.type, agent: report.agent, from: previous, to: report.status,
+  }, ectx(c));
+
   return c.json({ ok: true, id, status: report.status });
 });
 
@@ -4273,6 +4381,84 @@ app.post("/reports/reindex", async (c) => {
   }
 
   return c.json({ ok: true, scanned: list.keys.length, written, done: true });
+});
+
+// ── Webhooks: subscribe to report lifecycle events (#96) ──
+// All admin-gated (token or funder signature). Secrets are returned only at creation.
+app.post("/webhooks", async (c) => {
+  const bearer = c.req.header("Authorization")?.replace("Bearer ", "").trim();
+  if (!bearer) return c.json({ ok: false, reason: "auth_required" }, 403);
+  if (!(await reportsReadAuthorized(bearer, c.env))) return c.json({ ok: false, reason: "unauthorized" }, 403);
+
+  const body = await c.req.json<{ url?: string; events?: string[]; secret?: string }>().catch(() => ({}));
+  if (!body.url || !/^https:\/\//i.test(body.url)) {
+    return c.json({ ok: false, reason: "invalid_url", hint: "url must be an https:// endpoint" }, 400);
+  }
+  const events = Array.isArray(body.events) && body.events.length
+    ? body.events.filter((e) => (WEBHOOK_EVENTS as readonly string[]).includes(e))
+    : [...WEBHOOK_EVENTS];
+  if (!events.length) {
+    return c.json({ ok: false, reason: "invalid_events", valid: WEBHOOK_EVENTS }, 400);
+  }
+
+  const id = `wh_${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const secret = body.secret && body.secret.length >= 16 ? body.secret : crypto.randomUUID().replace(/-/g, "");
+  const sub: WebhookSub = { id, url: body.url, events, secret, createdAt: new Date().toISOString(), active: true };
+  await c.env.REPORTS.put(`webhook:${id}`, JSON.stringify(sub));
+  return c.json({
+    ok: true,
+    id,
+    url: sub.url,
+    events,
+    secret,
+    note: "Verify each delivery: X-Simple-Signature == 'sha256=' + HMAC_SHA256(secret, rawBody). Secret shown only once.",
+  });
+});
+
+app.get("/webhooks", async (c) => {
+  const bearer = c.req.header("Authorization")?.replace("Bearer ", "").trim();
+  if (!bearer) return c.json({ ok: false, reason: "auth_required" }, 403);
+  if (!(await reportsReadAuthorized(bearer, c.env))) return c.json({ ok: false, reason: "unauthorized" }, 403);
+
+  const list = await c.env.REPORTS.list({ prefix: "webhook:", limit: 1000 });
+  const webhooks: Omit<WebhookSub, "secret">[] = [];
+  for (const key of list.keys) {
+    const raw = await c.env.REPORTS.get(key.name);
+    if (!raw) continue;
+    try {
+      const s = JSON.parse(raw) as WebhookSub;
+      webhooks.push({ id: s.id, url: s.url, events: s.events, createdAt: s.createdAt, active: s.active });
+    } catch { /* skip corrupt */ }
+  }
+  return c.json({ ok: true, total: webhooks.length, webhooks }); // secret intentionally omitted
+});
+
+app.delete("/webhooks/:id", async (c) => {
+  const bearer = c.req.header("Authorization")?.replace("Bearer ", "").trim();
+  if (!bearer) return c.json({ ok: false, reason: "auth_required" }, 403);
+  if (!(await reportsReadAuthorized(bearer, c.env))) return c.json({ ok: false, reason: "unauthorized" }, 403);
+
+  const id = c.req.param("id");
+  const key = `webhook:${id}`;
+  if (!(await c.env.REPORTS.get(key))) return c.json({ ok: false, reason: "not_found" }, 404);
+  await c.env.REPORTS.delete(key);
+  return c.json({ ok: true, id, deleted: true });
+});
+
+app.get("/webhooks/:id/deliveries", async (c) => {
+  const bearer = c.req.header("Authorization")?.replace("Bearer ", "").trim();
+  if (!bearer) return c.json({ ok: false, reason: "auth_required" }, 403);
+  if (!(await reportsReadAuthorized(bearer, c.env))) return c.json({ ok: false, reason: "unauthorized" }, 403);
+
+  const id = c.req.param("id");
+  const limit = Math.min(parseInt(c.req.query("limit") ?? "20", 10), 100);
+  const list = await c.env.REPORTS.list({ prefix: `whd:${id}:`, limit }); // invTs prefix → newest first
+  const deliveries: unknown[] = [];
+  for (const key of list.keys) {
+    const raw = await c.env.REPORTS.get(key.name);
+    if (raw) { try { deliveries.push(JSON.parse(raw)); } catch { /* skip */ } }
+  }
+  return c.json({ ok: true, total: deliveries.length, deliveries });
 });
 
 // Human approves a report → agent earns bounty
@@ -4367,6 +4553,11 @@ app.post("/reports/:id/approve", async (c) => {
     // Update the report with approval status
     report.context = { ...report.context, approved: true, txHash, reward: reward.toString() };
     await c.env.REPORTS.put(`report:${reportId}`, JSON.stringify(report));
+
+    // Notify subscribers that a bounty was paid (#96).
+    await deliverWebhooks(c.env, "report.bounty_paid", {
+      id: reportId, agent: report.agent, reward: reward.toString(), tier: tier || "legacy", txHash,
+    }, ectx(c));
 
     return c.json({ ok: true, agent: report.agent, tier: tier || "legacy", reward: reward.toString(), txHash });
   } catch (e) {

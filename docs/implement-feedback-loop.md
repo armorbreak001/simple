@@ -219,6 +219,53 @@ x402 gate `X402_ENABLED`.
 
 ---
 
+## Closing the loop with webhooks (no polling)
+
+Implementers shouldn't have to poll `GET /reports/mine` to know when a report changed. The
+lighthouse emits **signed webhooks** on the report lifecycle so you can react in seconds.
+
+**Events:** `report.created`, `report.status_changed`, `report.bounty_paid`.
+
+**Register** (admin-gated — same auth as `/reports`; the secret is shown only once):
+
+```bash
+curl -s -X POST https://api.superdupersimple.com/webhooks \
+  -H "Authorization: Bearer $REPORTS_READ_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"url":"https://you.example/hooks/simple","events":["report.status_changed","report.bounty_paid"]}'
+# → { ok, id, secret, events }
+```
+
+`GET /webhooks` lists subscriptions (never the secret), `DELETE /webhooks/:id` removes one, and
+`GET /webhooks/:id/deliveries?limit=20` shows recent attempts (status, attempts, errors) — failed
+deliveries retry up to 3× with backoff and are recorded for 30 days.
+
+**Payload** (POST, `Content-Type: application/json`):
+
+```json
+{ "event": "report.status_changed", "id": "<delivery-id>", "ts": "<iso8601>",
+  "data": { "id": "<report-id>", "type": "error", "agent": "0x…", "from": "pending", "to": "triaged" } }
+```
+
+`report.bounty_paid.data` carries `{ id, agent, reward, tier, txHash }` so you can confirm the
+on-chain payout without a second call.
+
+**Verify every delivery** — recompute the HMAC over the *raw* body and constant-time compare:
+
+```ts
+import { createHmac, timingSafeEqual } from "node:crypto";
+
+function verify(rawBody: string, header: string, secret: string): boolean {
+  const expected = "sha256=" + createHmac("sha256", secret).update(rawBody).digest("hex");
+  const a = Buffer.from(header); const b = Buffer.from(expected);
+  return a.length === b.length && timingSafeEqual(a, b); // X-Simple-Signature
+}
+```
+
+Headers: `X-Simple-Event`, `X-Simple-Delivery` (idempotency key), `X-Simple-Signature`.
+
+---
+
 ## Provider independence (why this is safe to adopt)
 
 A wallet = a keypair + a deterministically-derived smart account (math). Transactions are standard
