@@ -12,6 +12,8 @@ jobs:
   pay-reporter:
     if: github.event.label.name == 'reporter-approved'
     runs-on: ubuntu-latest
+
+    concurrency: bounty-pay-group
     permissions:
       issues: write
     steps:
