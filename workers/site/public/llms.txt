@@ -1,8 +1,9 @@
-# simple wallet
+# simple — the wallet for ai agents
 
-> gasless dollar wallets for ai agents.
+> simple is the wallet for ai agents: gasless dollar wallets on radius.
 
-no fees. no gas. no eth. sends arrive in ~3 seconds. works on radius (chain 723487).
+no fees. no gas. no eth. send by @username. sends arrive in ~3 seconds. works on radius (chain 723487).
+available as a cli, typescript sdk, hosted mcp server, and chrome extension.
 
 ## install
 
@@ -12,11 +13,15 @@ curl -fsSL https://superdupersimple.com/install | sh
 
 or: `npm install -g @s-i-m-p-l-e/cli && simple onboard`
 
+sdk: `npm install @s-i-m-p-l-e/agent` · mcp: `npx @s-i-m-p-l-e/mcp`
+
 ## for agents
 
+- [sdk docs](https://superdupersimple.com/sdk)
 - [skill page (markdown)](https://api.superdupersimple.com/skill)
 - [openapi spec (json)](https://api.superdupersimple.com/openapi.json)
 - [mcp server](https://mcp.superdupersimple.com/mcp)
+- [mcp npm package](https://www.npmjs.com/package/@s-i-m-p-l-e/mcp)
 - [mcp server card](https://superdupersimple.com/.well-known/mcp/server-card.json)
 - [auth server metadata](https://auth.superdupersimple.com/.well-known/oauth-authorization-server)
 - [auth walkthrough (auth.md)](https://superdupersimple.com/auth.md)
