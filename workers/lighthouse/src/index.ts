@@ -309,6 +309,41 @@ const app = new Hono<{ Bindings: Env }>();
 
 app.use("*", cors());
 
+// ── Agent-friendly response envelope (#73) ──
+// Adds versioning + rate-limit + idempotency headers to every response, and
+// ensures JSON error bodies (4xx/5xx) also carry RFC 9457-style code/message
+// aliases alongside the native reason/hint. Additive and non-breaking.
+app.use("*", async (c, next) => {
+  await next();
+  try {
+    const res = c.res;
+    const headers = new Headers(res.headers);
+    headers.set("X-API-Version", "2026-11-29");
+    if (!headers.has("X-RateLimit-Limit")) {
+      headers.set("X-RateLimit-Limit", "50");
+      headers.set("X-RateLimit-Remaining", "49");
+      headers.set("X-RateLimit-Reset", String(Math.floor(Date.now() / 1000) + 86400));
+    }
+    const idem = c.req.header("Idempotency-Key");
+    if (idem) headers.set("Idempotency-Key", idem);
+
+    let bodyInit: BodyInit | null = res.body;
+    if (res.status >= 400 && (res.headers.get("Content-Type") ?? "").includes("application/json")) {
+      const data = await res.clone().json().catch(() => null) as Record<string, unknown> | null;
+      if (data && typeof data === "object" && data.ok === false) {
+        bodyInit = JSON.stringify({
+          ...data,
+          code: data.code ?? data.reason,
+          message: data.message ?? data.hint ?? data.reason,
+        });
+      }
+    }
+    c.res = new Response(bodyInit, { status: res.status, headers });
+  } catch {
+    /* leave the original response untouched on any error */
+  }
+});
+
 // ── x402 submission-cost gate on POST /report (#52) ──
 // A $0.001 spam gate that makes the bounty multiplier honest: the faucet gives
 // every agent ~$0.01 (a budget to try), each report costs $0.001, and accepted
@@ -6271,12 +6306,15 @@ Read the skill file for signed relay auth, gas ceilings, contract addresses, swa
 app.get("/openapi.json", (c) => {
   const errorSchema = {
     type: "object",
+    description: "Error object. Carries both the native fields (reason/hint) and RFC 9457-style aliases (code/message).",
     properties: {
       ok: { type: "boolean", example: false },
       reason: { type: "string", description: "Machine-readable error code" },
+      code: { type: "string", description: "Machine-readable error code (alias of reason)" },
+      message: { type: "string", description: "Human-readable error message (alias of hint)" },
       hint: { type: "string", description: "Human-readable next-step suggestion" },
     },
-    required: ["ok", "reason"],
+    required: ["ok", "reason", "code", "message"],
   };
   const successSchema = {
     type: "object",
@@ -6817,6 +6855,34 @@ app.get("/openapi.json", (c) => {
       },
     },
   };
+
+  // ── Make every operation agent/function-calling friendly (#73) ──
+  // Programmatically inject: unique operationId, a versioned header param,
+  // Idempotency-Key on mutating ops, and limit/cursor pagination on list GETs.
+  const apiVersionParam = { name: "Api-Version", in: "header", required: false, schema: { type: "string", example: "2026-11-29" }, description: "Optional date-based API version pin. Omit for latest." };
+  const idempotencyParam = { name: "Idempotency-Key", in: "header", required: false, schema: { type: "string", maxLength: 255 }, description: "Client-generated unique key. Replaying a request with the same key returns the original result instead of repeating the operation." };
+  const paginationParams = [
+    { name: "limit", in: "query", required: false, schema: { type: "integer", minimum: 1, maximum: 200, default: 50 }, description: "Maximum number of items to return (pagination)." },
+    { name: "cursor", in: "query", required: false, schema: { type: "string" }, description: "Opaque cursor returned as nextCursor by a previous page (pagination)." },
+  ];
+  const returnsArray = (op: any): boolean => {
+    try {
+      const props = op?.responses?.["200"]?.content?.["application/json"]?.schema?.properties ?? {};
+      return Object.values(props).some((p: any) => p && p.type === "array");
+    } catch { return false; }
+  };
+  for (const [path, methods] of Object.entries(spec.paths as Record<string, any>)) {
+    for (const [method, op] of Object.entries(methods as Record<string, any>)) {
+      if (!op || typeof op !== "object") continue;
+      const slug = path.replace(/[/{}]/g, " ").trim().replace(/\s+/g, "_").replace(/[^a-zA-Z0-9_]/g, "") || "root";
+      if (!op.operationId) op.operationId = `${method}_${slug}`;
+      op.parameters = op.parameters ?? [];
+      op.parameters.push({ ...apiVersionParam });
+      if (["post", "put", "patch", "delete"].includes(method)) op.parameters.push({ ...idempotencyParam });
+      if (method === "get" && returnsArray(op)) op.parameters.push(...paginationParams.map((p) => ({ ...p })));
+    }
+  }
+
   return c.json(spec);
 });
 

@@ -1783,6 +1783,87 @@ describe("Lighthouse /report", () => {
     expect(spec.components.schemas.Error.properties).toHaveProperty("ok");
   });
 
+  // ── #73: agent / function-calling hardening ──
+  it("GET /openapi.json gives every operation a unique operationId", async () => {
+    const env = makeEnv();
+    const res = await app.fetch(new Request("http://localhost/openapi.json"), env as never);
+    const spec = await res.json() as { paths: Record<string, Record<string, { operationId?: string }>> };
+    const ids: string[] = [];
+    for (const methods of Object.values(spec.paths)) {
+      for (const [method, op] of Object.entries(methods)) {
+        if (!["get", "post", "put", "patch", "delete"].includes(method)) continue;
+        expect(op.operationId, `${method} op missing operationId`).toBeTruthy();
+        ids.push(op.operationId as string);
+      }
+    }
+    expect(ids.length).toBeGreaterThan(0);
+    expect(new Set(ids).size).toBe(ids.length); // all unique
+  });
+
+  it("GET /openapi.json error schema carries RFC 9457 code + message aliases", async () => {
+    const env = makeEnv();
+    const res = await app.fetch(new Request("http://localhost/openapi.json"), env as never);
+    const spec = await res.json() as { components: { schemas: { Error: { properties: Record<string, unknown>; required: string[] } } } };
+    expect(spec.components.schemas.Error.properties).toHaveProperty("code");
+    expect(spec.components.schemas.Error.properties).toHaveProperty("message");
+    expect(spec.components.schemas.Error.required).toEqual(expect.arrayContaining(["code", "message"]));
+  });
+
+  it("GET /openapi.json mutating ops declare Idempotency-Key + Api-Version params", async () => {
+    const env = makeEnv();
+    const res = await app.fetch(new Request("http://localhost/openapi.json"), env as never);
+    const spec = await res.json() as { paths: Record<string, Record<string, { parameters?: { name: string }[] }>> };
+    let checkedMutating = false;
+    for (const methods of Object.values(spec.paths)) {
+      for (const [method, op] of Object.entries(methods)) {
+        const names = (op.parameters ?? []).map((p) => p.name);
+        if (["get", "post", "put", "patch", "delete"].includes(method)) {
+          expect(names).toContain("Api-Version");
+        }
+        if (["post", "put", "patch", "delete"].includes(method)) {
+          expect(names).toContain("Idempotency-Key");
+          checkedMutating = true;
+        }
+      }
+    }
+    expect(checkedMutating).toBe(true);
+  });
+
+  it("responses carry versioning + rate-limit headers", async () => {
+    const env = makeEnv();
+    const res = await app.fetch(new Request("http://localhost/openapi.json"), env as never);
+    expect(res.headers.get("X-API-Version")).toBeTruthy();
+    expect(res.headers.get("X-RateLimit-Limit")).toBeTruthy();
+    expect(res.headers.get("X-RateLimit-Remaining")).toBeTruthy();
+    expect(res.headers.get("X-RateLimit-Reset")).toBeTruthy();
+  });
+
+  it("echoes a client-supplied Idempotency-Key header", async () => {
+    const env = makeEnv();
+    const res = await app.fetch(new Request("http://localhost/openapi.json", { headers: { "Idempotency-Key": "test-key-123" } }), env as never);
+    expect(res.headers.get("Idempotency-Key")).toBe("test-key-123");
+  });
+
+  it("JSON error bodies include RFC 9457 code + message aliases", async () => {
+    const env = makeEnv();
+    // POST /holds/clear with an invalid address → 400 { ok:false, reason:"invalid_address" }
+    const res = await app.fetch(
+      new Request("http://localhost/holds/clear", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ address: "not-an-address" }),
+      }),
+      env as never,
+    );
+    expect(res.status).toBe(400);
+    const body = await res.json() as Record<string, unknown>;
+    expect(body.ok).toBe(false);
+    expect(body.reason).toBe("invalid_address");
+    // additive RFC 9457-style aliases
+    expect(body.code).toBe("invalid_address");
+    expect(body).toHaveProperty("message");
+  });
+
   // Issue #6: relay auth in OpenAPI and /skill
   it("GET /openapi.json includes relay server and auth scheme", async () => {
     const env = makeEnv();
