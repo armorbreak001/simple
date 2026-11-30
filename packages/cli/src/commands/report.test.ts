@@ -119,4 +119,29 @@ describe("simple report — x402 self-healing float (#53)", () => {
     expect(sendSbc).not.toHaveBeenCalled();
     expect(x402CallCount).toBe(0); // never touched x402
   });
+
+  it("surfaces the server's structured error (invalid_type) instead of generic 'Report failed' (#90)", async () => {
+    x402Behavior = "ok";
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    // Server rejects an unsupported --type with a structured 400 body.
+    // Fresh Response per call — Response bodies are single-use.
+    globalThis.fetch = vi.fn().mockImplementation(() =>
+      Promise.resolve(
+        new Response(
+          JSON.stringify({
+            ok: false,
+            reason: "invalid_type",
+            valid_types: ["error", "suggestion", "metric"],
+            hint: '"bug", "feature", "canary", and "test" also accepted',
+          }),
+          { status: 400 },
+        ),
+      ),
+    ) as never;
+
+    // The error must name the reason AND list the valid types — not just "Report failed".
+    await expect(report(["something", "--type", "dx"])).rejects.toThrow(/invalid_type/);
+    await expect(report(["something", "--type", "dx"])).rejects.toThrow(/error, suggestion, metric/);
+    expect(x402CallCount).toBe(0); // a 400 is not a 402 — never touches x402
+  });
 });

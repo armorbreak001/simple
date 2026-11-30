@@ -199,6 +199,9 @@ async function spawnChildren(
       console.log(`\n⚠️  Swarm: ${count} spawned, ${registered} registered, ${funded}/${count} funded`);
     }
     console.log(`   Children stored in ${childDir(store)}/`);
+    // Alpha security note (#79): unlike the parent wallet (OS keychain when available),
+    // child keys are plaintext JSON on disk (0600). Secure or delete them after use.
+    console.log(`   🔐 Child keys are stored as plaintext JSON (0600). Secure or 'simple swarm drain' + delete after use.`);
   }
 }
 

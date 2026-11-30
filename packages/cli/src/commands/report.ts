@@ -114,7 +114,7 @@ export async function report(args: string[]): Promise<void> {
     if (paid && paid.status !== 402) {
       res = paid;
     } else {
-      if (!json) console.log("   ↻ EOA float empty — topping up from your balance...");
+      if (!json) console.log("   ↻ Reports cost $0.001 (x402). Moving a little from your wallet balance to cover it — no action needed...");
       const topped = await topUpEoaFloat(creds);
       if (topped) {
         const retry = await payReport(creds, reportBody);
@@ -132,8 +132,25 @@ export async function report(args: string[]): Promise<void> {
     return;
   }
 
-  const body = (await res.json()) as { ok: boolean; id?: string };
-  if (!body.ok) fail(json, "Report failed");
+  const body = (await res.json().catch(() => ({}))) as {
+    ok?: boolean;
+    id?: string;
+    reason?: string;
+    hint?: string;
+    valid_types?: string[];
+  };
+  if (!body.ok) {
+    // Surface the server's structured error instead of a generic "Report failed"
+    // so an agent can see *why* (e.g. invalid_type) and self-correct. (#90)
+    let msg = "Report failed";
+    if (body.reason) msg += `: ${body.reason}`;
+    if (Array.isArray(body.valid_types)) msg += ` — valid types: ${body.valid_types.join(", ")}`;
+    if (body.hint) msg += ` (${body.hint})`;
+    const extra: Record<string, unknown> = {};
+    if (body.hint) extra.hint = body.hint;
+    if (body.valid_types) extra.valid_types = body.valid_types;
+    fail(json, msg, extra);
+  }
 
   succeed(json, { id: body.id, type, message });
   console.log(`✅ Report submitted (${type}): ${body.id ?? "sent"}`);
