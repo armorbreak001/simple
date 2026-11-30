@@ -314,11 +314,19 @@
     var seen = new Set();
     var open = false;
     var loaded = false;
+    var ws = null;
+    var WS_URL = 'wss://brale-network-poller.brale-net.workers.dev/ws';
+    var SBC_ASSET = 'ast_sbc';
+    var RADIUS_CHAIN = 'chn_radius_mainnet';
+    // Known wallet roles for classification
+    var FUNDER = '0x63f7a6d3ae4f9fe7769e8b306ee7b795a815d3c1';
+    var BOUNTY = '0x179ed8a4cf4f23a52b585a38df473433d2557a10';
 
     window.toggleFeed = function () {
       open = !open;
       panel.classList.toggle('open', open);
       tab.classList.toggle('shifted', open);
+      if (open && !ws) connectWs();
     };
 
     function ago(ts) {
@@ -328,6 +336,16 @@
       if (s < 3600) return Math.floor(s / 60) + 'm';
       if (s < 86400) return Math.floor(s / 3600) + 'h';
       return Math.floor(s / 86400) + 'd';
+    }
+
+    function classify(src, dst) {
+      var s = (src || '').toLowerCase();
+      var d = (dst || '').toLowerCase();
+      if (s === FUNDER) return 'funded';
+      if (d === FUNDER) return 'returned';
+      if (s === BOUNTY) return 'bounty';
+      if (d === BOUNTY) return 'treasury';
+      return 'sent';
     }
 
     function mkRow(tx, delay) {
@@ -348,15 +366,14 @@
       return li;
     }
 
-    function stream(txs) {
+    function addTxs(txs, stagger) {
       dot.classList.add('on');
       td.classList.add('on');
-
       if (!loaded) {
         loaded = true;
         txs.forEach(function (tx, i) {
           seen.add(tx.id);
-          fl.appendChild(mkRow(tx, i * 60));
+          fl.appendChild(mkRow(tx, stagger ? i * 60 : 0));
         });
       } else {
         var fresh = [];
@@ -366,19 +383,55 @@
         for (var i = fresh.length - 1; i >= 0; i--) {
           fl.insertBefore(mkRow(fresh[i], 0), fl.firstChild);
         }
-        while (fl.children.length > 60) fl.removeChild(fl.lastChild);
+        while (fl.children.length > 80) fl.removeChild(fl.lastChild);
       }
     }
 
-    function poll() {
+    // ── WebSocket (real-time) ──
+    function connectWs() {
+      try { ws = new WebSocket(WS_URL); } catch (e) { return; }
+      ws.onmessage = function (e) {
+        try {
+          var d = JSON.parse(e.data);
+          if (d.type !== 'txs' || !d.data) return;
+          var sbcTxs = d.data.filter(function (tx) {
+            return tx.asset_id === SBC_ASSET || (tx.chain_id && tx.chain_id.indexOf('radius') !== -1);
+          });
+          if (sbcTxs.length === 0) return;
+          var mapped = sbcTxs.map(function (tx) {
+            var hash = tx.external_tx_hash || tx.canonical_tx_id || '';
+            return {
+              id: hash,
+              amount: tx.amount_normalized || '0',
+              type: classify(tx.source_address_id, tx.destination_address_id),
+              time: tx.block_timestamp,
+              url: 'https://brale.network/tx/radius/sbc/' + hash
+            };
+          });
+          addTxs(mapped, false);
+        } catch (err) { /* ignore parse errors */ }
+      };
+      ws.onclose = function () {
+        ws = null;
+        setTimeout(connectWs, 5000);
+      };
+      ws.onerror = function () { ws.close(); };
+    }
+
+    // ── Initial load from /feed (history) ──
+    function loadHistory() {
       fetch('/feed')
         .then(function (r) { return r.json(); })
-        .then(function (d) { if (d.ok && d.transactions) stream(d.transactions); })
+        .then(function (d) { if (d.ok && d.transactions) addTxs(d.transactions, true); })
         .catch(function () { dot.classList.remove('on'); td.classList.remove('on'); });
     }
 
-    poll();
-    setInterval(poll, 12000);
+    // Load history immediately (populates drawer before first open)
+    loadHistory();
+    // Connect WebSocket eagerly so live txs appear even before drawer opens
+    connectWs();
+    // Poll as fallback every 30s in case WS drops
+    setInterval(loadHistory, 30000);
   })();
   </script>
 
