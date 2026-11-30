@@ -194,8 +194,12 @@ export async function doctor(args: string[]): Promise<void> {
   // Output
   const passed = checks.filter((c) => c.ok).length;
   const total = checks.length;
+  const allOk = passed === total;
 
-  succeed(json, { passed, total, checks });
+  if (json) {
+    console.log(JSON.stringify({ ok: allOk, passed, total, checks }));
+    process.exit(allOk ? 0 : 1);
+  }
 
   console.log("─".repeat(55));
   for (const c of checks) {
@@ -206,5 +210,5 @@ export async function doctor(args: string[]): Promise<void> {
   console.log("─".repeat(55));
   console.log(`\n${passed}/${total} checks passed`);
 
-  if (passed < total) process.exit(1);
+  if (!allOk) process.exit(1);
 }

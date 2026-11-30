@@ -32,8 +32,10 @@ export async function discover(args: string[]): Promise<void> {
   const result: Record<string, unknown> = {};
 
   // Health
+  let anyDown = false;
   try {
     const res = await fetch(`${LIGHTHOUSE_URL}/health`);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const h = (await res.json()) as { ok: boolean; balance: string; dripAmount: string; agents: number };
     result.lighthouse = { pool: h.balance, drip: h.dripAmount, agents: h.agents };
     if (!json) {
@@ -42,14 +44,16 @@ export async function discover(args: string[]): Promise<void> {
       console.log(`   Drip:   $${(Number(h.dripAmount) / 1e6).toFixed(4)}`);
       console.log(`   Agents: ${h.agents ?? "?"}`);
     }
-  } catch {
-    result.lighthouse = null;
+  } catch (e) {
+    result.lighthouse = { error: (e as Error).message };
+    anyDown = true;
     if (!json) console.log("   ⚠️  Lighthouse unreachable");
   }
 
   // Bounties
   try {
     const res = await fetch(`${LIGHTHOUSE_URL}/bounties`);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const b = (await res.json()) as { bounties: { id: string; description: string; reward: string }[] };
     result.bounties = b.bounties ?? [];
     if (!json) {
@@ -58,25 +62,29 @@ export async function discover(args: string[]): Promise<void> {
         console.log(`   ${bounty.id}: ${bounty.description} → $${(Number(bounty.reward) / 1e6).toFixed(4)}`);
       }
     }
-  } catch {
-    result.bounties = null;
+  } catch (e) {
+    result.bounties = { error: (e as Error).message };
+    anyDown = true;
     if (!json) console.log("\n   ⚠️  Bounties unavailable");
   }
 
   // Peers
   try {
     const res = await fetch(`${DIRECTORY_URL}/peers`);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const p = (await res.json()) as { count: number; peers?: unknown[] };
     result.peers = { count: p.count, peers: p.peers };
     if (!json) console.log(`\n👥 Peers: ${p.count}`);
-  } catch {
-    result.peers = null;
+  } catch (e) {
+    result.peers = { error: (e as Error).message };
+    anyDown = true;
     if (!json) console.log("\n   ⚠️  Peers unavailable");
   }
 
   // Services
   try {
     const res = await fetch(`${DIRECTORY_URL}/services`);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const s = (await res.json()) as { count: number; services?: { name: string; category: string }[] };
     result.services = { count: s.count, services: s.services };
     if (!json) {
@@ -86,11 +94,17 @@ export async function discover(args: string[]): Promise<void> {
       }
       if ((s.services?.length ?? 0) > 5) console.log(`   ... and ${s.count - 5} more`);
     }
-  } catch {
-    result.services = null;
+  } catch (e) {
+    result.services = { error: (e as Error).message };
+    anyDown = true;
     if (!json) console.log("\n   ⚠️  Services unavailable");
   }
 
-  succeed(json, result);
-  if (!json) console.log("");
+  if (json) {
+    succeed(json, { ...result, ok: !anyDown });
+  } else {
+    succeed(json, result);
+    console.log("");
+  }
+  if (anyDown) process.exit(1);
 }

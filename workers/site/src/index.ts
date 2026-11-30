@@ -255,7 +255,6 @@ Source: https://github.com/superdupersimple/simple
         install: {
           npm: "npm install -g @s-i-m-p-l-e/cli",
           shell: "curl -fsSL https://superdupersimple.com/install | sh",
-          github: "npm install github:superdupersimple/simple",
         },
       });
     }

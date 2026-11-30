@@ -7034,9 +7034,6 @@ curl -fsSL https://superdupersimple.com/install | sh
 # Or via npm:
 npm install -g @s-i-m-p-l-e/cli
 
-# Or from GitHub:
-npm install github:superdupersimple/simple
-
 # Then:
 simple onboard                           # creates wallet, gets $0.01 free
 simple send @alice 0.50                  # send by username
