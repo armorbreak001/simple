@@ -44,7 +44,27 @@ async function resolveRecipient(to: string, json: boolean, toEoa?: boolean): Pro
       return to;
     }
 
-    // Plain address: derive the SA so funds land in the recipient's smart account
+    // Check if the address is already a deployed contract (SA) — send directly (#76)
+    // Without this check, deriveSmartAccount(SA) returns a different "SA of SA" address
+    // where no one holds the key, permanently stranding funds.
+    try {
+      const { RADIUS_RPC } = await import("@s-i-m-p-l-e/agent");
+      const codeRes = await fetch(RADIUS_RPC, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_getCode", params: [to.toLowerCase(), "latest"] }),
+      });
+      const { result: code } = (await codeRes.json()) as { result: string };
+      if (code && code !== "0x") {
+        if (!json) console.log(`📍 ${to.slice(0, 12)}... is a contract, sending directly`);
+        return to;
+      }
+    } catch {
+      // RPC unreachable — fall through to SA derivation
+      if (!json) console.warn("⚠️ Could not check address type, proceeding with SA derivation");
+    }
+
+    // Plain address (EOA): derive the SA so funds land in the recipient's smart account
     try {
       const { deriveSmartAccount } = await import("@s-i-m-p-l-e/agent");
       const sa = await deriveSmartAccount(to as Hex);
@@ -77,8 +97,20 @@ async function resolveRecipient(to: string, json: boolean, toEoa?: boolean): Pro
   if (!data.routes?.length) fail(json, `"${to.startsWith("@") ? to : "@" + to}" has no routes in directory.`);
 
   const destination = data.routes[0].destination;
+
+  // Directory returns the EOA. Check if it's already a contract before deriving SA (#76)
   try {
-    const { deriveSmartAccount } = await import("@s-i-m-p-l-e/agent");
+    const { RADIUS_RPC, deriveSmartAccount } = await import("@s-i-m-p-l-e/agent");
+    const codeRes = await fetch(RADIUS_RPC, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_getCode", params: [destination.toLowerCase(), "latest"] }),
+    });
+    const { result: code } = (await codeRes.json()) as { result: string };
+    if (code && code !== "0x") {
+      if (!json) console.log(`📍 Resolved ${to} → ${destination.slice(0, 12)}... (contract, sending directly)`);
+      return destination;
+    }
     const sa = await deriveSmartAccount(destination as Hex);
     if (!json) console.log(`📍 Resolved ${to} → ${sa.slice(0, 12)}... (SA of ${destination.slice(0, 12)}...)`);
     return sa;
