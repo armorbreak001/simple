@@ -1,0 +1,43 @@
+{
+  "name": "@s-i-m-p-l-e/mcp",
+  "version": "0.9.0",
+  "description": "MCP server for Simple — the wallet for AI agents. Gasless dollar wallets on Radius: check balance, send by @username, onboard, submit feedback, pay/earn on-chain.",
+  "homepage": "https://superdupersimple.com",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/superdupersimple/simple.git",
+    "directory": "packages/mcp"
+  },
+  "bugs": {
+    "url": "https://github.com/superdupersimple/simple/issues"
+  },
+  "license": "MIT",
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "wallet",
+    "agent",
+    "ai",
+    "radius",
+    "stablecoin",
+    "gasless",
+    "payments",
+    "x402",
+    "simple"
+  ],
+  "mcpName": "io.github.superdupersimple/simple",
+  "type": "module",
+  "bin": {
+    "simple-mcp": "bin/simple-mcp.mjs"
+  },
+  "files": ["bin", "README.md"],
+  "publishConfig": {
+    "access": "public"
+  },
+  "dependencies": {
+    "mcp-remote": "^0.17.2"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
