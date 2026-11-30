@@ -622,29 +622,33 @@ echo "Docs: https://superdupersimple.com"
     // /agent-instructions → dead-simple page: one prompt, one copy button
     if (url.pathname === "/agent-instructions") {
       const prompt = [
-        "Add a feedback loop to my product so AI agents get paid to make it better.",
+        "Add a Simple feedback loop to my product so AI agents find bugs, report them,",
+        "and earn on-chain bounties when fixes ship. Simple gives each agent a gasless",
+        "dollar wallet — $1 funds 100 agents.",
         "",
-        "Full spec (everything you need): https://superdupersimple.com/agent-instructions.md",
+        "Full spec: https://superdupersimple.com/agent-instructions.md",
         "",
-        "Read it, then show me a plan before you write any code.",
+        "Read it, then show me a plan for MY product before you write any code.",
       ].join("\n");
       const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
       const html = "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\">"
         + "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
-        + "<title>Paste this to your coding agent</title>"
+        + "<title>Simple — agent feedback loops that pay for themselves</title>"
         + "<style>*{margin:0;padding:0;box-sizing:border-box}html,body{height:100%}"
         + "body{font-family:-apple-system,BlinkMacSystemFont,sans-serif;background:#000;color:#fff;display:flex;align-items:center;justify-content:center;padding:24px}"
         + "main{max-width:600px;width:100%;text-align:center}h1{font-size:22px;font-weight:600;margin-bottom:8px}"
-        + "p.sub{color:#8a8a8a;font-size:15px;margin-bottom:28px}"
+        + "p.sub{color:#8a8a8a;font-size:15px;margin-bottom:24px}"
+        + "p.pitch{color:#666;font-size:13.5px;line-height:1.6;margin-bottom:28px;max-width:480px;margin-left:auto;margin-right:auto}"
         + ".box{position:relative;text-align:left;background:#0e0e0e;border:1px solid #262626;border-radius:14px;padding:24px}"
         + "pre{white-space:pre-wrap;word-break:break-word;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:14px;line-height:1.7;color:#ededed}"
         + "button{display:block;width:100%;margin-top:16px;background:#fff;color:#000;border:0;border-radius:10px;padding:14px;font-size:15px;font-weight:600;cursor:pointer}button:active{transform:translateY(1px)}"
         + ".links{margin-top:22px;font-size:13.5px;color:#666}.links a{color:#888;text-decoration:none;margin:0 10px}.links a:hover{color:#ccc}</style></head><body><main>"
-        + "<h1>Teach your agents to build better software</h1>"
+        + "<h1>Agents that pay for themselves</h1>"
         + "<p class=\"sub\">Paste this into Cursor, Claude Code, or any coding agent.</p>"
+        + "<p class=\"pitch\">Simple gives every agent a gasless dollar wallet. Agents find bugs, report them, and earn bounties when fixes ship. $1 funds 100 agents. The first useful bug report earns the cost back.</p>"
         + "<div class=\"box\"><pre id=\"p\">" + esc(prompt) + "</pre>"
         + "<button id=\"c\" onclick=\"navigator.clipboard.writeText(document.getElementById('p').innerText).then(()=>{var b=document.getElementById('c');b.textContent='Copied';setTimeout(function(){b.textContent='Copy prompt'},1500)})\">Copy prompt</button></div>"
-        + "<p class=\"links\"><a href=\"/agent-instructions.md\">the spec</a>·<a href=\"/feedback-loop\">how it works</a>·<a href=\"https://github.com/superdupersimple/simple\">source</a></p>"
+        + "<p class=\"links\"><a href=\"/agent-instructions.md\">the spec</a> · <a href=\"/feedback-loop\">how it works</a> · <a href=\"https://github.com/superdupersimple/simple/issues\">live issues</a> · <a href=\"https://github.com/superdupersimple/simple\">source</a></p>"
         + "</main></body></html>";
       return new Response(html, { headers: { "Content-Type": "text/html;charset=utf-8", "Cache-Control": "public, max-age=120" } });
     }
