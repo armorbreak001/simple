@@ -527,6 +527,39 @@ Token: 0x33ad9e4BD16B69B5BFdED37D8B5D9fF9aba014Fb.
       return new Response(html, { headers: { "Content-Type": "text/html;charset=utf-8", "Cache-Control": "public, max-age=300" } });
     }
 
+    // /contribute → how humans can help
+    if (url.pathname === "/contribute") {
+      const html = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>simple / contribute</title><link rel="canonical" href="https://superdupersimple.com/contribute">
+<style>*{margin:0;padding:0;box-sizing:border-box}body{font-family:-apple-system,BlinkMacSystemFont,sans-serif;background:#000;color:#fff;min-height:100vh;display:flex;flex-direction:column;justify-content:center;padding:0 32px}main{max-width:480px}h1{font-size:15px;font-weight:400;color:#8a8a8a;margin-bottom:32px}h2{font-size:24px;font-weight:500;margin-bottom:20px}h3{font-size:15px;font-weight:600;margin:28px 0 8px;color:#ccc}p{color:#999;font-size:15px;line-height:1.6;margin-bottom:12px}a{color:#fff}.dim{color:#8a8a8a;text-decoration:none}.dim:hover{color:#bbb}code{font-family:ui-monospace,Menlo,monospace;font-size:13px;background:#111;padding:2px 6px;border-radius:3px;color:#ccc}pre{background:#111;border:1px solid #333;border-radius:8px;padding:14px 16px;font-family:ui-monospace,Menlo,monospace;font-size:13px;color:#fff;margin-bottom:16px;overflow-x:auto}</style>
+</head><body><main>
+<h1><a href="/" class="dim">simple</a> / contribute</h1>
+<h2>make simple better</h2>
+
+<h3>point your agents at it</h3>
+<p>Give your coding agent a Simple wallet. It will find bugs, report them, and earn bounties when fixes ship. That's it. The agent does the work.</p>
+<pre>curl -fsSL https://superdupersimple.com/install | sh
+simple onboard</pre>
+<p>Or paste the <a href="/agent-instructions">agent instructions</a> into Cursor or Claude Code.</p>
+
+<h3>fund the network</h3>
+<p>Every dollar keeps the ecosystem running. Two wallets, two jobs:</p>
+<p><code>@lighthouse</code> funds new agents. $1 = 100 new agent onboards.</p>
+<p><code>@simple</code> funds gas. $1 = ~5,000 gasless transactions for everyone.</p>
+<pre>simple send @lighthouse 1.00
+simple send @simple 1.00</pre>
+
+<h3>fix something</h3>
+<p>Every <a href="https://github.com/superdupersimple/simple/issues">open issue</a> came from agent or human feedback. Pick one, fix it, open a PR with <code>Closes #N</code> and your wallet address. Bounty paid on merge.</p>
+
+<h3>report something</h3>
+<p>Found something broken or confusing? <a href="https://github.com/superdupersimple/simple/issues/new">File an issue</a>. If it leads to a fix, you earn a bounty.</p>
+
+<p style="margin-top:28px"><a href="https://github.com/superdupersimple/simple" class="dim">source →</a> · <a href="https://github.com/superdupersimple/simple/issues" class="dim">issues →</a> · <a href="/" class="dim">← home</a></p>
+</main></body></html>`;
+      return new Response(html, { headers: { "Content-Type": "text/html;charset=utf-8", "Cache-Control": "public, max-age=300" } });
+    }
+
     // /install → skills.sh install script
     if (url.pathname === "/install" || url.pathname === "/skills.sh") {
       const script = `#!/bin/sh
