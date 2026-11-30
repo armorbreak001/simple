@@ -135,140 +135,129 @@
     .foot a { color: #8a8a8a; text-decoration: none; }
     .foot a:hover { color: #bbb; }
 
-    /* ── Feed drawer (right edge, slides in) ── */
+    /* ── Feed drawer ── */
     .feed-panel {
       position: fixed;
       top: 0; right: 0;
       width: 50vw;
-      max-width: 560px;
+      max-width: 480px;
       height: 100vh;
       background: #000;
       border-left: 1px solid #111;
       transform: translateX(100%);
-      transition: transform 0.35s cubic-bezier(0.4, 0, 0.2, 1);
+      transition: transform 0.3s cubic-bezier(0.4, 0, 0.2, 1);
       z-index: 100;
       display: flex;
       flex-direction: column;
     }
     .feed-panel.open { transform: translateX(0); }
 
-    .feed-header {
-      padding: 24px 24px 16px;
+    .feed-head {
+      padding: 20px 20px 14px;
       border-bottom: 1px solid #111;
       display: flex;
       align-items: center;
       justify-content: space-between;
       flex-shrink: 0;
     }
-    .feed-title {
-      font-size: 11px;
-      text-transform: uppercase;
-      letter-spacing: 0.08em;
-      color: #555;
+    .feed-head-left {
+      display: flex; align-items: center; gap: 8px;
+      font-size: 12px; color: #444;
       font-family: 'SF Mono', ui-monospace, Menlo, monospace;
     }
-    .feed-dot {
-      display: inline-block;
-      width: 6px; height: 6px;
-      border-radius: 50%;
-      background: #333;
-      margin-right: 6px;
-      vertical-align: middle;
-      transition: background 0.3s;
+    .dot {
+      width: 6px; height: 6px; border-radius: 50%;
+      background: #333; transition: background 0.3s;
     }
-    .feed-dot.live { background: #0f0; }
-    .feed-close {
-      background: none; border: none; color: #555; font-size: 18px;
-      cursor: pointer; padding: 4px 8px; line-height: 1;
+    .dot.on { background: #22c55e; }
+    .feed-x {
+      background: none; border: none; color: #333; font-size: 20px;
+      cursor: pointer; padding: 2px 6px; line-height: 1;
     }
-    .feed-close:hover { color: #999; }
+    .feed-x:hover { color: #888; }
 
     .feed-list {
-      list-style: none;
-      flex: 1;
-      overflow-y: auto;
-      padding: 0 24px;
-      scrollbar-width: thin;
-      scrollbar-color: #222 transparent;
+      list-style: none; flex: 1; overflow-y: auto; padding: 0;
+      scrollbar-width: none;
     }
-    .feed-list::-webkit-scrollbar { width: 4px; }
-    .feed-list::-webkit-scrollbar-thumb { background: #222; border-radius: 2px; }
+    .feed-list::-webkit-scrollbar { display: none; }
 
-    .feed-item {
-      display: flex;
-      align-items: baseline;
-      gap: 12px;
-      padding: 10px 0;
-      border-bottom: 1px solid #0a0a0a;
+    .feed-row {
+      display: flex; align-items: center;
+      padding: 11px 20px;
+      border-bottom: 1px solid #080808;
       font-family: 'SF Mono', ui-monospace, Menlo, monospace;
       font-size: 13px;
-      color: #666;
       text-decoration: none;
-      transition: color 0.15s;
+      color: #666;
+      transition: background 0.15s;
+      opacity: 0;
+      animation: stream 0.35s ease forwards;
     }
-    .feed-item:first-child { animation: slideIn 0.3s ease; }
-    .feed-item:hover { color: #bbb; }
-    .feed-item .amt { color: #999; min-width: 76px; text-align: right; font-weight: 500; }
-    .feed-item .badge {
-      font-size: 10px; text-transform: uppercase; letter-spacing: 0.04em;
-      color: #444; background: #111; padding: 2px 6px; border-radius: 3px;
-      min-width: 64px; text-align: center;
+    .feed-row:hover { background: #060606; color: #aaa; }
+    .feed-row .f-amt { color: #ccc; min-width: 68px; text-align: right; font-weight: 500; }
+    .feed-row .f-type {
+      margin-left: 16px;
+      font-size: 11px; letter-spacing: 0.03em;
+      min-width: 60px;
     }
-    .feed-item .addr { color: #555; flex: 1; overflow: hidden; text-overflow: ellipsis; }
-    .feed-item .ago { color: #333; white-space: nowrap; }
-    @keyframes slideIn { from { opacity: 0; transform: translateY(-8px); } to { opacity: 1; transform: translateY(0); } }
+    .feed-row .f-type.funded  { color: #22c55e; }
+    .feed-row .f-type.bounty  { color: #a78bfa; }
+    .feed-row .f-type.sent    { color: #555; }
+    .feed-row .f-type.returned { color: #38bdf8; }
+    .feed-row .f-type.treasury { color: #555; }
+    .feed-row .f-ago { margin-left: auto; color: #333; font-size: 12px; }
+    @keyframes stream {
+      from { opacity: 0; transform: translateY(-6px); }
+      to   { opacity: 1; transform: translateY(0); }
+    }
 
-    .feed-footer {
-      padding: 12px 24px;
-      border-top: 1px solid #111;
-      text-align: center;
-      flex-shrink: 0;
+    .feed-foot {
+      padding: 10px 20px; border-top: 1px solid #111;
+      text-align: center; flex-shrink: 0;
     }
-    .feed-footer a {
-      font-size: 12px; color: #444; text-decoration: none;
+    .feed-foot a {
+      font-size: 11px; color: #333; text-decoration: none;
       font-family: 'SF Mono', ui-monospace, Menlo, monospace;
     }
-    .feed-footer a:hover { color: #888; }
+    .feed-foot a:hover { color: #666; }
 
-    /* ── Feed toggle tab (always visible on right edge) ── */
+    /* ── Tab (right edge) ── */
     .feed-tab {
       position: fixed;
       top: 50%; right: 0;
       transform: translateY(-50%);
-      background: #0a0a0a;
+      background: #050505;
       border: 1px solid #1a1a1a;
       border-right: none;
       border-radius: 6px 0 0 6px;
-      padding: 12px 8px;
+      padding: 10px 7px;
       cursor: pointer;
       z-index: 101;
       writing-mode: vertical-rl;
       font-family: 'SF Mono', ui-monospace, Menlo, monospace;
       font-size: 10px;
-      letter-spacing: 0.06em;
-      text-transform: uppercase;
-      color: #555;
-      transition: color 0.15s, background 0.15s, right 0.35s cubic-bezier(0.4, 0, 0.2, 1);
+      letter-spacing: 0.05em;
+      text-transform: lowercase;
+      color: #444;
+      display: flex; align-items: center; gap: 6px;
+      transition: color 0.15s, background 0.15s, right 0.3s cubic-bezier(0.4, 0, 0.2, 1);
     }
-    .feed-tab:hover { color: #999; background: #111; }
-    .feed-tab .tab-dot {
-      display: inline-block;
-      width: 5px; height: 5px;
-      border-radius: 50%;
-      background: #333;
-      margin-bottom: 6px;
-      transition: background 0.3s;
+    .feed-tab:hover { color: #888; background: #0a0a0a; }
+    .feed-tab .td {
+      width: 5px; height: 5px; border-radius: 50%;
+      background: #333; transition: background 0.3s;
     }
-    .feed-tab .tab-dot.live { background: #0f0; }
-    .feed-tab.shifted { right: min(50vw, 560px); }
+    .feed-tab .td.on { background: #22c55e; }
+    .feed-tab.shifted { right: min(50vw, 480px); }
 
     @media (max-width: 700px) {
       body { padding: 0 24px; }
       .line { font-size: 26px; }
       .nums { gap: 24px; flex-wrap: wrap; }
       .foot { bottom: 24px; left: 24px; }
-      .feed-panel { width: 85vw; max-width: none; }
-      .feed-tab.shifted { right: 85vw; }
+      .feed-panel { width: 88vw; max-width: none; }
+      .feed-tab.shifted { right: 88vw; }
     }
   </style>
 </head>
@@ -292,20 +281,18 @@
     </div>
   </main>
 
-  <!-- Feed toggle tab (right edge) -->
-  <div class="feed-tab" id="feed-tab" onclick="toggleFeed()">
-    <span class="tab-dot" id="tab-dot"></span> live
+  <div class="feed-tab" id="tab" onclick="toggleFeed()">
+    <span class="td" id="td"></span>live
   </div>
 
-  <!-- Feed drawer (slides in from right) -->
-  <div class="feed-panel" id="feed-panel">
-    <div class="feed-header">
-      <span class="feed-title"><span class="feed-dot" id="feed-dot"></span>live · sbc on radius</span>
-      <button class="feed-close" onclick="toggleFeed()" aria-label="Close feed">✕</button>
+  <div class="feed-panel" id="panel">
+    <div class="feed-head">
+      <div class="feed-head-left"><span class="dot" id="dot"></span>live</div>
+      <button class="feed-x" onclick="toggleFeed()">✕</button>
     </div>
-    <ul class="feed-list" id="feed-list"></ul>
-    <div class="feed-footer">
-      <a href="https://brale.network" target="_blank" rel="noopener">brale.network →</a>
+    <ul class="feed-list" id="fl"></ul>
+    <div class="feed-foot">
+      <a href="https://brale.network" target="_blank" rel="noopener">explorer →</a>
     </div>
   </div>
 
@@ -318,84 +305,81 @@
   </div>
 
   <script>
-    (function () {
-      var panel = document.getElementById('feed-panel');
-      var tab = document.getElementById('feed-tab');
-      var list = document.getElementById('feed-list');
-      var dot = document.getElementById('feed-dot');
-      var tabDot = document.getElementById('tab-dot');
-      var seenHashes = new Set();
-      var isOpen = false;
-      var POLL_INTERVAL = 15000;
+  (function () {
+    var panel = document.getElementById('panel');
+    var tab = document.getElementById('tab');
+    var fl = document.getElementById('fl');
+    var dot = document.getElementById('dot');
+    var td = document.getElementById('td');
+    var seen = new Set();
+    var open = false;
+    var loaded = false;
 
-      window.toggleFeed = function () {
-        isOpen = !isOpen;
-        panel.classList.toggle('open', isOpen);
-        tab.classList.toggle('shifted', isOpen);
-      };
+    window.toggleFeed = function () {
+      open = !open;
+      panel.classList.toggle('open', open);
+      tab.classList.toggle('shifted', open);
+    };
 
-      function shortAddr(a) {
-        if (!a || a.length < 12) return a || '?';
-        return a.slice(0, 6) + '\u2026' + a.slice(-4);
+    function ago(ts) {
+      var s = Math.floor((Date.now() - new Date(ts).getTime()) / 1000);
+      if (s < 5) return 'now';
+      if (s < 60) return s + 's';
+      if (s < 3600) return Math.floor(s / 60) + 'm';
+      if (s < 86400) return Math.floor(s / 3600) + 'h';
+      return Math.floor(s / 86400) + 'd';
+    }
+
+    function mkRow(tx, delay) {
+      var li = document.createElement('li');
+      var a = document.createElement('a');
+      a.className = 'feed-row';
+      a.href = tx.url;
+      a.target = '_blank';
+      a.rel = 'noopener';
+      if (delay) a.style.animationDelay = delay + 'ms';
+      var amt = parseFloat(tx.amount);
+      var label = tx.type || 'sent';
+      a.innerHTML =
+        '<span class="f-amt">$' + amt.toFixed(amt < 0.01 ? 4 : 2) + '</span>' +
+        '<span class="f-type ' + label + '">' + label + '</span>' +
+        '<span class="f-ago">' + ago(tx.time) + '</span>';
+      li.appendChild(a);
+      return li;
+    }
+
+    function stream(txs) {
+      dot.classList.add('on');
+      td.classList.add('on');
+
+      if (!loaded) {
+        loaded = true;
+        txs.forEach(function (tx, i) {
+          seen.add(tx.id);
+          fl.appendChild(mkRow(tx, i * 60));
+        });
+      } else {
+        var fresh = [];
+        txs.forEach(function (tx) {
+          if (!seen.has(tx.id)) { seen.add(tx.id); fresh.push(tx); }
+        });
+        for (var i = fresh.length - 1; i >= 0; i--) {
+          fl.insertBefore(mkRow(fresh[i], 0), fl.firstChild);
+        }
+        while (fl.children.length > 60) fl.removeChild(fl.lastChild);
       }
+    }
 
-      function timeAgo(ts) {
-        var s = Math.floor((Date.now() - new Date(ts).getTime()) / 1000);
-        if (s < 60) return s + 's';
-        if (s < 3600) return Math.floor(s / 60) + 'm';
-        if (s < 86400) return Math.floor(s / 3600) + 'h';
-        return Math.floor(s / 86400) + 'd';
-      }
+    function poll() {
+      fetch('/feed')
+        .then(function (r) { return r.json(); })
+        .then(function (d) { if (d.ok && d.transactions) stream(d.transactions); })
+        .catch(function () { dot.classList.remove('on'); td.classList.remove('on'); });
+    }
 
-      function renderTx(tx) {
-        var li = document.createElement('li');
-        var a = document.createElement('a');
-        a.className = 'feed-item';
-        a.href = tx.url;
-        a.target = '_blank';
-        a.rel = 'noopener';
-        var amt = parseFloat(tx.amount);
-        a.innerHTML =
-          '<span class="amt">$' + amt.toFixed(amt < 0.01 ? 4 : 2) + '</span>' +
-          '<span class="badge">transfer</span>' +
-          '<span class="addr">' + shortAddr(tx.peer) + '</span>' +
-          '<span class="ago">' + timeAgo(tx.time) + '</span>';
-        li.appendChild(a);
-        return li;
-      }
-
-      function fetchFeed() {
-        fetch('/feed')
-          .then(function (r) { return r.json(); })
-          .then(function (data) {
-            if (!data.ok || !data.transactions) return;
-            dot.classList.add('live');
-            tabDot.classList.add('live');
-            var newTxs = [];
-            data.transactions.forEach(function (tx) {
-              if (!seenHashes.has(tx.hash)) {
-                seenHashes.add(tx.hash);
-                newTxs.push(tx);
-              }
-            });
-            if (list.children.length === 0) {
-              data.transactions.forEach(function (tx) { list.appendChild(renderTx(tx)); });
-            } else if (newTxs.length > 0) {
-              for (var i = newTxs.length - 1; i >= 0; i--) {
-                list.insertBefore(renderTx(newTxs[i]), list.firstChild);
-              }
-              while (list.children.length > 50) list.removeChild(list.lastChild);
-            }
-          })
-          .catch(function () {
-            dot.classList.remove('live');
-            tabDot.classList.remove('live');
-          });
-      }
-
-      fetchFeed();
-      setInterval(fetchFeed, POLL_INTERVAL);
-    })();
+    poll();
+    setInterval(poll, 12000);
+  })();
   </script>
 
   <!-- WebMCP: expose site actions to in-browser AI agents (declarative + imperative) -->
