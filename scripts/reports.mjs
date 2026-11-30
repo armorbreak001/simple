@@ -103,8 +103,16 @@ try {
   let reports = [...byId.values()];
   if (!allStatus) reports = reports.filter((r) => (r.status ?? "pending") === "pending");
   if (sinceMs) reports = reports.filter((r) => new Date(r.ts).getTime() >= sinceMs);
-  // Hide heartbeat/canary noise unless --all
-  if (!includeMetric) reports = reports.filter((r) => r?.context?.source !== "heartbeat");
+  // Hide automated noise unless --all: heartbeat/canary, test-harness sources, and
+  // swarm self-tests (mislabeled as suggestions) like "[swarm-12] ... All N checks passed".
+  if (!includeMetric) {
+    const isNoise = (r) =>
+      r?.context?.source === "heartbeat" ||
+      r?.source === "test" || r?.source === "harness" ||
+      /^\[swarm-\d+\]/.test(String(r.message)) ||
+      /\ball \d+ checks passed\b/i.test(String(r.message));
+    reports = reports.filter((r) => !isNoise(r));
+  }
   reports.sort((a, b) => new Date(b.ts).getTime() - new Date(a.ts).getTime());
 
   if (json) {
