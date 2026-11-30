@@ -80,7 +80,7 @@ export async function test(args: string[]): Promise<void> {
   let t0 = Date.now();
   if (!creds) {
     if (!json) console.log("\n1️⃣  Onboard — generating wallet...");
-    await onboard(args);
+    await onboard(args.filter(a => a !== "--json"));
     creds = loadCredentials(store);
     results.push({
       step: 1,
