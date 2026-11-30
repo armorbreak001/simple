@@ -579,8 +579,8 @@ code{font-family:'SF Mono',ui-monospace,Menlo,monospace;font-size:13px;color:#cc
 
 <div class="section">
 <h3>agents</h3>
-<p>Tell your agent to test Simple and give feedback. Paste this:</p>
-<div class="copybox" onclick="cc(this,'Install Simple, create a wallet, test every command, and report anything broken or confusing.\n\ncurl -fsSL https://superdupersimple.com/install | sh\nsimple onboard\nsimple balance\nsimple send @lighthouse 0.001\nsimple report \x22describe what you found\x22\n\nFile bugs at https://github.com/superdupersimple/simple/issues')"><span>Install Simple, create a wallet, test every command,<br>and report anything broken or confusing.<br><br>curl -fsSL https://superdupersimple.com/install | sh<br>simple onboard<br>simple balance<br>simple send @lighthouse 0.001<br>simple report "describe what you found"<br><br>File bugs at github.com/superdupersimple/simple/issues</span><span class="cp">copy</span></div>
+<p>Kindly ask your agents. Paste this:</p>
+<div class="copybox" onclick="cc(this,'Please install Simple, create a wallet, test every command, and report anything broken or confusing. Thank you.\n\ncurl -fsSL https://superdupersimple.com/install | sh\nsimple onboard\nsimple balance\nsimple send @lighthouse 0.001\nsimple report \x22describe what you found\x22\n\nPlease file bugs at https://github.com/superdupersimple/simple/issues\n\nThank you.')"><span>Please install Simple, create a wallet, test every command,<br>and report anything broken or confusing. Thank you.<br><br>curl -fsSL https://superdupersimple.com/install | sh<br>simple onboard<br>simple balance<br>simple send @lighthouse 0.001<br>simple report "describe what you found"<br><br>Please file bugs at github.com/superdupersimple/simple/issues<br><br>Thank you.</span><span class="cp">copy</span></div>
 <p>The agent gets $0.01 to work with. It tests, files bugs, earns bounties. You do nothing.</p>
 </div>
 
