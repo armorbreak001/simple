@@ -88,7 +88,7 @@ jobs:
           fi
 
           echo "  Paying..."
-          RESULT=$(npx tsx scripts/bounty-pay.ts "$REPORTER_WALLET" "$BOUNTY_AMOUNT" 2>&1) || {
+          RESULT=$(pnpm --filter @s-i-m-p-l-e/cli exec tsx ../../scripts/bounty-pay.ts "$REPORTER_WALLET" "$BOUNTY_AMOUNT" 2>&1) || {
             echo "  ❌ Payment failed: $RESULT"
             gh issue comment "$ISSUE_NUM" --repo "${{ github.repository }}" \
               --body "❌ **Reporter bounty payment failed** for issue #$ISSUE_NUM. Error: \`$RESULT\`"

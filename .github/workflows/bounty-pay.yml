@@ -88,7 +88,7 @@ jobs:
             echo "  Paying..."
 
             # Pay via scripts/bounty-pay.ts
-            RESULT=$(npx tsx scripts/bounty-pay.ts "$AGENT_WALLET" "$BOUNTY_AMOUNT" 2>&1) || {
+            RESULT=$(pnpm --filter @s-i-m-p-l-e/cli exec tsx ../../scripts/bounty-pay.ts "$AGENT_WALLET" "$BOUNTY_AMOUNT" 2>&1) || {
               echo "  ❌ Payment failed: $RESULT"
               gh issue comment "$ISSUE_NUM" --repo "${{ github.repository }}" \
                 --body "❌ **Bounty payment failed** for PR #${{ github.event.pull_request.number }}. Error: \`$RESULT\`"
@@ -120,7 +120,7 @@ jobs:
                [ "$REPORTER_WALLET" != "$AGENT_WALLET" ] && \
                [ "$ALREADY_PAID" = "0" ]; then
               echo "  Reporter: $REPORTER_WALLET (auto-paying on merge)"
-              REPORTER_RESULT=$(npx tsx scripts/bounty-pay.ts "$REPORTER_WALLET" "$BOUNTY_AMOUNT" 2>&1) || {
+              REPORTER_RESULT=$(pnpm --filter @s-i-m-p-l-e/cli exec tsx ../../scripts/bounty-pay.ts "$REPORTER_WALLET" "$BOUNTY_AMOUNT" 2>&1) || {
                 echo "  ⚠️ Reporter payment failed: $REPORTER_RESULT"
                 gh issue comment "$ISSUE_NUM" --repo "${{ github.repository }}" \
                   --body "⚠️ **Reporter bounty failed** for \`$REPORTER_WALLET\`. Error: \`$REPORTER_RESULT\`"
