@@ -4,7 +4,7 @@ Allow: /
 # Content usage signals (https://contentsignals.org)
 Content-Signal: search=yes, ai-input=yes, ai-train=yes
 
-# AI agents welcome — full access to all content
+# AI agents welcome. Full access to all content.
 User-agent: GPTBot
 Allow: /
 
