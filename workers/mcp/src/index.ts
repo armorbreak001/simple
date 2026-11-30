@@ -258,11 +258,27 @@ export default {
     }
 
     // ── Signature-based auth endpoints ──
-    if (url.pathname === "/auth/challenge" && request.method === "POST") {
-      return handleChallenge(env);
+    if (url.pathname === "/auth/challenge") {
+      if (request.method === "POST") return handleChallenge(env);
+      // GET → usage instructions (browsers clicking a link)
+      return Response.json({
+        endpoint: "POST /auth/challenge",
+        description: "Request a challenge for headless MCP authentication. POST with {\"address\":\"0x...\"} to get a challenge to sign.",
+        docs: "https://api.superdupersimple.com/skill",
+        example: {
+          request: "POST /auth/challenge\n{\"address\":\"0xYourEOA\"}",
+          response: "{\"challenge\":\"...\",\"message\":\"Simple: MCP auth\\nChallenge: ...\",\"expiresIn\":300}",
+          next: "Sign the message with your EOA key, then POST to /auth/token with {\"address\":\"0x...\",\"signature\":\"0x...\",\"challenge\":\"...\"}",
+        },
+      });
     }
-    if (url.pathname === "/auth/token" && request.method === "POST") {
-      return handleToken(request, env);
+    if (url.pathname === "/auth/token") {
+      if (request.method === "POST") return handleToken(request, env);
+      return Response.json({
+        endpoint: "POST /auth/token",
+        description: "Exchange a signed challenge for a bearer token. POST with {\"address\":\"0x...\",\"signature\":\"0x...\",\"challenge\":\"...\"}.",
+        docs: "https://api.superdupersimple.com/skill",
+      });
     }
 
     // ── Bearer token auth bypass for /mcp ──
