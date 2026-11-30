@@ -95,7 +95,7 @@ try {
     process.exit(0);
   }
 
-  const types = includeMetric ? ["suggestion", "error", "metric"] : ["suggestion", "error"];
+  const types = includeMetric ? ["suggestion", "error", "metric", "dx"] : ["suggestion", "error", "dx"];
   const lists = await Promise.all(types.map(fetchType));
   const byId = new Map();
   for (const list of lists) for (const r of list) byId.set(r.id, r);

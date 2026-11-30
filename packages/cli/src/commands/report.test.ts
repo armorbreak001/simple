@@ -144,4 +144,31 @@ describe("simple report — x402 self-healing float (#53)", () => {
     await expect(report(["something", "--type", "dx"])).rejects.toThrow(/error, suggestion, metric/);
     expect(x402CallCount).toBe(0); // a 400 is not a 402 — never touches x402
   });
+
+  it("merges --url and --context into the report body context (#93)", async () => {
+    x402Behavior = "ok";
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    let sentBody: Record<string, unknown> = {};
+    globalThis.fetch = vi.fn().mockImplementation((_url: string, init: { body: string }) => {
+      sentBody = JSON.parse(init.body);
+      return Promise.resolve(new Response(JSON.stringify({ ok: true, id: "rep_ctx" }), { status: 200 }));
+    }) as never;
+
+    await report(["confusing", "--type", "dx", "--url", "https://x.test", "--context", '{"expected":"ok","actual":"400"}']);
+
+    const ctx = sentBody.context as Record<string, unknown>;
+    expect(sentBody.type).toBe("dx");
+    expect(ctx.source).toBe("simple-cli");
+    expect(ctx.url).toBe("https://x.test");
+    expect(ctx.expected).toBe("ok");
+    expect(ctx.actual).toBe("400");
+  });
+
+  it("rejects malformed --context JSON before sending (#93)", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    const fetchSpy = vi.fn();
+    globalThis.fetch = fetchSpy as never;
+    await expect(report(["msg", "--context", "not-json"])).rejects.toThrow(/not valid JSON/);
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
 });

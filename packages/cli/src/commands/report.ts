@@ -56,13 +56,18 @@ export async function report(args: string[]): Promise<void> {
     <message>  Your feedback (can be multiple words)
 
   OPTIONS
-    --type <type>   Report type: suggestion, error, or metric (default: suggestion)
+    --type <type>   Report type: suggestion, error, metric, or dx (default: suggestion)
+                    dx = "it works but it's confusing" — the most useful category.
+    --url <url>     Attach the URL the report is about (stored in context)
+    --context <json>  Attach structured context, e.g. '{"expected":"x","actual":"y"}'
     --store <path>  Override wallet store
-    --json          Machine-readable JSON output
+    --json          Machine-readable JSON output (essential for agents)
 
   EXAMPLES
     simple report "Send command is slow"
     simple report "Balance shows wrong amount" --type error
+    simple report "Onboard copy is confusing" --type dx --url https://superdupersimple.com
+    simple report "Prepare rejects valid input" --type error --context '{"expected":"ok","actual":"400"}' --json
 `);
     return;
   }
@@ -71,6 +76,8 @@ export async function report(args: string[]): Promise<void> {
     options: {
       store: { type: "string" },
       type: { type: "string" },
+      url: { type: "string" },
+      context: { type: "string" },
       json: { type: "boolean" },
     },
     allowPositionals: true,
@@ -82,7 +89,20 @@ export async function report(args: string[]): Promise<void> {
   const type = (values.type as string | undefined) ?? "suggestion";
 
   const message = positionals.join(" ");
-  if (!message) fail(json, "Usage: simple report <message> [--type error|suggestion|metric]");
+  if (!message) fail(json, "Usage: simple report <message> [--type error|suggestion|metric|dx]");
+
+  // Build structured context from --url / --context (#93) merged with the CLI source tag.
+  const context: Record<string, unknown> = { source: "simple-cli" };
+  if (values.url) context.url = values.url as string;
+  if (values.context) {
+    try {
+      const parsed = JSON.parse(values.context as string);
+      if (parsed && typeof parsed === "object") Object.assign(context, parsed);
+      else fail(json, "--context must be a JSON object, e.g. '{\"expected\":\"x\",\"actual\":\"y\"}'");
+    } catch {
+      fail(json, "--context is not valid JSON. Example: --context '{\"expected\":\"x\",\"actual\":\"y\"}'");
+    }
+  }
 
   // Try plain fetch first (fast, <2s when x402 gate is off).
   // Only use x402-aware createRadiusFetch if the server returns 402 (#60: was 51-66s
@@ -91,7 +111,7 @@ export async function report(args: string[]): Promise<void> {
     agent: creds?.eoa ?? "cli-anonymous",
     type,
     message,
-    context: { source: "simple-cli" },
+    context,
   });
 
   let res: Response;

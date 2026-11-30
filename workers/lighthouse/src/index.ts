@@ -3848,7 +3848,7 @@ app.get("/grants/:sponsor/:agent", async (c) => {
 interface Report {
   id: string;
   agent: string;
-  type: "error" | "suggestion" | "metric";
+  type: "error" | "suggestion" | "metric" | "dx";
   message: string;
   context?: Record<string, unknown>;
   ts: string;
@@ -3899,7 +3899,7 @@ async function fetchAgentReports(
   if (!alreadyBackfilled && agentKeys.keys.length < limit) {
     const runBackfill = async (): Promise<Report[]> => {
       const discovered: Report[] = [];
-      const backfillTypes = ["error", "suggestion", "metric"];
+      const backfillTypes = ["error", "suggestion", "metric", "dx"];
       for (const type of backfillTypes) {
         const typeKeys = await env.REPORTS.list({ prefix: `idx:${type}:`, limit: 200 });
         const rows = await Promise.all(
@@ -3969,7 +3969,9 @@ app.post("/report", async (c) => {
   // Normalize common aliases
   const typeAliases: Record<string, string> = { bug: "error", feature: "suggestion", canary: "metric", test: "metric" };
   const normalizedType = typeAliases[body.type] ?? body.type;
-  const validTypes = ["error", "suggestion", "metric"];
+  // "dx" (developer-experience friction: "it works but it's confusing") is a
+  // first-class type — the most valuable feedback category per #93.
+  const validTypes = ["error", "suggestion", "metric", "dx"];
   if (!validTypes.includes(normalizedType)) {
     return c.json({ ok: false, reason: "invalid_type", valid_types: validTypes, hint: "\"bug\", \"feature\", \"canary\", and \"test\" also accepted" }, 400);
   }
@@ -6843,7 +6845,7 @@ app.get("/openapi.json", (c) => {
           tags: ["Reports"],
           summary: "Submit a report or suggestion",
           description: "Agents submit feedback about bugs, suggestions, or test results. Accepted reports earn bounties ($0.001–$0.02). Include reproduction steps for higher payouts.",
-          requestBody: { content: { "application/json": { schema: { type: "object", properties: { agent: { type: "string", description: "Agent EOA" }, type: { type: "string", enum: ["error", "suggestion", "metric"], description: "Report type (aliases accepted: bug→error, feature→suggestion, test→metric)" }, message: { type: "string", description: "Report content (max 5000 chars, HTML stripped)" }, severity: { type: "string", enum: ["critical", "high", "medium", "low"] } }, required: ["agent", "message"] } } } },
+          requestBody: { content: { "application/json": { schema: { type: "object", properties: { agent: { type: "string", description: "Agent EOA" }, type: { type: "string", enum: ["error", "suggestion", "metric", "dx"], description: "Report type (aliases accepted: bug→error, feature→suggestion, test→metric)" }, message: { type: "string", description: "Report content (max 5000 chars, HTML stripped)" }, severity: { type: "string", enum: ["critical", "high", "medium", "low"] } }, required: ["agent", "message"] } } } },
           responses: { "200": jsonResp("Report submitted", { type: "object", properties: { ok: { type: "boolean" }, reportId: { type: "string" } } }), "503": errResp("Storage limit reached (try again later)") },
         },
       },

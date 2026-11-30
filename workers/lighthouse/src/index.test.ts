@@ -860,6 +860,36 @@ describe("Lighthouse /report", () => {
     expect(body.reports[0].message).toBe("add batch sends");
   });
 
+  it("#93: accepts type=dx as a first-class report type", async () => {
+    const env = { ...makeEnv(), MCP_INTERNAL_SECRET: "test-secret-48" };
+    const agent = "0x1234567890abcdef1234567890abcdef12345678";
+    const postRes = await app.fetch(new Request("http://localhost/report", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ agent, type: "dx", message: "onboard copy is confusing" }),
+    }), env as never);
+    expect(postRes.status).toBe(200);
+
+    // It round-trips with its dx type intact.
+    const getRes = await app.fetch(new Request(`http://localhost/reports/mine/${agent}`, {
+      headers: { "X-Internal-MCP": "1", "X-MCP-Secret": "test-secret-48" },
+    }), env as never);
+    const body = await getRes.json() as { reports: { type: string; message: string }[] };
+    expect(body.reports.some(r => r.type === "dx" && r.message === "onboard copy is confusing")).toBe(true);
+  });
+
+  it("#93: still rejects a genuinely unknown type with a structured error", async () => {
+    const res = await app.fetch(new Request("http://localhost/report", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ agent: "0xABCDEF1234567890abcdef1234567890ABCDEF12", type: "nonsense", message: "x" }),
+    }), makeEnv() as never);
+    expect(res.status).toBe(400);
+    const body = await res.json() as { reason: string; valid_types: string[] };
+    expect(body.reason).toBe("invalid_type");
+    expect(body.valid_types).toContain("dx");
+  });
+
   it("#92: backfills a legacy report (no agent-idx) once and writes a sentinel", async () => {
     const env = { ...makeEnv(), MCP_INTERNAL_SECRET: "test-secret-48" };
     const agent = "0x1234567890abcdef1234567890abcdef12345678";
