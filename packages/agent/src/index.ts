@@ -6,11 +6,15 @@
  *
  * @example
  * ```ts
- * import { generateWallet, sendSbc, createSignedFetch } from "@s-i-m-p-l-e/agent";
+ * import { generateWallet, sendSbc, report } from "@s-i-m-p-l-e/agent";
  *
  * const wallet = await generateWallet();
  * const result = await sendSbc(wallet, "0x...", 10_000n);
  * console.log(result.txHash);
+ *
+ * // File feedback in-process (x402 handled automatically):
+ * const r = await report(wallet, "Onboard copy is confusing", { type: "dx" });
+ * if (r.ok) console.log("filed", r.id);
  * ```
  */
 
@@ -28,6 +32,10 @@ export { waitForReceipt } from "./receipts.js";
 
 // EOA sweep
 export { sweepEoaToSa } from "./sweep.js";
+
+// Feedback reports (x402-aware)
+export { report } from "./report.js";
+export type { ReportType, ReportOptions, ReportResult } from "./report.js";
 
 // Constants
 export {
