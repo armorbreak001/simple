@@ -97,7 +97,19 @@ export async function onboard(args: string[], opts: { exit?: boolean } = {}): Pr
       if (!json) {
         // body.funded is already a formatted dollar string like "$0.50"
         const amt = body.funded ?? "";
-        console.log(`✅ Registered and funded${amt ? ` (${amt})` : ""}`);
+        // Detect silent faucet rate limit: API may return ok=true with $0
+        // funding when rate-limited, causing misleading "funded" message (#104)
+        const fundedNum = parseFloat(amt.replace(/[^0-9.]/g, ""));
+        if (amt && fundedNum > 0) {
+          console.log(`✅ Registered and funded (${amt})`);
+        } else if (body.reason) {
+          // API returned ok but with a reason hint (likely rate limited)
+          fundError = `rate limited: ${body.reason}`;
+          funded = undefined;
+          console.log(`⚠️  Registered but not funded — ${body.reason}`);
+        } else {
+          console.log(`✅  Registered (funding pending or empty)`);
+        }
       }
     } else if (body.reason === "already_funded") {
       funded = "already_funded";
