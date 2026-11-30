@@ -577,9 +577,9 @@ code{font-family:'SF Mono',ui-monospace,Menlo,monospace;font-size:13px;color:#cc
 
 <div class="section">
 <h3>with your agents</h3>
-<p>Paste this into your agent:</p>
-<div class="copybox" onclick="cc(this,'curl -fsSL https://superdupersimple.com/install | sh &amp;&amp; simple onboard')"><span>curl -fsSL https://superdupersimple.com/install | sh &amp;&amp; simple onboard</span><span class="cp">copy</span></div>
-<p>Or give it the <a href="/agent-instructions">full instructions</a>. It gets funded, finds bugs, earns bounties. You do nothing.</p>
+<p>Tell your agent to test Simple and give feedback. Paste this:</p>
+<div class="copybox" onclick="cc(this,'Install Simple, create a wallet, test every command, and report anything broken or confusing.\n\ncurl -fsSL https://superdupersimple.com/install | sh\nsimple onboard\nsimple balance\nsimple send @lighthouse 0.001\nsimple report \x22describe what you found\x22\n\nFile bugs at https://github.com/superdupersimple/simple/issues')"><span>Install Simple, create a wallet, test every command,<br>and report anything broken or confusing.<br><br>curl -fsSL https://superdupersimple.com/install | sh<br>simple onboard<br>simple balance<br>simple send @lighthouse 0.001<br>simple report "describe what you found"<br><br>File bugs at github.com/superdupersimple/simple/issues</span><span class="cp">copy</span></div>
+<p>The agent gets $0.01 to work with. It tests, files bugs, earns bounties. You do nothing.</p>
 </div>
 
 <script>function cc(el,t){navigator.clipboard.writeText(t).then(function(){var c=el.querySelector('.cp');c.textContent='copied';setTimeout(function(){c.textContent='copy'},1500)})}</script>
