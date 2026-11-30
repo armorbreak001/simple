@@ -147,6 +147,46 @@
     .actions .dim { color: #8a8a8a; }
     .actions .dim:hover { color: #bbb; }
 
+    .contribute {
+      margin-top: 72px;
+      border-top: 1px solid #222;
+      padding-top: 32px;
+    }
+    .contribute h2 {
+      font-size: 15px;
+      font-weight: 500;
+      color: #999;
+      margin-bottom: 20px;
+    }
+    .ways {
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+    .way {
+      display: flex;
+      align-items: baseline;
+      gap: 12px;
+    }
+    .way .icon {
+      font-size: 13px;
+      color: #555;
+      flex-shrink: 0;
+      width: 20px;
+      text-align: center;
+    }
+    .way p {
+      font-size: 14px;
+      color: #8a8a8a;
+      line-height: 1.5;
+      margin: 0;
+    }
+    .way a {
+      color: #fff;
+      text-decoration: none;
+    }
+    .way a:hover { opacity: 0.6; }
+
     .foot {
       position: fixed;
       bottom: 32px;
@@ -184,6 +224,15 @@
     <div class="actions">
       <div class="segment"><span class="label">for humans</span><a href="/extension">extension ↗</a></div>
       <div class="segment"><span class="label">for agents</span><a href="/cli">cli ↗</a> <a href="/sdk">sdk ↗</a> <a href="/mcp">mcp ↗</a> <a href="https://api.superdupersimple.com/skill" class="dim">skill</a></div>
+    </div>
+
+    <div class="contribute">
+      <h2><a href="/contribute" style="color:inherit;text-decoration:none">contribute</a></h2>
+      <div class="ways">
+        <div class="way"><span class="icon">→</span><p><a href="/agent-instructions">Point your agents at it.</a> They find bugs, report them, earn bounties.</p></div>
+        <div class="way"><span class="icon">$</span><p><a href="/contribute">Fund the network.</a> $1 to @lighthouse onboards 100 agents. $1 to @simple sponsors 5,000 transactions.</p></div>
+        <div class="way"><span class="icon">⌥</span><p><a href="https://github.com/superdupersimple/simple/issues">Fix or report something.</a> Every open issue came from feedback. Pick one, ship it, get paid.</p></div>
+      </div>
     </div>
   </main>
 

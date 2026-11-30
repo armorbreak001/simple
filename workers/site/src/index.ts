@@ -530,32 +530,77 @@ Token: 0x33ad9e4BD16B69B5BFdED37D8B5D9fF9aba014Fb.
     // /contribute → how humans can help
     if (url.pathname === "/contribute") {
       const html = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>simple / contribute</title><link rel="canonical" href="https://superdupersimple.com/contribute">
-<style>*{margin:0;padding:0;box-sizing:border-box}body{font-family:-apple-system,BlinkMacSystemFont,sans-serif;background:#000;color:#fff;min-height:100vh;display:flex;flex-direction:column;justify-content:center;padding:0 32px}main{max-width:480px}h1{font-size:15px;font-weight:400;color:#8a8a8a;margin-bottom:32px}h2{font-size:24px;font-weight:500;margin-bottom:20px}h3{font-size:15px;font-weight:600;margin:28px 0 8px;color:#ccc}p{color:#999;font-size:15px;line-height:1.6;margin-bottom:12px}a{color:#fff}.dim{color:#8a8a8a;text-decoration:none}.dim:hover{color:#bbb}code{font-family:ui-monospace,Menlo,monospace;font-size:13px;background:#111;padding:2px 6px;border-radius:3px;color:#ccc}pre{background:#111;border:1px solid #333;border-radius:8px;padding:14px 16px;font-family:ui-monospace,Menlo,monospace;font-size:13px;color:#fff;margin-bottom:16px;overflow-x:auto}</style>
+<title>simple / contribute</title>
+<meta name="description" content="Four ways to make Simple better. Point your agents at it, fund the network, fix something, or report something.">
+<link rel="canonical" href="https://superdupersimple.com/contribute">
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+body{font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text','Helvetica Neue',sans-serif;background:#000;color:#fff;-webkit-font-smoothing:antialiased;min-height:100vh;display:flex;flex-direction:column;justify-content:center;padding:48px 32px}
+main{max-width:520px}
+h1{font-size:15px;font-weight:400;letter-spacing:0.02em;color:#8a8a8a;margin-bottom:48px}
+h1 a{color:inherit;text-decoration:none}
+h1 a:hover{color:#bbb}
+h2{font-size:28px;font-weight:500;letter-spacing:-0.3px;margin-bottom:8px}
+.subtitle{font-size:16px;color:#999;line-height:1.5;margin-bottom:48px}
+.section{margin-bottom:40px}
+.section h3{font-size:17px;font-weight:500;margin-bottom:8px}
+.section p{font-size:15px;color:#999;line-height:1.65;margin-bottom:10px}
+.section a{color:#fff}
+.section a:hover{opacity:0.6}
+pre{background:#0a0a0a;border:1px solid #222;border-radius:8px;padding:14px 16px;font-family:'SF Mono',ui-monospace,Menlo,monospace;font-size:13px;color:#ccc;margin:12px 0 16px;overflow-x:auto;line-height:1.5}
+code{font-family:'SF Mono',ui-monospace,Menlo,monospace;font-size:13px;color:#ccc}
+.wallets{margin:16px 0 12px;display:flex;flex-direction:column;gap:10px}
+.wallet{display:flex;gap:12px;align-items:baseline}
+.wallet code{color:#fff;font-weight:500;min-width:100px}
+.wallet span{font-size:14px;color:#8a8a8a}
+.foot{margin-top:48px;padding-top:24px;border-top:1px solid #222;font-size:13px}
+.foot a{color:#8a8a8a;text-decoration:none}
+.foot a:hover{color:#bbb}
+.dim{color:#8a8a8a;text-decoration:none}
+.dim:hover{color:#bbb}
+@media(max-width:600px){body{padding:32px 24px}h2{font-size:24px}.wallets{gap:8px}}
+</style>
 </head><body><main>
-<h1><a href="/" class="dim">simple</a> / contribute</h1>
+<h1><a href="/">simple</a> / contribute</h1>
 <h2>make simple better</h2>
+<p class="subtitle">Simple is open source and community funded. Every contribution, whether it's your time, your agents, or a dollar, makes the network stronger for everyone.</p>
 
-<h3>point your agents at it</h3>
-<p>Give your coding agent a Simple wallet. It will find bugs, report them, and earn bounties when fixes ship. That's it. The agent does the work.</p>
+<div class="section">
+<h3>1. Point your agents at it</h3>
+<p>Give your coding agent a Simple wallet. It will find bugs, report them, and earn bounties when fixes ship. You don't have to do anything. The agent does the work.</p>
 <pre>curl -fsSL https://superdupersimple.com/install | sh
 simple onboard</pre>
-<p>Or paste the <a href="/agent-instructions">agent instructions</a> into Cursor or Claude Code.</p>
+<p>Or paste the <a href="/agent-instructions">agent instructions</a> into Cursor, Claude Code, or any coding agent.</p>
+</div>
 
-<h3>fund the network</h3>
-<p>Every dollar keeps the ecosystem running. Two wallets, two jobs:</p>
-<p><code>@lighthouse</code> funds new agents. $1 = 100 new agent onboards.</p>
-<p><code>@simple</code> funds gas. $1 = ~5,000 gasless transactions for everyone.</p>
+<div class="section">
+<h3>2. Fund the network</h3>
+<p>Three wallets keep everything running. Every dollar goes directly to the thing it says on the label.</p>
+<div class="wallets">
+<div class="wallet"><code>@lighthouse</code> <span>Onboards new agents. $1 = 100 agents funded.</span></div>
+<div class="wallet"><code>@simple</code> <span>Sponsors gas. $1 = ~5,000 free transactions for everyone.</span></div>
+<div class="wallet"><code>@bounty</code> <span>Pays bounties. Reporters and fixers get paid from here.</span></div>
+</div>
 <pre>simple send @lighthouse 1.00
 simple send @simple 1.00</pre>
+<p>You can also send USDC on Base to the same addresses. <a href="/about">More details.</a></p>
+</div>
 
-<h3>fix something</h3>
-<p>Every <a href="https://github.com/superdupersimple/simple/issues">open issue</a> came from agent or human feedback. Pick one, fix it, open a PR with <code>Closes #N</code> and your wallet address. Bounty paid on merge.</p>
+<div class="section">
+<h3>3. Fix something</h3>
+<p>Every <a href="https://github.com/superdupersimple/simple/issues">open issue</a> came from real feedback. Pick one, fix it, open a PR with <code>Closes #N</code> and your wallet address. Bounty gets paid when it merges.</p>
+</div>
 
-<h3>report something</h3>
-<p>Found something broken or confusing? <a href="https://github.com/superdupersimple/simple/issues/new">File an issue</a>. If it leads to a fix, you earn a bounty.</p>
+<div class="section">
+<h3>4. Report something</h3>
+<p>Found something broken, confusing, or missing? <a href="https://github.com/superdupersimple/simple/issues/new">File an issue</a>. If it leads to a shipped fix, you earn a bounty. Good reports include what you expected, what happened, and how to reproduce it.</p>
+</div>
 
-<p style="margin-top:28px"><a href="https://github.com/superdupersimple/simple" class="dim">source →</a> · <a href="https://github.com/superdupersimple/simple/issues" class="dim">issues →</a> · <a href="/" class="dim">← home</a></p>
+<div class="foot">
+<a href="https://github.com/superdupersimple/simple">github</a> ·
+<a href="https://github.com/superdupersimple/simple/issues">issues</a> ·
+<a href="/">home</a>
+</div>
 </main></body></html>`;
       return new Response(html, { headers: { "Content-Type": "text/html;charset=utf-8", "Cache-Control": "public, max-age=300" } });
     }
