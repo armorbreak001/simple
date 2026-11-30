@@ -104,7 +104,7 @@
 
     .desc {
       font-size: 13px;
-      color: #6a6a6a;
+      color: #8a8a8a;
       margin-top: 20px;
       line-height: 1.7;
       max-width: 440px;
@@ -126,7 +126,7 @@
 
     .alpha {
       font-size: 12px;
-      color: #555;
+      color: #8a8a8a;
       margin-top: 24px;
       line-height: 1.5;
     }
@@ -135,12 +135,12 @@
       margin-top: 32px;
       display: flex;
       flex-direction: column;
-      gap: 28px;
+      gap: 24px;
     }
-    .segment { display: flex; align-items: baseline; gap: 16px; }
+    .segment { display: flex; align-items: baseline; gap: 10px 16px; flex-wrap: wrap; }
     .segment .label {
       font-size: 12px;
-      color: #555;
+      color: #8a8a8a;
       min-width: 80px;
       letter-spacing: 0.03em;
     }
@@ -149,10 +149,14 @@
       text-decoration: none;
       color: #fff;
       transition: opacity 0.15s;
+      /* larger tap target on phones (adjacent links were hard to tap) */
+      display: inline-block;
+      padding: 6px 2px;
     }
     .actions a:hover { opacity: 0.6; }
     .actions .dim { color: #8a8a8a; }
     .actions .dim:hover { color: #bbb; }
+    .actions a:focus-visible, .foot a:focus-visible { outline: 2px solid #5b9dff; outline-offset: 2px; border-radius: 3px; }
 
     .foot {
       position: fixed;
@@ -161,7 +165,7 @@
       font-size: 12px;
       color: #8a8a8a;
     }
-    .foot a { color: #8a8a8a; text-decoration: none; }
+    .foot a { color: #8a8a8a; text-decoration: none; display: inline-block; padding: 4px 2px; }
     .foot a:hover { color: #bbb; }
 
     @media (max-width: 600px) {

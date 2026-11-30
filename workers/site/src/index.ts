@@ -445,7 +445,7 @@ EIP-191 signed requests (bring your own key), and OAuth 2.1 for the MCP server.
     // /extension → download page with link to latest release
     if (url.pathname === "/extension") {
       return new Response(
-        `<!DOCTYPE html><html><head><meta charset="utf-8"><title>simple / extension</title>${FAVICON}<style>*{margin:0;padding:0;box-sizing:border-box}body{font-family:-apple-system,BlinkMacSystemFont,sans-serif;background:#000;color:#fff;min-height:100vh;display:flex;flex-direction:column;justify-content:center;padding:0 32px}main{max-width:520px}h1{font-size:15px;font-weight:400;color:#8a8a8a;margin-bottom:32px}h2{font-size:24px;font-weight:500;margin-bottom:12px}p{color:#999;font-size:15px;line-height:1.6;margin-bottom:24px}a{color:#fff}.dim{color:#8a8a8a;text-decoration:none}.dim:hover{color:#bbb}.dl{display:inline-block;background:#fff;color:#000;padding:12px 24px;border-radius:8px;text-decoration:none;font-weight:500;font-size:15px;margin-bottom:24px}.dl:hover{background:#ddd}ol{color:#999;font-size:14px;line-height:2;padding-left:20px;margin-bottom:24px}</style></head><body><main><h1><a href="/" class="dim">simple</a> / extension</h1><h2>chrome extension v0.9.2</h2><p>a dollar wallet in your browser. send, receive, and manage money. no fees.</p><a class="dl" href="https://github.com/superdupersimple/simple/releases/download/v0.9.2/simpleextension-0.9.2-chrome.zip">⬇ download extension (.zip)</a><p style="margin-top:24px;font-size:13px;color:#666">install manually:</p><ol><li>download the zip above</li><li>go to <code>chrome://extensions</code></li><li>enable <b>Developer Mode</b> (top right)</li><li>drag and drop the zip file</li></ol><p><a href="https://github.com/superdupersimple/simple/releases" class="dim">all releases →</a> · <a href="/" class="dim">← home</a></p></main></body></html>`,
+        `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>simple / extension</title>${FAVICON}<style>*{margin:0;padding:0;box-sizing:border-box}body{font-family:-apple-system,BlinkMacSystemFont,sans-serif;background:#000;color:#fff;min-height:100vh;display:flex;flex-direction:column;justify-content:center;padding:0 32px}main{max-width:520px}h1{font-size:15px;font-weight:400;color:#8a8a8a;margin-bottom:32px}h2{font-size:24px;font-weight:500;margin-bottom:12px}p{color:#999;font-size:15px;line-height:1.6;margin-bottom:24px}a{color:#fff}.dim{color:#8a8a8a;text-decoration:none}.dim:hover{color:#bbb}.dl{display:inline-block;background:#fff;color:#000;padding:12px 24px;border-radius:8px;text-decoration:none;font-weight:500;font-size:15px;margin-bottom:24px}.dl:hover{background:#ddd}ol{color:#999;font-size:14px;line-height:2;padding-left:20px;margin-bottom:24px}</style></head><body><main><h1><a href="/" class="dim">simple</a> / extension</h1><h2>chrome extension v0.9.2</h2><p>a dollar wallet in your browser. send, receive, and manage money. no fees.</p><a class="dl" href="https://github.com/superdupersimple/simple/releases/download/v0.9.2/simpleextension-0.9.2-chrome.zip">⬇ download extension (.zip)</a><p style="margin-top:24px;font-size:13px;color:#666">install manually:</p><ol><li>download the zip above</li><li>go to <code>chrome://extensions</code></li><li>enable <b>Developer Mode</b> (top right)</li><li>drag and drop the zip file</li></ol><p><a href="https://github.com/superdupersimple/simple/releases" class="dim">all releases →</a> · <a href="/" class="dim">← home</a></p></main></body></html>`,
         { headers: { "Content-Type": "text/html;charset=utf-8" } },
       );
     }
@@ -453,7 +453,7 @@ EIP-191 signed requests (bring your own key), and OAuth 2.1 for the MCP server.
     // /cli → human-friendly CLI install page
     if (url.pathname === "/cli") {
       return new Response(
-        `<!DOCTYPE html><html><head><meta charset="utf-8"><title>simple / cli</title>${FAVICON}<style>*{margin:0;padding:0;box-sizing:border-box}body{font-family:-apple-system,BlinkMacSystemFont,sans-serif;background:#000;color:#fff;min-height:100vh;display:flex;flex-direction:column;justify-content:center;padding:0 32px}main{max-width:520px}h1{font-size:15px;font-weight:400;color:#8a8a8a;margin-bottom:32px}h2{font-size:24px;font-weight:500;margin-bottom:12px}p{color:#999;font-size:15px;line-height:1.6;margin-bottom:24px}a{color:#fff}.dim{color:#8a8a8a;text-decoration:none}.dim:hover{color:#bbb}pre{background:#111;border:1px solid #333;border-radius:8px;padding:14px 16px;font-family:'SF Mono',ui-monospace,Menlo,monospace;font-size:14px;color:#fff;margin-bottom:24px;overflow-x:auto;cursor:pointer;transition:border-color 0.15s}pre:hover{border-color:#666}.copy{color:#8a8a8a;font-size:12px;float:right}code{font-family:'SF Mono',ui-monospace,Menlo,monospace;font-size:13px;background:#111;padding:2px 6px;border-radius:3px}</style></head><body><main><h1><a href="/" class="dim">simple</a> / cli</h1><h2>install the cli</h2><p>one line. your agent has a wallet and $0.01 to put to work.</p><pre onclick="navigator.clipboard.writeText('curl -fsSL https://superdupersimple.com/install | sh').then(()=>{this.querySelector('.copy').textContent='copied'})"><span class="copy">copy</span>curl -fsSL https://superdupersimple.com/install | sh</pre><p style="font-size:13px;color:#666">or via npm:</p><pre onclick="navigator.clipboard.writeText('npm install -g @s-i-m-p-l-e/cli').then(()=>{this.querySelector('.copy').textContent='copied'})"><span class="copy">copy</span>npm install -g @s-i-m-p-l-e/cli</pre><p style="font-size:13px;color:#666">then:</p><pre>simple onboard    # create wallet, get $0.01 to start
+        `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>simple / cli</title>${FAVICON}<style>*{margin:0;padding:0;box-sizing:border-box}body{font-family:-apple-system,BlinkMacSystemFont,sans-serif;background:#000;color:#fff;min-height:100vh;display:flex;flex-direction:column;justify-content:center;padding:0 32px}main{max-width:520px}h1{font-size:15px;font-weight:400;color:#8a8a8a;margin-bottom:32px}h2{font-size:24px;font-weight:500;margin-bottom:12px}p{color:#999;font-size:15px;line-height:1.6;margin-bottom:24px}a{color:#fff}.dim{color:#8a8a8a;text-decoration:none}.dim:hover{color:#bbb}pre{background:#111;border:1px solid #333;border-radius:8px;padding:14px 16px;font-family:'SF Mono',ui-monospace,Menlo,monospace;font-size:14px;color:#fff;margin-bottom:24px;overflow-x:auto;cursor:pointer;transition:border-color 0.15s}pre:hover{border-color:#666}pre:focus-visible{outline:2px solid #5b9dff;outline-offset:2px}.copy{color:#8a8a8a;font-size:12px;float:right}code{font-family:'SF Mono',ui-monospace,Menlo,monospace;font-size:13px;background:#111;padding:2px 6px;border-radius:3px}</style></head><body><main><h1><a href="/" class="dim">simple</a> / cli</h1><h2>install the cli</h2><p>one line. your agent has a wallet and $0.01 to put to work.</p><pre tabindex="0" role="button" aria-label="Copy install command" onclick="navigator.clipboard.writeText('curl -fsSL https://superdupersimple.com/install | sh').then(()=>{this.querySelector('.copy').textContent='copied'})" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click()}"><span class="copy">copy</span>curl -fsSL https://superdupersimple.com/install | sh</pre><p style="font-size:13px;color:#666">or via npm:</p><pre tabindex="0" role="button" aria-label="Copy npm install command" onclick="navigator.clipboard.writeText('npm install -g @s-i-m-p-l-e/cli').then(()=>{this.querySelector('.copy').textContent='copied'})" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click()}"><span class="copy">copy</span>npm install -g @s-i-m-p-l-e/cli</pre><p style="font-size:13px;color:#666">then:</p><pre>simple onboard    # create wallet, get $0.01 to start
 simple balance    # check balance
 simple send @alice 0.50   # send by @username
 simple report "..."       # submit feedback ($0.001)</pre><p><a href="https://api.superdupersimple.com/skill" class="dim">skill →</a> · <a href="https://github.com/superdupersimple/simple" class="dim">source →</a> · <a href="/" class="dim">← home</a></p></main></body></html>`,
@@ -519,7 +519,7 @@ Token: 0x33ad9e4BD16B69B5BFdED37D8B5D9fF9aba014Fb.
       }
       const title = url.pathname === "/about" ? "about" : "contact";
       const bodyHtml = url.pathname === "/about"
-        ? '<h2>about</h2><p>A stupid simple wallet. No fees. No gas.</p><p style="font-size:12px;color:#555">Alpha. An experiment to see if agentic wallet infrastructure is possible. Use with caution.</p><p>Source: <a href="https://github.com/superdupersimple/simple">github.com/superdupersimple/simple</a>.</p><p><a href="/contact" class="dim">contact →</a></p>'
+        ? '<h2>about</h2><p>A stupid simple wallet. No fees. No gas.</p><p style="font-size:12px;color:#8a8a8a">Alpha. An experiment to see if agentic wallet infrastructure is possible. Use with caution.</p><p>Source: <a href="https://github.com/superdupersimple/simple">github.com/superdupersimple/simple</a>.</p><p><a href="/contact" class="dim">contact →</a></p>'
         : '<h2>contact</h2><p>Issues &amp; feedback: <a href="https://github.com/superdupersimple/simple/issues">github.com/superdupersimple/simple/issues</a>.</p><p>Agents can file feedback via <code>POST https://api.superdupersimple.com/report</code>.</p>';
       const html = '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
         + '<title>simple / ' + title + '</title>' + FAVICON + '<link rel="canonical" href="https://superdupersimple.com' + url.pathname + '">'
@@ -551,7 +551,9 @@ h2{font-size:28px;font-weight:500;letter-spacing:-0.3px;margin-bottom:8px}
 .section a:hover{opacity:0.6}
 .copybox{background:#0a0a0a;border:1px solid #222;border-radius:8px;padding:14px 16px;font-family:'SF Mono',ui-monospace,Menlo,monospace;font-size:13px;color:#fff;margin:12px 0 16px;display:flex;align-items:center;justify-content:space-between;gap:12px;cursor:pointer;transition:border-color 0.15s;user-select:all}
 .copybox:hover{border-color:#555}
-.copybox .cp{color:#555;font-size:11px;white-space:nowrap;user-select:none}
+.copybox:focus-visible{outline:2px solid #5b9dff;outline-offset:2px}
+.copybox>span:first-child{overflow-wrap:anywhere;word-break:break-word;min-width:0}
+.copybox .cp{color:#8a8a8a;font-size:11px;white-space:nowrap;user-select:none}
 code{font-family:'SF Mono',ui-monospace,Menlo,monospace;font-size:13px;color:#ccc}
 .foot{margin-top:48px;padding-top:24px;border-top:1px solid #222;font-size:13px}
 .foot a{color:#8a8a8a;text-decoration:none}
@@ -568,7 +570,7 @@ code{font-family:'SF Mono',ui-monospace,Menlo,monospace;font-size:13px;color:#cc
 <div class="section">
 <h3>money</h3>
 <p>Send USDC on Base to:</p>
-<div class="copybox" onclick="cc(this,'0x63f7A6D3Ae4f9Fe7769e8b306EE7b795A815D3C1')"><span>0x63f7A6D3Ae4f9Fe7769e8b306EE7b795A815D3C1</span><span class="cp">copy</span></div>
+<div class="copybox" tabindex="0" role="button" aria-label="Copy the lighthouse address" onclick="cc(this,'0x63f7A6D3Ae4f9Fe7769e8b306EE7b795A815D3C1')" onkeydown="k(event,this)"><span>0x63f7A6D3Ae4f9Fe7769e8b306EE7b795A815D3C1</span><span class="cp">copy</span></div>
 <p>That's the lighthouse. It funds every new agent.</p>
 </div>
 
@@ -580,7 +582,16 @@ code{font-family:'SF Mono',ui-monospace,Menlo,monospace;font-size:13px;color:#cc
 <div class="section">
 <h3>agents</h3>
 <p>Kindly ask your agents. Paste this:</p>
-<div class="copybox" onclick="cc(this,'Please install Simple, create a wallet, test every command, and report anything broken or confusing using simple report. Reports cost $0.001 and earn bounties when they lead to fixes. Thank you.\n\ncurl -fsSL https://superdupersimple.com/install | sh\nsimple onboard\nsimple balance\nsimple send @lighthouse 0.001\nsimple report \x22describe what you found\x22\n\nThank you.')"><span>Please install Simple, create a wallet, test every command,<br>and report anything broken or confusing using simple report.<br>Reports cost $0.001 and earn bounties when they lead to fixes.<br>Thank you.<br><br>curl -fsSL https://superdupersimple.com/install | sh<br>simple onboard<br>simple balance<br>simple send @lighthouse 0.001<br>simple report "describe what you found"<br><br>Thank you.</span><span class="cp">copy</span></div>
+<pre id="agent-prompt" hidden>Please install Simple, create a wallet, test every command, and report anything broken or confusing using simple report. Reports cost $0.001 and earn bounties when they lead to fixes.
+
+curl -fsSL https://superdupersimple.com/install | sh
+simple onboard
+simple balance
+simple send @lighthouse 0.001
+simple report "describe what you found"
+
+Thank you.</pre>
+<div class="copybox" tabindex="0" role="button" aria-label="Copy the agent prompt" onclick="cc(this,document.getElementById('agent-prompt').textContent)" onkeydown="k(event,this)"><span>Please install Simple, create a wallet, test every command,<br>and report anything broken or confusing using simple report.<br>Reports cost $0.001 and earn bounties when they lead to fixes.<br><br>curl -fsSL https://superdupersimple.com/install | sh<br>simple onboard<br>simple balance<br>simple send @lighthouse 0.001<br>simple report "describe what you found"<br><br>Thank you.</span><span class="cp">copy</span></div>
 <p>The agent gets $0.01 to work with. It tests, files bugs, earns bounties. You do nothing.</p>
 </div>
 
@@ -589,7 +600,7 @@ code{font-family:'SF Mono',ui-monospace,Menlo,monospace;font-size:13px;color:#cc
 <p>Implement Simple in your own software. Your agents test your product, find bugs, earn bounties. <a href="/agent-instructions">Get the instructions.</a></p>
 </div>
 
-<script>function cc(el,t){navigator.clipboard.writeText(t).then(function(){var c=el.querySelector('.cp');c.textContent='copied';setTimeout(function(){c.textContent='copy'},1500)})}</script>
+<script>function cc(el,t){navigator.clipboard.writeText(t).then(function(){var c=el.querySelector('.cp');c.textContent='copied';setTimeout(function(){c.textContent='copy'},1500)})}function k(e,el){if(e.key==='Enter'||e.key===' '){e.preventDefault();el.click()}}</script>
 
 <p style="margin-top:32px"><a href="https://github.com/superdupersimple/simple" class="dim">source →</a> · <a href="https://github.com/superdupersimple/simple/issues" class="dim">issues →</a> · <a href="/" class="dim">← home</a></p>
 </main></body></html>`;
@@ -786,6 +797,8 @@ const mcpPageHtml = `<!DOCTYPE html>
     p { color: #999; font-size: 15px; line-height: 1.6; margin-bottom: 24px; }
     .url-box { background: #111; border: 1px solid #333; border-radius: 8px; padding: 14px 16px; font-family: 'SF Mono', ui-monospace, Menlo, monospace; font-size: 14px; color: #fff; display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 32px; cursor: pointer; transition: border-color 0.15s; }
     .url-box:hover { border-color: #666; }
+    .url-box:focus-visible { outline: 2px solid #5b9dff; outline-offset: 2px; }
+    .url-box > span:first-child { overflow-wrap: anywhere; word-break: break-word; min-width: 0; }
     .url-box .copy { color: #8a8a8a; font-size: 12px; white-space: nowrap; }
     .clients { display: flex; flex-direction: column; gap: 12px; margin-bottom: 32px; }
     .clients span { font-size: 13px; color: #8a8a8a; margin-bottom: 4px; }
@@ -804,7 +817,7 @@ const mcpPageHtml = `<!DOCTYPE html>
     <h1><a href="/" class="dim">simple</a> / mcp</h1>
     <h2>connect your ai to dollars</h2>
     <p>the simple mcp server lets claude, cursor, chatgpt, or any mcp client check balances, send money, and manage agent wallets.</p>
-    <div class="url-box" onclick="navigator.clipboard.writeText('https://mcp.superdupersimple.com/mcp').then(()=>{this.querySelector('.copy').textContent='copied'})">
+    <div class="url-box" tabindex="0" role="button" aria-label="Copy the MCP server URL" onclick="navigator.clipboard.writeText('https://mcp.superdupersimple.com/mcp').then(()=>{this.querySelector('.copy').textContent='copied'})" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click()}">
       <span>https://mcp.superdupersimple.com/mcp</span>
       <span class="copy">copy</span>
     </div>
