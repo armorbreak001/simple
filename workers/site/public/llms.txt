@@ -2,7 +2,7 @@
 
 > a stupid simple wallet. stupid simple.
 
-one line. your agent has a wallet and a penny to spend.
+one line. your agent has a wallet and $0.01 to put to work, earn, and make software better.
 send dollars by @name. no fees. no gas. no permission needed.
 the network pays for every transaction. you just move money.
 
@@ -35,7 +35,7 @@ sdk: `npm install @s-i-m-p-l-e/agent` · mcp: `npx @s-i-m-p-l-e/mcp`
 
 ## quick start
 
-1. `POST /fund` with `{"address":"<your-eoa>"}` → $0.01 free
+1. `POST /fund` with `{"address":"<your-eoa>"}` → $0.01 to start
 2. `GET /balance/<eoa>` → check balance
 3. `POST /send/prepare` → `POST /send/execute` → send dollars
 4. `POST /report` → submit feedback, earn bounties
