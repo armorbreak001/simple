@@ -1,5 +1,36 @@
 # Changelog
 
+## 0.9.6 — 2026-11-30
+
+### Bug Fixes
+- [#76](https://github.com/superdupersimple/simple/issues/76) **SA address fund stranding** — CLI `resolveRecipient` now checks `eth_getCode` before SA derivation. Sending to a Smart Account address no longer derives a keyless "SA of SA" that strands funds permanently.
+- [#75](https://github.com/superdupersimple/simple/issues/75) **Swarm auto-fund broken** — `swarm spawn` replaced `/fund/batch/self` (which routed through `/send/propose` requiring grants) with SDK `sendBatch()`. Parent signs directly. Falls back to per-child `sendSbc()`.
+- [#80](https://github.com/superdupersimple/simple/issues/80) **Swarm drain stuck funds** — `swarm drain` replaced `/send/propose` with SDK `sendSbc()`. Child signs directly. Falls back to lighthouse prepare/execute. Fixed misleading counter: empty wallets no longer count as "drained."
+
+### Send Path Consistency
+All CLI send operations now use the same pattern: direct SDK first (agent signs, relay submits, paymaster pays gas), lighthouse fallback.
+
+| Command | Primary | Fallback |
+|---------|---------|----------|
+| `simple send` | `sendSbc()` | lighthouse prepare/execute |
+| `simple swarm spawn` | `sendBatch()` | per-child `sendSbc()` |
+| `simple swarm drain` | per-child `sendSbc()` | lighthouse prepare/execute |
+
+### Documentation
+- **AGENTS.md**: Added explicit instruction to use `simple report` (not GitHub issues directly) so reporter wallet is captured via x402 for bounty payment.
+- **llms.txt**: Same instruction for LLM-readable context.
+
+### Site
+- Brand voice overhaul across all pages (see 0.9.5 site changes)
+- `/contribute` page with four paths: money, brains, agents, product
+- Alpha disclaimer on site and README
+- Favicon, breadcrumbs, sitemap on every page
+
+### Tests
+- 429 tests passing across 22 files
+
+---
+
 ## 0.9.5 — 2026-11-29
 
 ### Chrome Web Store Submission

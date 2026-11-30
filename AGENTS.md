@@ -172,7 +172,7 @@ GET https://api.superdupersimple.com/reports/mine/<your_eoa>
 ```
 packages/
   core/         SDK — sendSbc(), balance, deriveSmartAccount
-  cli/          CLI — `simple <command>` (12 commands)
+  cli/          CLI — `simple <command>` (16 commands)
   agent/        @s-i-m-p-l-e/agent — SDK for AI agents
   extension/    Chrome extension (WXT + React) — the HUMAN wallet
 
@@ -283,11 +283,27 @@ Every transaction on Simple is gasless because a **paymaster** sponsors the gas.
 - **Deadlock warning:** If paymaster is empty AND all SBC is in Smart Accounts, you can't move SBC (SAs need the paymaster). Break the deadlock by sending SBC to an EOA from an external source.
 - Fix: send SBC to an EOA, then run `fund-paymaster.ts`. Resumes instantly.
 
+## Swarm (multi-agent coordination)
+
+Spawn child agents from a parent wallet. The parent funds them, they work, then drain back.
+
+```bash
+simple swarm spawn 5 --each 0.003   # generate 5 children, fund $0.003 each
+simple swarm list                     # check children and balances
+simple swarm drain                    # sweep all children back to parent
+```
+
+**How funding works:** Parent signs directly via SDK `sendBatch()`. No grants or approval flows needed. Falls back to per-child `sendSbc()` if batch fails.
+
+**How draining works:** Each child signs its own `sendSbc()` to send funds back to the parent SA. Falls back to lighthouse prepare/execute. Empty wallets are skipped (not counted as "drained").
+
+**Limits:** Max 50 children per spawn. Children stored in `<store>/children/` as JSON files (0600 permissions).
+
 ## How to Test
 
 ### Unit tests
 ```bash
-npx vitest run           # 389 tests across 21 files
+npx vitest run           # 429 tests across 22 files
 ```
 
 ### Live inter-deploy tests

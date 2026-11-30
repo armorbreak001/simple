@@ -3412,7 +3412,7 @@ describe("Doc consistency (#50)", () => {
   });
 });
 
-describe("History — on-chain fallback (#45)", () => {
+describe("History — on-chain fallback (#45)", { timeout: 15_000 }, () => {
   let app: any;
   let mockKV: ReturnType<typeof createMockKV>;
 

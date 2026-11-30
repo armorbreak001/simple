@@ -52,7 +52,7 @@ const COMMANDS: Record<string, (args: string[]) => Promise<void>> = {
 
 function printHelp() {
   console.log(`
-  simple — gasless dollar wallets for AI agents
+  simple — a dollar wallet for people and agents
 
   USAGE
     simple <command> [args] [--store <path>] [--json]

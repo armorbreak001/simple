@@ -188,7 +188,7 @@ Every push runs tests + smoke checks automatically. Branch protection requires b
 
 ## Status
 
-**v0.9.5** — Chrome Web Store submitted (pending review), 389 tests, 9 workers deployed, CI guardrails live.
+**v0.9.6** — 429 tests, 9 workers deployed, 3 fund-stranding bugs fixed (#75, #76, #80). Chrome Web Store submitted (pending review).
 
 See [CHANGELOG.md](CHANGELOG.md) for the full history.
 
