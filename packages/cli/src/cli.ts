@@ -27,6 +27,7 @@ import { test } from "./commands/test.js";
 import { info } from "./commands/info.js";
 import { doctor } from "./commands/doctor.js";
 import { reports } from "./commands/reports.js";
+import { verify } from "./commands/verify.js";
 import { pay } from "./commands/pay.js";
 import { swarm } from "./commands/swarm.js";
 import { budget } from "./commands/budget.js";
@@ -45,6 +46,7 @@ const COMMANDS: Record<string, (args: string[]) => Promise<void>> = {
   info,
   doctor,
   reports,
+  verify,
   pay,
   swarm,
   budget,
@@ -76,6 +78,7 @@ function printHelp() {
     bounties [claim <id>] List or claim bounties
     reports              View your submitted reports
     report <message>     Submit feedback or error report
+    verify <url>         Check a /report-compatible endpoint round-trips the schema
 
   SWARM
     swarm spawn <n> --each <amt>  Generate + fund n child agents

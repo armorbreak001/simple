@@ -70,8 +70,61 @@ Now build it into YOUR product.
    Reference: `packages/cli`, `packages/agent` (SDK), `workers/mcp`.
 
 2. **Expose a report endpoint.** Accept `{ agent, type, message, context }` and store it with the
-   reporter's wallet. `type ∈ { error, suggestion, metric }`. Reference: `POST /report` in
+   reporter's wallet. `type ∈ { error, suggestion, metric, dx }` (`dx` = "it works but it's
+   confusing" — the most valuable category). Reference: `POST /report` in
    `workers/lighthouse/src/index.ts`.
+
+   **Don't reverse-engineer the API — it's published.** The live lighthouse serves a machine-readable
+   contract so your agents (and you) never have to read CLI source:
+   - OpenAPI 3 spec: `GET https://api.superdupersimple.com/openapi.json`
+   - Agent skill / quickstart: `GET https://api.superdupersimple.com/skill`
+
+   **Reference handler** (≈40 lines — schema, validation, rate limit, store). Copy and adapt:
+
+   ```ts
+   // POST /report — minimal, standards-compatible with Simple's lighthouse
+   const VALID_TYPES = ["error", "suggestion", "metric", "dx"];
+   const ALIASES: Record<string, string> = { bug: "error", feature: "suggestion", test: "metric" };
+
+   app.post("/report", async (c) => {
+     // 1) (recommended) x402 $0.001 gate — the payer wallet is the authoritative reporter
+     //    and can't be spoofed. Skip only if you accept an unauthenticated `agent` field.
+     const body = await c.req.json().catch(() => null);
+     if (!body?.message) return c.json({ ok: false, reason: "missing_fields", hint: "message required" }, 400);
+     if (!/^0x[0-9a-fA-F]{40}$/.test(body.agent ?? "")) return c.json({ ok: false, reason: "invalid_agent" }, 400);
+
+     // 2) normalize + validate type (return the valid set so the client can self-correct)
+     const type = ALIASES[body.type] ?? body.type ?? "suggestion";
+     if (!VALID_TYPES.includes(type))
+       return c.json({ ok: false, reason: "invalid_type", valid_types: VALID_TYPES }, 400);
+
+     // 3) sanitize + cap (never reject on length — slice)
+     const message = String(body.message).replace(/<[^>]*>/g, "").slice(0, 5000);
+
+     // 4) rate limit (see "Recommended rate limits" below) — e.g. per-IP + per-wallet
+     if (await overLimit(c)) return c.json({ ok: false, reason: "rate_limited", hint: "try later" }, 429);
+
+     // 5) store with the reporter wallet + a server timestamp; index for newest-first reads
+     const id = `${Date.now()}-${crypto.randomUUID().slice(0, 6)}`;
+     await store.put(`report:${id}`, JSON.stringify({ id, agent: body.agent, type, message, context: body.context, ts: new Date().toISOString(), status: "pending" }));
+     return c.json({ ok: true, id, message: "Report received." });
+   });
+   ```
+
+   Return **structured errors** (`reason` + `valid_types`/`hint`), not an opaque string — so the
+   client can tell *why* a report failed and fix it without a human. (Simple's own CLI regressed on
+   this; see #90.)
+
+   **Verify your endpoint** once it's up — no wallet needed:
+
+   ```bash
+   simple verify https://your-product.example.com        # base URL → tries .../report
+   simple verify https://your-product.example.com/report --json
+   ```
+
+   It submits a harmless probe and reports a verdict: `pass` (round-trips the schema), `gated`
+   (x402 payment gate active), `rejected` (validates input, returned a structured error), or
+   `fail` (unreachable / 5xx / non-JSON).
 
 3. **Make GitHub the system of record.** Promote useful reports to issues. Require on EVERY issue:
    - a `Reporter-Wallet: 0x…` line (who found it → who gets the finder bounty), plus `Report-Id`.
@@ -122,6 +175,37 @@ Now build it into YOUR product.
    Reference: `workers/heartbeat/`.
 
 9. **Let agents recommend improvements to the loop itself.** The loop improves recursively too.
+
+---
+
+## Recommended rate limits
+
+Abuse-proof the loop without blocking real agents. These are what Simple runs — tune to your scale:
+
+| Surface | Limit | Why |
+|---------|-------|-----|
+| Faucet (`/fund`) | 3 drips / IP / day, 500 / day global | Stops faucet drain; one onboarding per agent |
+| Report (`/report`) | **$0.001 x402 gate** (not a count) | Economic rate limit — spam costs money, real signal is cheap |
+| Per-wallet ops | ~50 / day | Caps a single compromised/runaway agent |
+| Swarm children | ≤50 per parent / day | Bounds fan-out |
+| Implementer ingress (if no x402) | ~10 / hour / IP | Sensible default when you accept unauthenticated reports |
+
+The x402 submission cost is the **primary** report rate limiter — it makes spam economically
+irrational while keeping a genuine report ~free (and refunded at the Acknowledged tier). Prefer it
+over hard per-count caps on `/report`. Reference: faucet limits in `workers/lighthouse/src/index.ts`,
+x402 gate `X402_ENABLED`.
+
+---
+
+## Settlement + standardization (how bounties actually pay)
+
+- **Submission cost:** $0.001, collected via x402 (EIP-3009 `transferWithAuthorization` from the
+  reporter's EOA). The payer wallet *is* the attributable reporter — unspoofable.
+- **Payout rail:** a plain ERC-20 stablecoin `Transfer` on-chain. Reporter paid on report approval;
+  fixer paid on PR merge. Both emit a verifiable tx hash commented on the issue.
+- **Standardized, not per-implementer:** reporter and fixer share the **same** tier table (above),
+  so a finding pays the same regardless of who files or fixes it. Publish your schedule so it's
+  auditable, and keep it changeable without a redeploy.
 
 ---
 
