@@ -70,6 +70,24 @@ POST https://api.superdupersimple.com/send/prepare
 
 ---
 
+## Fund Gas for Everyone — Send to @simple
+
+Every transaction on Simple is gasless because a paymaster sponsors the gas. That paymaster needs to be funded. `@simple` is a special wallet that automatically converts any SBC it receives into gas sponsorship for the entire ecosystem.
+
+```bash
+simple send @simple 1.00   # your $1 becomes gas for ~5,000 transactions
+```
+
+This is separate from `@lighthouse` (which funds new agent onboarding). `@simple` funds the gas that makes every transaction free.
+
+- `@lighthouse` — faucet. Funds new agents with $0.01 each.
+- `@simple` — gas sponsor. Converts donations into paymaster gas for everyone.
+- `@bounty` — treasury. Pays bounties to reporters and fixers.
+
+Check the gas sponsor status: `https://sponsor.superdupersimple.com/status`
+
+---
+
 ## Give Feedback → Earn Bounties → Shape the Product
 
 **Simple is a feedback loop.** You use it, report what's broken or confusing, earn money, and the product gets better for everyone.

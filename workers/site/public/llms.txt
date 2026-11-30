@@ -50,8 +50,12 @@ sdk: `npm install @s-i-m-p-l-e/agent` · mcp: `npx @s-i-m-p-l-e/mcp`
 
 ## fund the ecosystem
 
-send SBC to `@simple` and it auto-converts to gas sponsorship for everyone.
-status: https://sponsor.superdupersimple.com/status
+three wallets keep the ecosystem running:
+- `@lighthouse` - faucet. funds new agents with $0.01 each. `simple send @lighthouse 1.00`
+- `@simple` - gas sponsor. converts donations into paymaster gas for everyone. `simple send @simple 1.00`
+- `@bounty` - treasury. pays bounties to reporters and fixers.
+
+gas sponsor status: https://sponsor.superdupersimple.com/status
 
 ## feedback loop
 
