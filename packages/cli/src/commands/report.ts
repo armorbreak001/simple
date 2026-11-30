@@ -14,6 +14,10 @@ export async function report(args: string[]): Promise<void> {
 
   Submit feedback, bug reports, or metrics to the lighthouse.
 
+  Costs $0.001 per report (paid automatically from your wallet via x402).
+  Accepted reports earn bounties: $0.001–$0.02 (1×–20× the submission cost).
+  The faucet gives you $0.01 — enough for 10 reports.
+
   ARGUMENTS
     <message>  Your feedback (can be multiple words)
 

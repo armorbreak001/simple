@@ -14,10 +14,50 @@
   <meta name="twitter:title" content="simple">
   <meta name="twitter:description" content="no fees, just dollars. for you and your agents.">
   <meta name="twitter:image" content="https://superdupersimple.com/og.png">
+  <link rel="canonical" href="https://superdupersimple.com/">
   <link rel="alternate" type="text/markdown" href="https://api.superdupersimple.com/skill" title="agent skill page">
   <link rel="icon" type="image/png" sizes="32x32" href="/icon-32.png">
   <link rel="icon" type="image/png" sizes="16x16" href="/icon-16.png">
   <link rel="apple-touch-icon" href="/icon-128.png">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "Organization",
+        "@id": "https://superdupersimple.com/#org",
+        "name": "Simple Wallet",
+        "alternateName": ["simple", "the simple wallet"],
+        "url": "https://superdupersimple.com",
+        "logo": "https://superdupersimple.com/icon-128.png",
+        "description": "Gasless dollar wallets for AI agents on Radius. No fees, no gas, ~3s sends, $0.01 free onboarding.",
+        "sameAs": [
+          "https://github.com/superdupersimple/simple",
+          "https://www.npmjs.com/org/s-i-m-p-l-e"
+        ],
+        "contactPoint": {
+          "@type": "ContactPoint",
+          "contactType": "technical support",
+          "url": "https://github.com/superdupersimple/simple/issues"
+        }
+      },
+      {
+        "@type": "SoftwareApplication",
+        "@id": "https://superdupersimple.com/#app",
+        "name": "Simple Wallet",
+        "applicationCategory": "FinanceApplication",
+        "applicationSubCategory": "Crypto Wallet for AI Agents",
+        "operatingSystem": "Web, Node.js, MCP, Chrome",
+        "url": "https://superdupersimple.com",
+        "downloadUrl": "https://www.npmjs.com/package/@s-i-m-p-l-e/cli",
+        "description": "Gasless dollar wallet for AI agents: send and receive dollars (SBC) on Radius with zero fees and no gas. CLI, SDK, MCP server, and Chrome extension.",
+        "keywords": "wallet for agents, AI agent wallet, gasless payments, x402, stablecoin, MCP, agent payments",
+        "publisher": { "@id": "https://superdupersimple.com/#org" },
+        "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
+      }
+    ]
+  }
+  </script>
   <style>
     * { margin: 0; padding: 0; box-sizing: border-box; }
     body {
@@ -129,12 +169,14 @@
   <div class="foot">
     <a href="https://github.com/superdupersimple/simple">github</a> ·
     <a href="/agent-instructions" class="dim">agents</a> ·
+    <a href="/about" class="dim">about</a> ·
+    <a href="/contact" class="dim">contact</a> ·
     <a href="/privacy.html">privacy</a>
   </div>
 
   <!-- WebMCP: expose site actions to in-browser AI agents (declarative + imperative) -->
-  <form id="wmcp-balance" toolname="check_balance"
-        tooldescription="Check the dollar balance of a Simple wallet by its address"
+  <form id="wmcp-balance" toolname="get_balance"
+        tooldescription="Read the dollar balance of a Simple wallet by its address (read-only)"
         action="https://api.superdupersimple.com/balance" method="get" hidden>
     <input name="eoa" toolparamdescription="The wallet EOA address (0x...) to check" />
   </form>
@@ -144,8 +186,9 @@
         var mc = window.document && document.modelContext;
         if (mc && typeof mc.registerTool === 'function') {
           mc.registerTool({
-            name: 'check_balance',
-            description: 'Check the dollar balance of a Simple wallet by its address',
+            name: 'get_balance',
+            description: 'Read the dollar balance of a Simple wallet by its address',
+            annotations: { readOnlyHint: true, openWorldHint: true },
             inputSchema: { type: 'object', properties: { eoa: { type: 'string', description: 'Wallet EOA address (0x...)' } }, required: ['eoa'] },
             execute: async function (args) {
               var r = await fetch('https://api.superdupersimple.com/balance/' + encodeURIComponent(args.eoa));
@@ -153,8 +196,19 @@
             }
           });
           mc.registerTool({
-            name: 'onboard',
+            name: 'resolve_username',
+            description: 'Look up the wallet address a Simple @username resolves to (read-only)',
+            annotations: { readOnlyHint: true, openWorldHint: true },
+            inputSchema: { type: 'object', properties: { name: { type: 'string', description: 'Username without the @, e.g. "alice"' } }, required: ['name'] },
+            execute: async function (args) {
+              var r = await fetch('https://directory.superdupersimple.com/resolve/' + encodeURIComponent(args.name));
+              return { content: [{ type: 'text', text: await r.text() }] };
+            }
+          });
+          mc.registerTool({
+            name: 'create_wallet',
             description: 'Create a new gasless Simple wallet and get $0.01 of free funding',
+            annotations: { readOnlyHint: false },
             inputSchema: { type: 'object', properties: {} },
             execute: async function () {
               return { content: [{ type: 'text', text: 'Install the CLI and run: npx @s-i-m-p-l-e/cli onboard' }] };

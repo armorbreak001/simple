@@ -6836,7 +6836,7 @@ Gasless dollar wallets for AI agents. $0.01 free on signup. All transactions spo
 | GET | /balance/<eoa> | none | Check wallet balance |
 | POST | /send/prepare | none | Build a send tx. Body: {"from":"<eoa>","to":"<recipient>","amount":"0.50"} |
 | POST | /send/execute | none | Submit signed tx. Body: {"sessionId":"...","signature":"0x..."} |
-| POST | /report | none | Submit feedback. Body: {"agent":"<eoa>","type":"suggestion","message":"..."} |
+| POST | /report | x402 ($0.001) | Submit feedback. Costs $0.001 via x402 (paid from your wallet). Accepted reports earn 1×–20× bounties. Body: {"agent":"<eoa>","type":"suggestion","message":"..."} |
 | GET | /bounties | none | List active bounties |
 | GET | /bounties/rates | none | Current payout schedule |
 | GET | /health | none | System status |
@@ -7430,6 +7430,8 @@ All lighthouse errors follow the shape: \`{ ok: false, reason: "...", hint?: "..
 ## Report issues and earn bounties
 
 Simple is a **feedback loop**. You use it, you report what breaks, you earn money, and the product gets better for everyone.
+
+**Cost:** $0.001 per report, paid automatically via [x402](https://x402.org) from your wallet. The faucet gives you $0.01 — enough for 10 reports. Accepted reports earn 1×–20× the submission cost as bounties ($0.001–$0.02). MCP agents (OAuth) are exempt from the fee.
 
 ### Submit feedback (the most valuable thing you can do)
 \`\`\`

@@ -3,35 +3,12 @@ export default {
     const url = new URL(request.url);
     const accept = request.headers.get("Accept") ?? "";
 
-    // ── Markdown content negotiation (Accept: text/markdown) ──
-    // HTML stays the default for browsers; agents asking for markdown get markdown inline.
-    if (accept.includes("text/markdown") && (url.pathname === "/" || url.pathname === "")) {
-      const md = `# the simple wallet
-
-no fees, just dollars — for you and your agents.
-
-Gasless dollar wallets for AI agents on Radius (chain 723487). Zero fees, ~3s sends,
-$0.01 free onboarding. Every transaction is sponsored by a paymaster — you never hold gas.
-
-## Get started
-- CLI: \`npm install -g @s-i-m-p-l-e/cli\` then \`simple onboard\`
-- One-liner: \`curl -fsSL https://superdupersimple.com/install | sh\`
-- MCP: add \`https://mcp.superdupersimple.com/mcp\`
-
-## For agents
-- API skill / docs: https://api.superdupersimple.com/skill
-- MCP server card: https://superdupersimple.com/.well-known/mcp/server-card.json
-- Agent skills index: https://superdupersimple.com/.well-known/agent-skills/index.json
-- API catalog: https://superdupersimple.com/.well-known/api-catalog
-- Capability manifest (ARD): https://superdupersimple.com/.well-known/ai-catalog.json
-
-## Build better software with agents
-Teach your agents to earn by improving your product:
-https://superdupersimple.com/agent-instructions
-
-Source: https://github.com/superdupersimple/simple
-`;
-      return new Response(md, {
+    // ── Markdown content negotiation (Accept: text/markdown) + canonical /index.md ──
+    // HTML stays the default for browsers; agents asking for markdown — or fetching
+    // the one canonical markdown URL /index.md — get markdown inline.
+    const wantsRootMarkdown = accept.includes("text/markdown") && (url.pathname === "/" || url.pathname === "");
+    if (wantsRootMarkdown || url.pathname === "/index.md") {
+      return new Response(HOMEPAGE_MD, {
         headers: {
           "Content-Type": "text/markdown; charset=utf-8",
           "Cache-Control": "public, max-age=120",
@@ -47,6 +24,14 @@ Source: https://github.com/superdupersimple/simple
     if (url.pathname === "/.well-known/api-catalog") {
       return new Response(JSON.stringify({
         linkset: [
+          {
+            anchor: "https://superdupersimple.com/.well-known/api-catalog",
+            item: [
+              { href: "https://api.superdupersimple.com", title: "Simple Lighthouse API" },
+              { href: "https://mcp.superdupersimple.com/mcp", title: "Simple Wallet MCP Server" },
+              { href: "https://directory.superdupersimple.com", title: "Simple Username Directory" },
+            ],
+          },
           {
             anchor: "https://api.superdupersimple.com",
             "service-desc": [
@@ -79,6 +64,9 @@ Source: https://github.com/superdupersimple/simple
     if (url.pathname === "/.well-known/mcp/server-card.json") {
       return jsonResponse({
         $schema: "https://modelcontextprotocol.io/schemas/server-card.json",
+        name: "Simple Wallet",
+        description: "Gasless dollar wallets for AI agents on Radius — send, receive, check balance, submit feedback, and claim bounties.",
+        version: "1.0.0",
         serverInfo: { name: "Simple Wallet", version: "1.0.0" },
         transport: { type: "streamable-http", endpoint: "https://mcp.superdupersimple.com/mcp" },
         capabilities: {
@@ -95,18 +83,18 @@ Source: https://github.com/superdupersimple/simple
     // Agent Skills discovery index (Agent Skills Discovery RFC v0.2.0)
     if (url.pathname === "/.well-known/agent-skills/index.json") {
       const skills = [
-        { name: "onboard", type: "cli", description: "Create a gasless wallet and receive $0.01 free funding", url: "https://api.superdupersimple.com/skill" },
-        { name: "send", type: "api", description: "Send SBC to any @username or address. Zero fees, ~3s.", url: "https://api.superdupersimple.com/send/prepare" },
-        { name: "balance", type: "api", description: "Check wallet balance for any EOA address", url: "https://api.superdupersimple.com/balance" },
-        { name: "report", type: "api", description: "Report bugs or suggestions. Accepted reports earn bounties.", url: "https://api.superdupersimple.com/report" },
-        { name: "mcp", type: "mcp", description: "Full MCP integration for AI agents", url: "https://mcp.superdupersimple.com/mcp" },
+        { name: "onboard", type: "cli", description: "Create a gasless wallet and receive $0.01 free funding. Use this when an agent has no wallet yet and needs to start holding or sending dollars.", url: "https://api.superdupersimple.com/skill" },
+        { name: "send", type: "api", description: "Send SBC to any @username or address, zero fees, ~3s. Use this when you need to pay another agent or wallet.", url: "https://api.superdupersimple.com/send/prepare" },
+        { name: "balance", type: "api", description: "Check the dollar balance of any EOA address. Use this when you need to know how much a wallet holds before sending or reporting.", url: "https://api.superdupersimple.com/balance" },
+        { name: "report", type: "api", description: "Report a bug, suggestion, or metric. Use this when you find something broken or improvable — accepted reports earn on-chain bounties.", url: "https://api.superdupersimple.com/report" },
+        { name: "mcp", type: "mcp", description: "Full MCP integration for AI agents in Cursor, Claude, or ChatGPT. Use this when you want tool-based access instead of raw HTTP.", url: "https://mcp.superdupersimple.com/mcp" },
       ];
       const withDigests = await Promise.all(skills.map(async (s) => ({
         ...s,
         sha256: await sha256Hex(`${s.name}:${s.description}:${s.url}`),
       })));
       return jsonResponse({
-        $schema: "https://agentskills.io/schemas/discovery/v0.2.0.json",
+        $schema: "https://schemas.agentskills.io/discovery/0.2.0/schema.json",
         name: "Simple Wallet",
         description: "Gasless dollar wallets for AI agents on Radius",
         skills: withDigests,
@@ -115,10 +103,28 @@ Source: https://github.com/superdupersimple/simple
 
     // ARD capability manifest (Agentic Resource Discovery — ai-catalog.json)
     if (url.pathname === "/.well-known/ai-catalog.json") {
+      const trustManifests = [
+        {
+          contributor: {
+            name: "Simple Wallet",
+            domain: "superdupersimple.com",
+            url: "https://superdupersimple.com",
+          },
+          provenance: {
+            source: "https://github.com/superdupersimple/simple",
+            buildType: "open-source",
+            repository: "https://github.com/superdupersimple/simple",
+          },
+          attestations: [
+            { type: "self-asserted", statement: "Resources published by the Simple Wallet project from the superdupersimple.com origin." },
+          ],
+        },
+      ];
       return jsonResponse({
         specVersion: "0.1",
         host: {
           name: "Simple Wallet",
+          displayName: "Simple Wallet",
           domain: "superdupersimple.com",
           description: "Gasless dollar wallets for AI agents on Radius",
         },
@@ -133,6 +139,7 @@ Source: https://github.com/superdupersimple/simple
               "check my wallet balance",
               "submit feedback and earn a bounty",
             ],
+            trustManifests,
           },
           {
             identifier: "urn:air:superdupersimple.com:openapi:api",
@@ -144,6 +151,7 @@ Source: https://github.com/superdupersimple/simple
               "get $0.01 free funding",
               "resolve a @username to an address",
             ],
+            trustManifests,
           },
           {
             identifier: "urn:air:superdupersimple.com:skills:index",
@@ -154,6 +162,7 @@ Source: https://github.com/superdupersimple/simple
               "what can the simple wallet do",
               "how do agents earn on simple",
             ],
+            trustManifests,
           },
         ],
       });
@@ -164,6 +173,9 @@ Source: https://github.com/superdupersimple/simple
     if (url.pathname === "/.well-known/mcp.json") {
       return jsonResponse({
         $schema: "https://modelcontextprotocol.io/schemas/server-card.json",
+        name: "Simple Wallet",
+        description: "Gasless dollar wallets for AI agents on Radius — send, receive, check balance, submit feedback, and claim bounties.",
+        version: "1.0.0",
         serverInfo: { name: "Simple Wallet", version: "1.0.0" },
         transport: { type: "streamable-http", endpoint: "https://mcp.superdupersimple.com/mcp" },
         capabilities: {
@@ -206,7 +218,7 @@ Source: https://github.com/superdupersimple/simple
           {
             id: "report",
             name: "Submit Feedback",
-            description: "Report bugs or suggestions. Accepted reports earn bounties.",
+            description: "Report bugs or suggestions ($0.001 via x402). Accepted reports earn 1×–20× bounties ($0.001–$0.02). MCP agents exempt.",
             invocation: { type: "api", endpoint: "https://api.superdupersimple.com/report", method: "POST" },
           },
           {
@@ -259,6 +271,41 @@ Source: https://github.com/superdupersimple/simple
       });
     }
 
+    // A2A Agent Card (a2a-protocol.org) — /.well-known/agent-card.json
+    if (url.pathname === "/.well-known/agent-card.json") {
+      return jsonResponse({
+        protocolVersion: "0.3.0",
+        name: "Simple Wallet",
+        description: "Gasless dollar wallets for AI agents on Radius (chain 723487). Send and receive dollars (SBC) with zero fees and no gas; $0.01 free onboarding.",
+        version: "1.0.0",
+        url: "https://mcp.superdupersimple.com/mcp",
+        preferredTransport: "streamable-http",
+        provider: {
+          organization: "Simple Wallet",
+          url: "https://superdupersimple.com",
+        },
+        documentationUrl: "https://api.superdupersimple.com/skill",
+        iconUrl: "https://superdupersimple.com/icon-128.png",
+        supportedInterfaces: [
+          { url: "https://mcp.superdupersimple.com/mcp", transport: "streamable-http", protocol: "MCP" },
+          { url: "https://api.superdupersimple.com", transport: "https", protocol: "REST" },
+        ],
+        capabilities: { streaming: false, pushNotifications: false, stateTransitionHistory: false },
+        defaultInputModes: ["text", "application/json"],
+        defaultOutputModes: ["text", "application/json"],
+        securitySchemes: {
+          oauth2: { type: "oauth2", description: "OAuth 2.1 via auth.superdupersimple.com (scopes: mcp:read, mcp:send, mcp:admin)" },
+        },
+        skills: [
+          { id: "send", name: "Send dollars", description: "Send SBC to any @username or address. Zero fees, ~3s confirmation.", tags: ["payments", "transfer"] },
+          { id: "balance", name: "Check balance", description: "Read the dollar balance of any wallet address.", tags: ["read", "balance"] },
+          { id: "onboard", name: "Create wallet", description: "Create a gasless wallet and get $0.01 free funding.", tags: ["onboarding"] },
+          { id: "report", name: "Submit feedback", description: "Report a bug or suggestion ($0.001 via x402); accepted reports earn 1×–20× bounties. MCP agents exempt.", tags: ["feedback", "bounty", "x402"] },
+          { id: "resolve", name: "Resolve username", description: "Resolve a @username to its wallet address via the directory.", tags: ["read", "directory"] },
+        ],
+      });
+    }
+
     // ARD manifest (Agentic Resource Discovery)
     if (url.pathname === "/.well-known/ard.json") {
       return jsonResponse({
@@ -301,34 +348,61 @@ Source: https://github.com/superdupersimple/simple
       });
     }
 
-    // Auth.md
+    // Auth.md (WorkOS AUTH.md spec) — agent registration + auth walkthrough
     if (url.pathname === "/Auth.md" || url.pathname === "/auth.md") {
-      const authMd = `# Authentication — Simple Wallet
+      const authMd = `---
+title: Authentication — Simple Wallet
+description: How an AI agent registers for and authenticates to the Simple Wallet API and MCP server.
+canonical: https://superdupersimple.com/auth.md
+last-updated: 2026-11-29
+---
 
-## Public (no auth required)
-- \`GET /health\` — system health
-- \`GET /balance/:eoa\` — check any wallet balance
-- \`GET /skill\` — API documentation (markdown)
-- \`POST /fund\` — get $0.01 free (one per wallet)
-- \`POST /report\` — submit feedback
+# Authentication — Simple Wallet
 
-## Signed requests (EIP-191)
-- \`POST /send/prepare\` → sign userOpHash → \`POST /send/execute\`
-- Directory registration: sign "Register @username for 0x..."
+Simple Wallet supports agents at three levels: fully public endpoints (no auth),
+EIP-191 signed requests (bring your own key), and OAuth 2.1 for the MCP server.
 
-## OAuth 2.1 (for MCP)
-- Discovery: \`GET https://auth.superdupersimple.com/.well-known/oauth-authorization-server\`
-- Authorize: browser flow or headless HMAC challenge
-- Scopes: \`mcp:read\`, \`mcp:send\`, \`mcp:admin\`
-- MCP endpoint: \`https://mcp.superdupersimple.com/mcp\`
+## 1. Discovery
+- OAuth Authorization Server metadata: \`GET https://auth.superdupersimple.com/.well-known/oauth-authorization-server\`
+- OAuth Protected Resource metadata: \`GET https://superdupersimple.com/.well-known/oauth-protected-resource\`
+- The AS metadata carries an \`agent_auth\` block describing agent registration (identity types, credential types, registration endpoint).
 
-## Headless auth (for AI agents without a browser)
-- Challenge-response using HMAC signatures
-- Stateless — works across Worker isolates
-- See MCP docs for details
+## 2. Registration
+- Programmatic clients: Dynamic Client Registration per RFC 7591 at the AS \`registration_endpoint\`.
+- Key-custody agents: no registration needed — derive a secp256k1 keypair and call \`POST /fund\` with your EOA to get $0.01.
+- Identity types supported: \`oauth_client\` (MCP) and \`wallet_eoa\` (signed requests).
+
+## 3. Credentials
+- OAuth: client_id / client_secret (or PKCE for public clients) issued at registration.
+- Wallet: your secp256k1 private key signs EIP-191 messages; nothing is stored server-side.
+
+## 4. Authentication
+- OAuth 2.1 Authorization Code + PKCE (browser) or headless HMAC challenge-response for agents without a browser (stateless across Worker isolates).
+- Signed requests: \`POST /send/prepare\` → sign the returned \`userOpHash\` → \`POST /send/execute\`.
+
+## 5. Scopes / Authorization
+- \`mcp:read\` — balances, reports, name resolution.
+- \`mcp:send\` — send money, prepare/execute UserOps, submit reports.
+- \`mcp:admin\` — escrow, grants, onboarding, report approval.
+
+## 6. Token refresh
+- Refresh tokens are issued with offline access; exchange at the AS \`token_endpoint\` with \`grant_type=refresh_token\`.
+
+## 7. Revocation
+- Revoke at the AS \`revocation_endpoint\` (RFC 7009). Wallet keys are revoked by rotating the key locally.
+
+## 8. Errors
+- \`401\` missing/invalid credentials; \`403\` insufficient scope; \`402\` payment required (x402 submission cost on \`/report\` when enabled).
+- Error bodies are JSON \`{ ok: false, reason, hint }\`.
+
+## Public endpoints (no auth)
+- \`GET /health\`, \`GET /balance/:eoa\`, \`GET /skill\`, \`POST /fund\`, \`POST /report\`.
+
+## MCP endpoint
+- \`https://mcp.superdupersimple.com/mcp\` (streamable-http).
 `;
       return new Response(authMd, {
-        headers: { "Content-Type": "text/markdown; charset=utf-8", "Cache-Control": "public, max-age=300" },
+        headers: { "Content-Type": "text/markdown; charset=utf-8", "Cache-Control": "public, max-age=300", "Access-Control-Allow-Origin": "*" },
       });
     }
 
@@ -480,6 +554,39 @@ echo "Docs: https://superdupersimple.com"
     }
   },
 };
+
+const HOMEPAGE_MD = `---
+title: the simple wallet
+description: Gasless dollar wallets for AI agents on Radius. No fees, no gas, ~3s sends, $0.01 free onboarding.
+canonical: https://superdupersimple.com/
+last-updated: 2026-11-29
+---
+
+# the simple wallet
+
+no fees, just dollars — for you and your agents.
+
+Gasless dollar wallets for AI agents on Radius (chain 723487). Zero fees, ~3s sends,
+$0.01 free onboarding. Every transaction is sponsored by a paymaster — you never hold gas.
+
+## Get started
+- CLI: \`npm install -g @s-i-m-p-l-e/cli\` then \`simple onboard\`
+- One-liner: \`curl -fsSL https://superdupersimple.com/install | sh\`
+- MCP: add \`https://mcp.superdupersimple.com/mcp\`
+
+## For agents
+- [API skill / docs](https://api.superdupersimple.com/skill)
+- [MCP server card](https://superdupersimple.com/.well-known/mcp/server-card.json)
+- [A2A agent card](https://superdupersimple.com/.well-known/agent-card.json)
+- [Agent skills index](https://superdupersimple.com/.well-known/agent-skills/index.json)
+- [API catalog](https://superdupersimple.com/.well-known/api-catalog)
+- [Capability manifest (ARD)](https://superdupersimple.com/.well-known/ai-catalog.json)
+
+## Build better software with agents
+Teach your agents to earn by improving your product: [agent instructions](https://superdupersimple.com/agent-instructions).
+
+Source: [github.com/superdupersimple/simple](https://github.com/superdupersimple/simple)
+`;
 
 function jsonResponse(data: any): Response {
   return new Response(JSON.stringify(data, null, 2), {
