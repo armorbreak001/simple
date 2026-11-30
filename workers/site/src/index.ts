@@ -379,6 +379,62 @@ EIP-191 signed requests (bring your own key), and OAuth 2.1 for the MCP server.
       });
     }
 
+    // /feed → live SBC transaction firehose (proxied from brale.network, cached)
+    if (url.pathname === "/feed") {
+      const FEED_WALLETS = [
+        "0x63f7a6d3ae4f9fe7769e8b306ee7b795a815d3c1", // funder SA (every faucet drip)
+        "0x179ed8a4cf4f23a52b585a38df473433d2557a10", // bounty SA
+        "0x5429d0ab9927a942184eb9f66a020137045d3064", // admin SA (bpmilne)
+      ];
+      const BRALE_API = "https://brale.network/api/wallet/radius";
+      const cache = caches.default;
+      const cacheKey = new Request("https://superdupersimple.com/feed?v=1", { method: "GET" });
+      const cached = await cache.match(cacheKey);
+      if (cached) return cached;
+
+      try {
+        const results = await Promise.allSettled(
+          FEED_WALLETS.map(async (addr) => {
+            const res = await fetch(`${BRALE_API}/${addr}`, { headers: { "User-Agent": "simple-site/1.0" } });
+            if (!res.ok) return [];
+            const json = await res.json() as { data?: { transactions?: Array<{ hash: string; direction: string; amount: string; counterparty: string; block_timestamp: string; detail_url: string; value_type: string }> } };
+            return (json.data?.transactions ?? []).map((tx) => ({
+              hash: tx.hash,
+              dir: tx.direction,
+              amount: tx.amount,
+              peer: tx.counterparty,
+              wallet: addr,
+              time: tx.block_timestamp,
+              url: `https://brale.network${tx.detail_url}`,
+              asset: tx.value_type,
+            }));
+          }),
+        );
+        const all = results.flatMap((r) => r.status === "fulfilled" ? r.value : []);
+        const seen = new Set<string>();
+        const deduped = all.filter((tx) => { if (seen.has(tx.hash)) return false; seen.add(tx.hash); return true; });
+        deduped.sort((a, b) => new Date(b.time).getTime() - new Date(a.time).getTime());
+        const feed = deduped.slice(0, 50);
+        const body = JSON.stringify({ ok: true, count: feed.length, transactions: feed });
+        const resp = new Response(body, {
+          headers: {
+            "Content-Type": "application/json",
+            "Cache-Control": "public, max-age=15",
+            "Access-Control-Allow-Origin": "*",
+          },
+        });
+        const toCache = resp.clone();
+        // CF cache API needs status 200 and cacheable headers
+        await cache.put(cacheKey, toCache);
+        return resp;
+      } catch (e) {
+        return new Response(JSON.stringify({ ok: false, error: (e as Error).message }), {
+          status: 502,
+          headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" },
+        });
+      }
+    }
+
     // /extension → download page with link to latest release
     if (url.pathname === "/extension") {
       return new Response(

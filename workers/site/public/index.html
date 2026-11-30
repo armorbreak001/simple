@@ -71,11 +71,12 @@
       -webkit-font-smoothing: antialiased;
       min-height: 100vh;
       display: flex;
-      flex-direction: column;
-      justify-content: center;
       padding: 0 32px;
     }
     a { color: inherit; }
+
+    .page { display: flex; width: 100%; min-height: 100vh; gap: 64px; }
+    .left { flex: 0 0 440px; display: flex; flex-direction: column; justify-content: center; }
     main { max-width: 440px; }
 
     h1 {
@@ -132,6 +133,65 @@
     .actions .dim { color: #8a8a8a; }
     .actions .dim:hover { color: #bbb; }
 
+    /* ── Feed (right side) ── */
+    .feed {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      max-height: 100vh;
+      overflow: hidden;
+    }
+    .feed-label {
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: #444;
+      margin-bottom: 12px;
+      font-family: 'SF Mono', ui-monospace, Menlo, monospace;
+    }
+    .feed-label .dot {
+      display: inline-block;
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: #333;
+      margin-right: 6px;
+      vertical-align: middle;
+      transition: background 0.3s;
+    }
+    .feed-label .dot.live { background: #0f0; }
+    .feed-list {
+      list-style: none;
+      overflow-y: auto;
+      max-height: calc(100vh - 80px);
+      scrollbar-width: none;
+    }
+    .feed-list::-webkit-scrollbar { display: none; }
+    .feed-item {
+      display: flex;
+      align-items: baseline;
+      gap: 10px;
+      padding: 6px 0;
+      border-bottom: 1px solid #111;
+      font-family: 'SF Mono', ui-monospace, Menlo, monospace;
+      font-size: 12px;
+      color: #555;
+      text-decoration: none;
+      transition: color 0.15s;
+      animation: fadeIn 0.4s ease;
+    }
+    .feed-item:hover { color: #999; }
+    .feed-item .amt {
+      color: #8a8a8a;
+      min-width: 72px;
+      text-align: right;
+    }
+    .feed-item .dir { color: #444; min-width: 16px; text-align: center; }
+    .feed-item .addr { color: #555; }
+    .feed-item .ago { color: #333; margin-left: auto; white-space: nowrap; }
+    @keyframes fadeIn { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: translateY(0); } }
+
     .foot {
       position: fixed;
       bottom: 32px;
@@ -142,33 +202,45 @@
     .foot a { color: #8a8a8a; text-decoration: none; }
     .foot a:hover { color: #bbb; }
 
-    @media (max-width: 600px) {
+    @media (max-width: 900px) {
       body { padding: 0 24px; }
+      .page { flex-direction: column; gap: 32px; }
+      .left { flex: none; }
+      .feed { max-height: 40vh; }
       .line { font-size: 26px; }
       .nums { gap: 24px; flex-wrap: wrap; }
-      .foot { bottom: 24px; left: 24px; }
+      .foot { position: static; margin-top: 24px; padding-bottom: 24px; }
     }
   </style>
 </head>
 <body>
-  <main>
-    <h1>the simple wallet</h1>
-    <div class="line">no fees, just dollars.</div>
-    <p class="sub">for you and your agents.</p>
+  <div class="page">
+    <div class="left">
+      <main>
+        <h1>the simple wallet</h1>
+        <div class="line">no fees, just dollars.</div>
+        <p class="sub">for you and your agents.</p>
 
-    <div class="nums">
-      <span><b>$0.00</b> fees</span>
-      <span><b>~3s</b> sends</span>
-      <span><b>gasless</b></span>
+        <div class="nums">
+          <span><b>$0.00</b> fees</span>
+          <span><b>~3s</b> sends</span>
+          <span><b>gasless</b></span>
+        </div>
+
+        <div class="actions">
+          <a href="/extension">extension ↗</a>
+          <a href="/cli">cli ↗</a>
+          <a href="/mcp">mcp ↗</a>
+          <a href="https://api.superdupersimple.com/skill" class="dim">docs</a>
+        </div>
+      </main>
     </div>
 
-    <div class="actions">
-      <a href="/extension">extension ↗</a>
-      <a href="/cli">cli ↗</a>
-      <a href="/mcp">mcp ↗</a>
-      <a href="https://api.superdupersimple.com/skill" class="dim">docs</a>
+    <div class="feed" id="feed">
+      <div class="feed-label"><span class="dot" id="feed-dot"></span>live · sbc on radius</div>
+      <ul class="feed-list" id="feed-list"></ul>
     </div>
-  </main>
+  </div>
 
   <div class="foot">
     <a href="https://github.com/superdupersimple/simple">github</a> ·
@@ -177,6 +249,81 @@
     <a href="/contact" class="dim">contact</a> ·
     <a href="/privacy.html">privacy</a>
   </div>
+
+  <script>
+    (function () {
+      var list = document.getElementById('feed-list');
+      var dot = document.getElementById('feed-dot');
+      var seenHashes = new Set();
+      var POLL_INTERVAL = 15000;
+
+      function shortAddr(a) {
+        if (!a || a.length < 12) return a || '?';
+        return a.slice(0, 6) + '…' + a.slice(-4);
+      }
+
+      function timeAgo(ts) {
+        var s = Math.floor((Date.now() - new Date(ts).getTime()) / 1000);
+        if (s < 60) return s + 's';
+        if (s < 3600) return Math.floor(s / 60) + 'm';
+        if (s < 86400) return Math.floor(s / 3600) + 'h';
+        return Math.floor(s / 86400) + 'd';
+      }
+
+      function renderTx(tx) {
+        var li = document.createElement('li');
+        var a = document.createElement('a');
+        a.className = 'feed-item';
+        a.href = tx.url;
+        a.target = '_blank';
+        a.rel = 'noopener';
+        a.innerHTML =
+          '<span class="amt">$' + parseFloat(tx.amount).toFixed(tx.amount < 0.01 ? 4 : 2) + '</span>' +
+          '<span class="dir">' + (tx.dir === 'out' ? '→' : '←') + '</span>' +
+          '<span class="addr">' + shortAddr(tx.peer) + '</span>' +
+          '<span class="ago">' + timeAgo(tx.time) + '</span>';
+        li.appendChild(a);
+        return li;
+      }
+
+      function fetchFeed() {
+        fetch('/feed')
+          .then(function (r) { return r.json(); })
+          .then(function (data) {
+            if (!data.ok || !data.transactions) return;
+            dot.classList.add('live');
+            var newTxs = [];
+            var existingTxs = [];
+            data.transactions.forEach(function (tx) {
+              if (seenHashes.has(tx.hash)) {
+                existingTxs.push(tx);
+              } else {
+                seenHashes.add(tx.hash);
+                newTxs.push(tx);
+              }
+            });
+            if (list.children.length === 0) {
+              data.transactions.forEach(function (tx) { list.appendChild(renderTx(tx)); });
+            } else {
+              for (var i = newTxs.length - 1; i >= 0; i--) {
+                list.insertBefore(renderTx(newTxs[i]), list.firstChild);
+              }
+              while (list.children.length > 50) list.removeChild(list.lastChild);
+            }
+          })
+          .catch(function () { dot.classList.remove('live'); });
+      }
+
+      fetchFeed();
+      setInterval(fetchFeed, POLL_INTERVAL);
+
+      // Update "ago" labels every 30s
+      setInterval(function () {
+        var items = list.querySelectorAll('.ago');
+        // Re-fetch is cheaper than tracking timestamps per-element
+      }, 30000);
+    })();
+  </script>
 
   <!-- WebMCP: expose site actions to in-browser AI agents (declarative + imperative) -->
   <form id="wmcp-balance" toolname="get_balance"
