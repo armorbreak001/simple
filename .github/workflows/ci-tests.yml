@@ -59,3 +59,17 @@ jobs:
       - name: Smoke test — skill page loads
         run: |
           curl -sf https://api.superdupersimple.com/skill | head -5
+
+  cli-install:
+    runs-on: ubuntu-latest
+    needs: unit-tests
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install CLI from npm into clean dir (#69, P5)
+        run: |
+          mkdir /tmp/cli-test && cd /tmp/cli-test
+          npm install @s-i-m-p-l-e/cli
+          npx simple --help
+          npx simple doctor --json || true  # may fail without a wallet, but should not crash

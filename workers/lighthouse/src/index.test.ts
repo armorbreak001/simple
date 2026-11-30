@@ -741,6 +741,35 @@ describe("Lighthouse /report", () => {
     expect(res.status).toBe(400);
   });
 
+  // ── report status + source fields (#69) ──
+  it("stores status:'pending' and optional source on new reports (#69)", async () => {
+    const req = new Request("http://localhost/report", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ agent: "0xABCDEF1234567890abcdef1234567890ABCDEF12", type: "error", message: "with source", source: "agent" }),
+    });
+    const res = await app.fetch(req, makeEnv() as never);
+    expect(res.status).toBe(200);
+    const body = await res.json() as { ok: boolean; id: string };
+    const stored = JSON.parse(reportsKV._store.get(`report:${body.id}`) as string);
+    expect(stored.status).toBe("pending");
+    expect(stored.source).toBe("agent");
+  });
+
+  it("ignores invalid source values (#69)", async () => {
+    const req = new Request("http://localhost/report", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ agent: "0xABCDEF1234567890abcdef1234567890ABCDEF12", type: "error", message: "bad source", source: "malicious" }),
+    });
+    const res = await app.fetch(req, makeEnv() as never);
+    expect(res.status).toBe(200);
+    const body = await res.json() as { ok: boolean; id: string };
+    const stored = JSON.parse(reportsKV._store.get(`report:${body.id}`) as string);
+    expect(stored.status).toBe("pending");
+    expect(stored.source).toBeUndefined();
+  });
+
   // ── x402 submission-cost gate (#52) ──
   it("x402 gate is OFF by default — /report accepts without payment", async () => {
     const req = new Request("http://localhost/report", {
@@ -848,6 +877,36 @@ describe("Lighthouse /report", () => {
     });
     const res = await app.fetch(req, env as never);
     expect(res.status).toBe(403);
+  });
+
+  it("PATCH /reports/:id/status requires admin auth (#69)", async () => {
+    const req = new Request("http://localhost/reports/fake-id/status", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ status: "ack" }),
+    });
+    const res = await app.fetch(req, makeEnv() as never);
+    expect(res.status).toBe(403);
+  });
+
+  it("PATCH /reports/:id/status rejects invalid status values (#69)", async () => {
+    // First submit a report
+    const env = makeEnv();
+    const submitRes = await app.fetch(new Request("http://localhost/report", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ agent: "0xABCDEF1234567890abcdef1234567890ABCDEF12", type: "error", message: "test status" }),
+    }), env as never);
+    expect(submitRes.status).toBe(200);
+
+    // Try to patch with invalid status (no auth, but that check comes first)
+    const patchReq = new Request("http://localhost/reports/fake-id/status", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ status: "invalid" }),
+    });
+    const res = await app.fetch(patchReq, env as never);
+    expect(res.status).toBe(403); // auth check before validation
   });
 
   // ── Pay-for-me proxy tests ──

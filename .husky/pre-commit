@@ -1,0 +1,27 @@
+#!/bin/sh
+
+# Secret scan: reject commits containing private key patterns (#69, P3)
+# Catches 64-hex private keys and common secret patterns in staged files.
+
+STAGED=$(git diff --cached --name-only --diff-filter=ACM | grep -v '\.lock$\|node_modules\|\.wrangler\|\.env')
+
+if [ -z "$STAGED" ]; then
+  exit 0
+fi
+
+# Pattern: 0x followed by exactly 64 hex chars (private key format)
+# Allow known test keys (Hardhat #0, etc.) and the well-known SBC/EntryPoint/Factory addresses
+FORBIDDEN=$(echo "$STAGED" | xargs grep -nE '0x[0-9a-fA-F]{64}\b' 2>/dev/null \
+  | grep -vi 'test\|mock\|example\|hardhat\|fixture\|sha256\|sha3\|keccak\|topic\|selector\|hash' \
+  | grep -v '\.test\.\|\.spec\.\|vitest' \
+  || true)
+
+if [ -n "$FORBIDDEN" ]; then
+  echo ""
+  echo "🚨 Possible private key detected in staged files:"
+  echo "$FORBIDDEN"
+  echo ""
+  echo "If this is intentional (e.g. a known test key), use: git commit --no-verify"
+  echo ""
+  exit 1
+fi

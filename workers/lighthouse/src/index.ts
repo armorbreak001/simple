@@ -3809,6 +3809,8 @@ interface Report {
   message: string;
   context?: Record<string, unknown>;
   ts: string;
+  status?: "pending" | "ack" | "fixed" | "wontfix";   // triage status (#69)
+  source?: "agent" | "test" | "harness" | "manual";    // noise filter (#69)
 }
 
 /**
@@ -3867,7 +3869,7 @@ async function fetchAgentReports(
 }
 
 app.post("/report", async (c) => {
-  const body = (await c.req.json<{ agent?: string; type?: string; message?: string; context?: Record<string, unknown> }>().catch(() => null)) ?? {};
+  const body = (await c.req.json<{ agent?: string; type?: string; message?: string; context?: Record<string, unknown>; source?: string }>().catch(() => null)) ?? {};
 
   // x402 (#52): when the submission cost is enabled, the wallet that PAID is the
   // authoritative reporter — it can't be spoofed. settle:'before' means the
@@ -3902,6 +3904,12 @@ app.post("/report", async (c) => {
   }
   body.type = normalizedType;
 
+  // Validate optional source field (#69)
+  const validSources = ["agent", "test", "harness", "manual"] as const;
+  const source = validSources.includes(body.source as typeof validSources[number])
+    ? (body.source as Report["source"])
+    : undefined;
+
   const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   const report: Report = {
     id,
@@ -3912,6 +3920,8 @@ app.post("/report", async (c) => {
       ? { ...(body.context ?? {}), payment_tx: payment.transaction, submission_paid: payment.amount }
       : body.context,
     ts: new Date().toISOString(),
+    status: "pending",
+    source,
   };
 
   // Store in KV — no TTL, feedback persists indefinitely (#8)
@@ -3969,10 +3979,12 @@ app.get("/reports", async (c) => {
   }
 
   const type = c.req.query("type"); // optional filter: error|suggestion|metric
+  const sourceFilter = c.req.query("source"); // optional: agent|test|harness|manual
+  const excludeSource = c.req.query("exclude_source"); // optional: skip reports with this source
   const limit = Math.min(parseInt(c.req.query("limit") ?? "50", 10), 200);
 
   const prefix = type ? `idx:${type}:` : "idx:";
-  const keys = await c.env.REPORTS.list({ prefix, limit });
+  const keys = await c.env.REPORTS.list({ prefix, limit: limit * 3 }); // over-fetch for filtering
 
   const reports: Report[] = [];
   for (const key of keys.keys) {
@@ -3980,7 +3992,11 @@ app.get("/reports", async (c) => {
     if (reportId) {
       const data = await c.env.REPORTS.get(`report:${reportId}`);
       if (data) {
-        reports.push(JSON.parse(data));
+        const r = JSON.parse(data) as Report;
+        if (sourceFilter && r.source !== sourceFilter) continue;
+        if (excludeSource && r.source === excludeSource) continue;
+        reports.push(r);
+        if (reports.length >= limit) break;
       }
     }
   }
@@ -4117,6 +4133,39 @@ app.get("/reports/suggestions", async (c) => {
   }
 
   return c.json({ ok: true, suggestions });
+});
+
+// PATCH /reports/:id/status — admin updates triage status (#69)
+app.patch("/reports/:id/status", async (c) => {
+  const authHeader = c.req.header("Authorization");
+  const signature = authHeader?.replace("Bearer ", "").trim();
+  if (!signature) {
+    return c.json({ ok: false, reason: "auth_required", hint: "Sign 'Simple: Read reports' and pass as Authorization: Bearer <signature>" }, 403);
+  }
+  const funderSA = await getFunderSA(c.env);
+  const { recoverMessageAddress } = await import("viem");
+  let isAdmin = false;
+  try {
+    const recoveredEoa = await recoverMessageAddress({ message: "Simple: Read reports", signature: signature as `0x${string}` });
+    const recoveredSA = await deriveRecipientSA(recoveredEoa, c.env);
+    isAdmin = recoveredSA.toLowerCase() === funderSA.toLowerCase();
+  } catch {}
+  if (!isAdmin) return c.json({ ok: false, reason: "unauthorized" }, 403);
+
+  const id = c.req.param("id");
+  const body = await c.req.json<{ status?: string }>().catch(() => ({}));
+  const validStatuses = ["pending", "ack", "fixed", "wontfix"] as const;
+  if (!body.status || !validStatuses.includes(body.status as typeof validStatuses[number])) {
+    return c.json({ ok: false, reason: "invalid_status", valid: validStatuses }, 400);
+  }
+
+  const data = await c.env.REPORTS.get(`report:${id}`);
+  if (!data) return c.json({ ok: false, reason: "not_found" }, 404);
+
+  const report = JSON.parse(data) as Report;
+  report.status = body.status as Report["status"];
+  await c.env.REPORTS.put(`report:${id}`, JSON.stringify(report));
+  return c.json({ ok: true, id, status: report.status });
 });
 
 // Human approves a report → agent earns bounty
