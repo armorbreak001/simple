@@ -13,10 +13,82 @@
  * Update the constant below when rotating the bounty wallet.
  */
 import { privateKeyToAccount } from "viem/accounts";
+import { fileURLToPath } from "node:url";
+import { resolve } from "node:path";
 
 const LIGHTHOUSE = process.env.LIGHTHOUSE_URL ?? "https://api.superdupersimple.com";
 
 const EXPECTED_BOUNTY_EOA = "0x5e54388e6DF12733D31789f7C53D4de65823F80A".toLowerCase();
+
+export type PayResult =
+  | { ok: true; txHash: string; attempts: number }
+  | { ok: false; step: "prepare" | "execute"; reason?: string; attempts: number };
+
+export interface PayDeps {
+  lighthouse: string;
+  bountyEoa: string;
+  /** Sign the prepared userOpHash with the bounty wallet key. */
+  signUserOpHash: (hash: string) => Promise<string>;
+  fetchFn?: typeof fetch;
+  sleep?: (ms: number) => Promise<void>;
+  maxAttempts?: number;
+}
+
+/**
+ * Pay a bounty via the lighthouse prepare → sign → execute flow, retrying the
+ * WHOLE flow on `nonce_conflict` (#87). A nonce conflict means another @bounty
+ * payment landed between our prepare and execute — the nonce baked into the
+ * prepared session is stale, so we must re-prepare (not just re-execute) to pick
+ * up a fresh on-chain nonce. The lighthouse clears the stale pending-nonce on
+ * conflict, so the next prepare reads the authoritative on-chain value.
+ *
+ * This is a safety net: the primary fix is the shared GitHub Actions
+ * `concurrency` group that serializes bounty-pay.yml and reporter-bounty.yml so
+ * they never run in parallel in the first place.
+ */
+export async function payWithRetry(agentWallet: string, amount: string, deps: PayDeps): Promise<PayResult> {
+  const f = deps.fetchFn ?? fetch;
+  const sleep = deps.sleep ?? ((ms: number) => new Promise((r) => setTimeout(r, ms)));
+  const maxAttempts = deps.maxAttempts ?? 3;
+  let lastReason: string | undefined;
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    // Step 1: Prepare (fresh nonce each attempt)
+    const prepRes = await f(`${deps.lighthouse}/send/prepare`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ from: deps.bountyEoa, to: agentWallet, amount }),
+    });
+    const prep = (await prepRes.json()) as { ok: boolean; sessionId?: string; userOpHash?: string; reason?: string };
+    if (!prep.ok || !prep.userOpHash) {
+      return { ok: false, step: "prepare", reason: prep.reason, attempts: attempt };
+    }
+
+    // Step 2: Sign
+    const signature = await deps.signUserOpHash(prep.userOpHash);
+
+    // Step 3: Execute
+    const execRes = await f(`${deps.lighthouse}/send/execute`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sessionId: prep.sessionId, signature }),
+    });
+    const exec = (await execRes.json()) as { ok: boolean; txHash?: string; reason?: string };
+
+    if (exec.ok && exec.txHash) {
+      return { ok: true, txHash: exec.txHash, attempts: attempt };
+    }
+
+    lastReason = exec.reason;
+    if (exec.reason === "nonce_conflict" && attempt < maxAttempts) {
+      // Back off (3s, then 6s) to let the competing UserOp bump the on-chain nonce.
+      await sleep(3000 * attempt);
+      continue;
+    }
+    return { ok: false, step: "execute", reason: exec.reason, attempts: attempt };
+  }
+  return { ok: false, step: "execute", reason: lastReason, attempts: maxAttempts };
+}
 
 async function main() {
   const args = process.argv.slice(2);
@@ -66,52 +138,33 @@ async function main() {
 
   const [agentWallet, amount] = args;
 
-  // Step 1: Prepare
-  const prepRes = await fetch(`${LIGHTHOUSE}/send/prepare`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ from: bountyEoa, to: agentWallet, amount }),
-  });
-  const prep = (await prepRes.json()) as {
-    ok: boolean; sessionId?: string; userOpHash?: string; reason?: string;
-  };
-
-  if (!prep.ok || !prep.userOpHash) {
-    console.error(JSON.stringify({ ok: false, step: "prepare", ...prep }));
-    process.exit(1);
-  }
-
-  // Step 2: Sign
-  const signature = await account.signMessage({
-    message: { raw: prep.userOpHash as `0x${string}` },
+  const result = await payWithRetry(agentWallet, amount, {
+    lighthouse: LIGHTHOUSE,
+    bountyEoa,
+    signUserOpHash: (hash) => account.signMessage({ message: { raw: hash as `0x${string}` } }),
   });
 
-  // Step 3: Execute
-  const execRes = await fetch(`${LIGHTHOUSE}/send/execute`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ sessionId: prep.sessionId, signature }),
-  });
-  const exec = (await execRes.json()) as {
-    ok: boolean; txHash?: string; reason?: string;
-  };
-
-  if (!exec.ok) {
-    console.error(JSON.stringify({ ok: false, step: "execute", ...exec }));
+  if (!result.ok) {
+    console.error(JSON.stringify({ ok: false, step: result.step, reason: result.reason, attempts: result.attempts }));
     process.exit(1);
   }
 
   // Output just the tx hash for the GitHub Action to capture
   console.log(JSON.stringify({
     ok: true,
-    txHash: exec.txHash,
+    txHash: result.txHash,
     from: bountyEoa,
     to: agentWallet,
     amount,
+    attempts: result.attempts,
   }));
 }
 
-main().catch((e) => {
-  console.error(e.message);
-  process.exit(1);
-});
+// Only run as a CLI when invoked directly (not when imported by tests).
+const isMain = !!process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isMain) {
+  main().catch((e) => {
+    console.error(e.message);
+    process.exit(1);
+  });
+}

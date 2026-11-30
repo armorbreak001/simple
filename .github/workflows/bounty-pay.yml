@@ -7,6 +7,14 @@ on:
   pull_request:
     types: [closed]
 
+# Serialize ALL payments from the @bounty wallet (#87). Must use the SAME group
+# name as reporter-bounty.yml so the two workflows serialize against each other,
+# not just against themselves. cancel-in-progress MUST be false — a queued
+# payment is delayed, never cancelled mid-flight.
+concurrency:
+  group: bounty-wallet-pay
+  cancel-in-progress: false
+
 jobs:
   pay:
     if: github.event.pull_request.merged == true

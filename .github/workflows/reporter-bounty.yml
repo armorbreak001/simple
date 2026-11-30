@@ -8,6 +8,15 @@ on:
   issues:
     types: [labeled]
 
+# Serialize ALL payments from the @bounty wallet (#87). reporter-bounty.yml and
+# bounty-pay.yml share this group so they never run in parallel and collide on
+# the bounty wallet's nonce. cancel-in-progress MUST be false — a queued payment
+# is delayed, never cancelled (cancelling mid-flight after prepare but before
+# execute would burn the nonce without paying).
+concurrency:
+  group: bounty-wallet-pay
+  cancel-in-progress: false
+
 jobs:
   pay-reporter:
     if: github.event.label.name == 'reporter-approved'

@@ -12,6 +12,7 @@ export default defineConfig({
       "workers/lighthouse/src/**/*.test.ts",
       "workers/mcp/src/**/*.test.ts",
       "agent/**/*.test.ts",
+      "scripts/**/*.test.ts",
     ],
   },
 });
