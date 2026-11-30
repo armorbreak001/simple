@@ -53,4 +53,4 @@ DRIP_AMOUNT = "10000"
 # x402 submission-cost gate on POST /report (#52). OFF by default — a no-op when
 # not "true". Flip to "true" to charge $0.001 per report (spam gate; fees recirculate
 # to the funder EOA). Optional: set RADIUS_FACILITATOR_KEY via `wrangler secret put`.
-X402_ENABLED = "false"
+X402_ENABLED = "true"
