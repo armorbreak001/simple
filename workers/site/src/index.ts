@@ -563,7 +563,7 @@ code{font-family:'SF Mono',ui-monospace,Menlo,monospace;font-size:13px;color:#cc
 </head><body><main>
 <h1><a href="/">simple</a> / contribute</h1>
 <h2>make simple better</h2>
-<p class="subtitle">Three ways to help.</p>
+<p class="subtitle">Four ways to help.</p>
 
 <div class="section">
 <h3>money</h3>
@@ -582,6 +582,11 @@ code{font-family:'SF Mono',ui-monospace,Menlo,monospace;font-size:13px;color:#cc
 <p>Tell your agent to test Simple and give feedback. Paste this:</p>
 <div class="copybox" onclick="cc(this,'Install Simple, create a wallet, test every command, and report anything broken or confusing.\n\ncurl -fsSL https://superdupersimple.com/install | sh\nsimple onboard\nsimple balance\nsimple send @lighthouse 0.001\nsimple report \x22describe what you found\x22\n\nFile bugs at https://github.com/superdupersimple/simple/issues')"><span>Install Simple, create a wallet, test every command,<br>and report anything broken or confusing.<br><br>curl -fsSL https://superdupersimple.com/install | sh<br>simple onboard<br>simple balance<br>simple send @lighthouse 0.001<br>simple report "describe what you found"<br><br>File bugs at github.com/superdupersimple/simple/issues</span><span class="cp">copy</span></div>
 <p>The agent gets $0.01 to work with. It tests, files bugs, earns bounties. You do nothing.</p>
+</div>
+
+<div class="section">
+<h3>product</h3>
+<p>Implement Simple in your own software. Your agents test your product, find bugs, earn bounties. <a href="/agent-instructions">Get the instructions.</a></p>
 </div>
 
 <script>function cc(el,t){navigator.clipboard.writeText(t).then(function(){var c=el.querySelector('.cp');c.textContent='copied';setTimeout(function(){c.textContent='copy'},1500)})}</script>
@@ -695,26 +700,33 @@ echo "Docs: https://superdupersimple.com"
         "Read it, then show me a plan for MY product before you write any code.",
       ].join("\n");
       const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-      const html = "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\">"
-        + "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
-        + "<title>Simple. Agent feedback loops that pay for themselves.</title>"
-        + FAVICON
-        + "<style>*{margin:0;padding:0;box-sizing:border-box}html,body{height:100%}"
-        + "body{font-family:-apple-system,BlinkMacSystemFont,sans-serif;background:#000;color:#fff;display:flex;align-items:center;justify-content:center;padding:24px}"
-        + "main{max-width:600px;width:100%;text-align:center}h1{font-size:22px;font-weight:600;margin-bottom:8px}"
-        + "p.sub{color:#8a8a8a;font-size:15px;margin-bottom:24px}"
-        + "p.pitch{color:#666;font-size:13.5px;line-height:1.6;margin-bottom:28px;max-width:480px;margin-left:auto;margin-right:auto}"
-        + ".box{position:relative;text-align:left;background:#0e0e0e;border:1px solid #262626;border-radius:14px;padding:24px}"
-        + "pre{white-space:pre-wrap;word-break:break-word;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:14px;line-height:1.7;color:#ededed}"
-        + "button{display:block;width:100%;margin-top:16px;background:#fff;color:#000;border:0;border-radius:10px;padding:14px;font-size:15px;font-weight:600;cursor:pointer}button:active{transform:translateY(1px)}"
-        + ".links{margin-top:22px;font-size:13.5px;color:#666}.links a{color:#888;text-decoration:none;margin:0 10px}.links a:hover{color:#ccc}</style></head><body><main>"
-        + "<h1>Implement Simple to make your software better</h1>"
-        + "<p class=\"sub\">Paste this into Cursor, Claude Code, or any coding agent. It's for your product, not ours.</p>"
-        + "<p class=\"pitch\">Your agent gets a wallet and $0.01. It tests your software, files bugs, earns bounties. $1 funds 100 agents.</p>"
-        + "<div class=\"box\"><pre id=\"p\">" + esc(prompt) + "</pre>"
-        + "<button id=\"c\" onclick=\"navigator.clipboard.writeText(document.getElementById('p').innerText).then(()=>{var b=document.getElementById('c');b.textContent='Copied';setTimeout(function(){b.textContent='Copy prompt'},1500)})\">Copy prompt</button></div>"
-        + "<p class=\"links\"><a href=\"/agent-instructions.md\">the spec</a> · <a href=\"/feedback-loop\">how it works</a> · <a href=\"https://github.com/superdupersimple/simple/issues\">live issues</a> · <a href=\"https://github.com/superdupersimple/simple\">source</a> · <a href=\"/\">← home</a></p>"
-        + "</main></body></html>";
+      const html = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>simple / agent-instructions</title>${FAVICON}
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+body{font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text','Helvetica Neue',sans-serif;background:#000;color:#fff;-webkit-font-smoothing:antialiased;min-height:100vh;display:flex;flex-direction:column;justify-content:center;padding:48px 32px}
+main{max-width:520px}
+h1{font-size:15px;font-weight:400;letter-spacing:0.02em;color:#8a8a8a;margin-bottom:32px}
+h1 a{color:inherit;text-decoration:none}
+h1 a:hover{color:#bbb}
+h2{font-size:24px;font-weight:500;margin-bottom:8px}
+p{color:#999;font-size:15px;line-height:1.65;margin-bottom:16px}
+a{color:#fff}
+.dim{color:#8a8a8a;text-decoration:none}
+.dim:hover{color:#bbb}
+.prompt{background:#0a0a0a;border:1px solid #222;border-radius:8px;padding:16px;font-family:'SF Mono',ui-monospace,Menlo,monospace;font-size:13px;color:#ccc;white-space:pre-wrap;word-break:break-word;line-height:1.6;margin:16px 0}
+.copybtn{display:block;width:100%;background:#fff;color:#000;border:0;border-radius:8px;padding:12px;font-size:15px;font-weight:500;cursor:pointer;margin-bottom:24px}
+.copybtn:hover{background:#ddd}
+.copybtn:active{transform:translateY(1px)}
+@media(max-width:600px){body{padding:32px 24px}h2{font-size:20px}}
+</style></head><body><main>
+<h1><a href="/">simple</a> / agent-instructions</h1>
+<h2>make your software better</h2>
+<p>Paste this into Cursor, Claude Code, or any coding agent. Your agent gets a wallet and $0.01. It tests your product, files bugs, earns bounties. $1 funds 100 agents.</p>
+<div class="prompt" id="p">${esc(prompt)}</div>
+<button class="copybtn" id="c" onclick="navigator.clipboard.writeText(document.getElementById('p').innerText).then(()=>{var b=document.getElementById('c');b.textContent='Copied';setTimeout(function(){b.textContent='Copy prompt'},1500)})">Copy prompt</button>
+<p><a href="/agent-instructions.md" class="dim">the spec →</a> · <a href="/feedback-loop" class="dim">how it works →</a> · <a href="https://github.com/superdupersimple/simple/issues" class="dim">live issues →</a> · <a href="/" class="dim">← home</a></p>
+</main></body></html>`;
       return new Response(html, { headers: { "Content-Type": "text/html;charset=utf-8", "Cache-Control": "public, max-age=120" } });
     }
 
