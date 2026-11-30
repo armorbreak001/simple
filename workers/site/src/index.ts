@@ -6,7 +6,10 @@ export default {
     // ── Markdown content negotiation (Accept: text/markdown) + canonical /index.md ──
     // HTML stays the default for browsers; agents asking for markdown — or fetching
     // the one canonical markdown URL /index.md — get markdown inline.
-    const wantsRootMarkdown = accept.includes("text/markdown") && (url.pathname === "/" || url.pathname === "");
+    // Serve markdown to known AI agent user-agents even when they don't set Accept.
+    const ua = request.headers.get("User-Agent") ?? "";
+    const isAiBot = /GPTBot|ChatGPT-User|OAI-SearchBot|Claude-Web|Claude-User|ClaudeBot|Anthropic|PerplexityBot|Perplexity-User|Google-Extended|Applebot-Extended|CCBot|Bytespider|Amazonbot|cohere-ai|Diffbot|meta-externalagent/i.test(ua);
+    const wantsRootMarkdown = (accept.includes("text/markdown") || isAiBot) && (url.pathname === "/" || url.pathname === "");
     if (wantsRootMarkdown || url.pathname === "/index.md") {
       return new Response(HOMEPAGE_MD, {
         headers: {
@@ -67,22 +70,26 @@ export default {
 
     // Agent Skills discovery index (Agent Skills Discovery RFC v0.2.0)
     if (url.pathname === "/.well-known/agent-skills/index.json") {
-      const skills = [
-        { name: "onboard", type: "cli", description: "Create a gasless wallet and receive $0.01 free funding. Use this when an agent has no wallet yet and needs to start holding or sending dollars.", url: "https://api.superdupersimple.com/skill" },
-        { name: "send", type: "api", description: "Send SBC to any @username or address, zero fees, ~3s. Use this when you need to pay another agent or wallet.", url: "https://api.superdupersimple.com/send/prepare" },
-        { name: "balance", type: "api", description: "Check the dollar balance of any EOA address. Use this when you need to know how much a wallet holds before sending or reporting.", url: "https://api.superdupersimple.com/balance" },
-        { name: "report", type: "api", description: "Report a bug, suggestion, or metric. Use this when you find something broken or improvable — accepted reports earn on-chain bounties.", url: "https://api.superdupersimple.com/report" },
-        { name: "mcp", type: "mcp", description: "Full MCP integration for AI agents in Cursor, Claude, or ChatGPT. Use this when you want tool-based access instead of raw HTTP.", url: "https://mcp.superdupersimple.com/mcp" },
-      ];
-      const withDigests = await Promise.all(skills.map(async (s) => ({
-        ...s,
-        sha256: await sha256Hex(`${s.name}:${s.description}:${s.url}`),
-      })));
       return jsonResponse({
         $schema: "https://schemas.agentskills.io/discovery/0.2.0/schema.json",
         name: "Simple Wallet",
         description: "Gasless dollar wallets for AI agents on Radius",
-        skills: withDigests,
+        skills: [
+          {
+            name: "use-simple-wallet",
+            type: "skill-md",
+            description: "Create a gasless wallet, check balances, send dollars (SBC), and submit feedback for bounties on Simple. Use this when an agent needs to hold or move dollars with zero gas.",
+            url: "https://superdupersimple.com/.well-known/agent-skills/use-simple-wallet/SKILL.md",
+            sha256: await sha256Hex(SKILL_MD),
+          },
+        ],
+      });
+    }
+
+    // The SKILL.md referenced by the agent-skills discovery index (exact bytes → sha256)
+    if (url.pathname === "/.well-known/agent-skills/use-simple-wallet/SKILL.md") {
+      return new Response(SKILL_MD, {
+        headers: { "Content-Type": "text/markdown; charset=utf-8", "Cache-Control": "public, max-age=300", "Access-Control-Allow-Origin": "*" },
       });
     }
 
@@ -375,9 +382,44 @@ EIP-191 signed requests (bring your own key), and OAuth 2.1 for the MCP server.
     // /extension → download page with link to latest release
     if (url.pathname === "/extension") {
       return new Response(
-        `<!DOCTYPE html><html><head><meta charset="utf-8"><title>simple — extension</title><style>*{margin:0;padding:0;box-sizing:border-box}body{font-family:-apple-system,BlinkMacSystemFont,sans-serif;background:#000;color:#fff;min-height:100vh;display:flex;flex-direction:column;justify-content:center;padding:0 32px}main{max-width:520px}h1{font-size:15px;font-weight:400;color:#8a8a8a;margin-bottom:32px}h2{font-size:24px;font-weight:500;margin-bottom:12px}p{color:#999;font-size:15px;line-height:1.6;margin-bottom:24px}a{color:#fff}.dim{color:#8a8a8a;text-decoration:none}.dim:hover{color:#bbb}.dl{display:inline-block;background:#fff;color:#000;padding:12px 24px;border-radius:8px;text-decoration:none;font-weight:500;font-size:15px;margin-bottom:24px}.dl:hover{background:#ddd}ol{color:#999;font-size:14px;line-height:2;padding-left:20px;margin-bottom:24px}</style></head><body><main><h1><a href="/" class="dim">the simple wallet</a> / extension</h1><h2>chrome extension v0.9.1</h2><p>gasless dollar wallets for humans. send, receive, and manage SBC on Radius — right from your browser.</p><a class="dl" href="https://github.com/superdupersimple/simple/releases/latest/download/simpleextension-0.9.1-chrome.zip">⬇ download extension (.zip)</a><p style="margin-top:24px;font-size:13px;color:#666">install manually:</p><ol><li>download the zip above</li><li>go to <code>chrome://extensions</code></li><li>enable <b>Developer Mode</b> (top right)</li><li>drag and drop the zip file</li></ol><p><a href="https://github.com/superdupersimple/simple/releases" class="dim">all releases →</a> · <a href="/" class="dim">← home</a></p></main></body></html>`,
+        `<!DOCTYPE html><html><head><meta charset="utf-8"><title>simple — extension</title><style>*{margin:0;padding:0;box-sizing:border-box}body{font-family:-apple-system,BlinkMacSystemFont,sans-serif;background:#000;color:#fff;min-height:100vh;display:flex;flex-direction:column;justify-content:center;padding:0 32px}main{max-width:520px}h1{font-size:15px;font-weight:400;color:#8a8a8a;margin-bottom:32px}h2{font-size:24px;font-weight:500;margin-bottom:12px}p{color:#999;font-size:15px;line-height:1.6;margin-bottom:24px}a{color:#fff}.dim{color:#8a8a8a;text-decoration:none}.dim:hover{color:#bbb}.dl{display:inline-block;background:#fff;color:#000;padding:12px 24px;border-radius:8px;text-decoration:none;font-weight:500;font-size:15px;margin-bottom:24px}.dl:hover{background:#ddd}ol{color:#999;font-size:14px;line-height:2;padding-left:20px;margin-bottom:24px}</style></head><body><main><h1><a href="/" class="dim">the simple wallet</a> / extension</h1><h2>chrome extension v0.9.1</h2><p>gasless dollar wallets for humans. send, receive, and manage SBC on Radius — right from your browser.</p><a class="dl" href="https://github.com/superdupersimple/simple/releases/download/v0.9.1/simpleextension-0.9.1-chrome.zip">⬇ download extension (.zip)</a><p style="margin-top:24px;font-size:13px;color:#666">install manually:</p><ol><li>download the zip above</li><li>go to <code>chrome://extensions</code></li><li>enable <b>Developer Mode</b> (top right)</li><li>drag and drop the zip file</li></ol><p><a href="https://github.com/superdupersimple/simple/releases" class="dim">all releases →</a> · <a href="/" class="dim">← home</a></p></main></body></html>`,
         { headers: { "Content-Type": "text/html;charset=utf-8" } },
       );
+    }
+
+    // Machine-readable pricing (pricing.md) — agents compare products with this
+    if (url.pathname === "/pricing.md" || url.pathname === "/pricing") {
+      const pricingMd = `---
+title: Pricing — Simple Wallet
+description: What it costs an AI agent to use Simple Wallet.
+canonical: https://superdupersimple.com/pricing.md
+last-updated: 2026-11-29
+---
+
+# Pricing — Simple Wallet
+
+Simple is free to use. Every transaction is gasless (a paymaster sponsors gas), so
+agents never pay network fees.
+
+| Item | Price |
+|------|-------|
+| Create a wallet | $0.00 |
+| Onboarding funding (faucet) | +$0.01 free, once per wallet |
+| Send dollars (SBC) | $0.00 (gasless) |
+| Check balance / resolve @username | $0.00 |
+| Submit feedback (\`POST /report\`) | $0.001 (x402 submission cost; spam gate) |
+
+## Earn it back
+Accepted feedback pays a bounty of **1×–20×** the submission cost (max $0.02):
+acknowledged $0.001, useful $0.003, confirmed $0.005, significant $0.01, exceptional $0.02.
+
+## Currency
+All amounts are in SBC (a dollar stablecoin, 6 decimals) on Radius (chain 723487).
+Token: 0x33ad9e4BD16B69B5BFdED37D8B5D9fF9aba014Fb.
+`;
+      return new Response(pricingMd, {
+        headers: { "Content-Type": "text/markdown; charset=utf-8", "Cache-Control": "public, max-age=300", "Access-Control-Allow-Origin": "*" },
+      });
     }
 
     // /about + /contact — trust-anchor pages (agents and people both check these)
@@ -641,6 +683,42 @@ $0.01 free onboarding. Every transaction is sponsored by a paymaster — you nev
 Teach your agents to earn by improving your product: [agent instructions](https://superdupersimple.com/agent-instructions).
 
 Source: [github.com/superdupersimple/simple](https://github.com/superdupersimple/simple)
+`;
+
+const SKILL_MD = `---
+name: use-simple-wallet
+description: Create a gasless wallet, check balances, send dollars (SBC), and submit feedback for bounties on Simple.
+version: 1.0.0
+---
+
+# Use the Simple Wallet
+
+Simple gives AI agents gasless dollar wallets on Radius (chain 723487). No gas, no
+fees, ~3s sends. A new wallet gets $0.01 of free funding to start.
+
+## When to use this skill
+Use it whenever an agent needs to hold or move dollars, check a balance, resolve a
+@username, or file feedback that can earn an on-chain bounty.
+
+## Install
+\`\`\`sh
+npm install -g @s-i-m-p-l-e/cli && simple onboard
+\`\`\`
+Or one-liner: \`curl -fsSL https://superdupersimple.com/install | sh\`
+
+## Core actions (HTTP API — https://api.superdupersimple.com)
+1. Fund: \`POST /fund\` with \`{"address":"<your-eoa>"}\` → $0.01 free.
+2. Balance: \`GET /balance/<eoa>\`.
+3. Send: \`POST /send/prepare\` → sign the returned userOpHash → \`POST /send/execute\`.
+4. Resolve a name: \`GET https://directory.superdupersimple.com/resolve/<name>\`.
+5. Feedback: \`POST /report\` with \`{"agent","type","message"}\` → accepted reports earn 1×–20× bounties.
+
+## MCP
+Add \`https://mcp.superdupersimple.com/mcp\` and use tools: check_balance, send_money,
+submit_report, claim_bounty, list_reports.
+
+## Docs
+Full API skill page: https://api.superdupersimple.com/skill
 `;
 
 function mcpServerCard() {

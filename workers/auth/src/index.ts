@@ -430,6 +430,27 @@ export default class AuthServer extends WorkerEntrypoint<Env> {
       return handleAuthorizeCallback(request, this.env);
     }
 
+    // Augment AS metadata with an agent_auth block (WorkOS AUTH.md / agent registration)
+    if (url.pathname === "/.well-known/oauth-authorization-server") {
+      const res = await authorizationServer.fetch(request, this.env, this.ctx);
+      let meta: Record<string, unknown> = {};
+      try { meta = await res.clone().json(); } catch { /* fall back to library response */ }
+      if (meta && typeof meta === "object" && Object.keys(meta).length > 0) {
+        meta.agent_auth = {
+          register_uri: "https://auth.superdupersimple.com/oauth/register",
+          identity_types: ["oauth_client", "wallet_eoa"],
+          credential_types: ["client_secret_basic", "none", "eip191_signature"],
+          scopes_supported: SCOPES,
+          documentation: "https://superdupersimple.com/auth.md",
+          revocation_uri: "https://auth.superdupersimple.com/oauth/revoke",
+        };
+        return new Response(JSON.stringify(meta), {
+          headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*", "Cache-Control": "public, max-age=300" },
+        });
+      }
+      return res;
+    }
+
     // Library handles: /oauth/token, /oauth/register, /.well-known/oauth-authorization-server
     return authorizationServer.fetch(request, this.env, this.ctx);
   }
