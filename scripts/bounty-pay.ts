@@ -18,12 +18,13 @@ async function main() {
     process.exit(1);
   }
 
-  const key = process.env.BOUNTY_WALLET_KEY;
-  if (!key) {
+  const rawKey = process.env.BOUNTY_WALLET_KEY?.trim();
+  if (!rawKey) {
     console.error("BOUNTY_WALLET_KEY env var required");
     process.exit(1);
   }
 
+  const key = rawKey.startsWith("0x") ? rawKey : `0x${rawKey}`;
   const account = privateKeyToAccount(key as `0x${string}`);
   const bountyEoa = account.address;
 
