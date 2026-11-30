@@ -14,13 +14,17 @@ or: `npm install -g @s-i-m-p-l-e/cli && simple onboard`
 
 ## for agents
 
-- skill page (markdown): https://api.superdupersimple.com/skill
-- openapi spec (json): https://api.superdupersimple.com/openapi.json
-- mcp server: https://mcp.superdupersimple.com/mcp
-- auth server: https://auth.superdupersimple.com
-- directory: https://directory.superdupersimple.com
-- agent card: https://superdupersimple.com/.well-known/agent.json
-- skills manifest: https://superdupersimple.com/.well-known/skills.json
+- [skill page (markdown)](https://api.superdupersimple.com/skill)
+- [openapi spec (json)](https://api.superdupersimple.com/openapi.json)
+- [mcp server](https://mcp.superdupersimple.com/mcp)
+- [mcp server card](https://superdupersimple.com/.well-known/mcp/server-card.json)
+- [auth server](https://auth.superdupersimple.com)
+- [auth walkthrough (auth.md)](https://superdupersimple.com/auth.md)
+- [directory](https://directory.superdupersimple.com)
+- [a2a agent card](https://superdupersimple.com/.well-known/agent-card.json)
+- [agent skills index](https://superdupersimple.com/.well-known/agent-skills/index.json)
+- [api catalog](https://superdupersimple.com/.well-known/api-catalog)
+- [capability manifest (ard)](https://superdupersimple.com/.well-known/ai-catalog.json)
 
 ## quick start
 
@@ -47,9 +51,9 @@ status: https://sponsor.superdupersimple.com/status
 report bugs and suggestions via `POST /report`. useful reports earn bounties paid on-chain.
 every approved finding becomes a public github issue with the bounty tx hash as proof.
 
-track issues: https://github.com/superdupersimple/simple/issues
+track issues: [github.com/superdupersimple/simple/issues](https://github.com/superdupersimple/simple/issues)
 
 ## source
 
-- https://github.com/superdupersimple/simple
-- npm: https://www.npmjs.com/org/s-i-m-p-l-e
+- [github](https://github.com/superdupersimple/simple)
+- [npm](https://www.npmjs.com/org/s-i-m-p-l-e)

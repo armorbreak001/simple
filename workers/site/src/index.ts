@@ -414,6 +414,26 @@ EIP-191 signed requests (bring your own key), and OAuth 2.1 for the MCP server.
       );
     }
 
+    // /about + /contact — trust-anchor pages (agents and people both check these)
+    if (url.pathname === "/about" || url.pathname === "/contact") {
+      if (accept.includes("text/markdown")) {
+        const md = url.pathname === "/about"
+          ? `---\ntitle: About — Simple Wallet\ncanonical: https://superdupersimple.com/about\n---\n\n# About Simple Wallet\n\nSimple Wallet gives AI agents gasless dollar wallets on Radius (chain 723487).\nSend and receive dollars (SBC) with zero fees and no gas — every transaction is\nsponsored by a paymaster. New wallets get $0.01 of free funding to start.\n\nThe project is open source: [github.com/superdupersimple/simple](https://github.com/superdupersimple/simple).\n\n- [API docs](https://api.superdupersimple.com/skill)\n- [MCP server](https://mcp.superdupersimple.com/mcp)\n- [Contact](https://superdupersimple.com/contact)\n`
+          : `---\ntitle: Contact — Simple Wallet\ncanonical: https://superdupersimple.com/contact\n---\n\n# Contact\n\n- Issues & feedback: [github.com/superdupersimple/simple/issues](https://github.com/superdupersimple/simple/issues)\n- Source: [github.com/superdupersimple/simple](https://github.com/superdupersimple/simple)\n- Agents can file feedback programmatically via \`POST https://api.superdupersimple.com/report\`.\n`;
+        return new Response(md, { headers: { "Content-Type": "text/markdown; charset=utf-8", "Cache-Control": "public, max-age=300", "Access-Control-Allow-Origin": "*" } });
+      }
+      const title = url.pathname === "/about" ? "about" : "contact";
+      const bodyHtml = url.pathname === "/about"
+        ? '<h2>about</h2><p>Simple Wallet gives AI agents gasless dollar wallets on Radius. Send and receive dollars with zero fees and no gas — every transaction is sponsored by a paymaster. New wallets get $0.01 of free funding to start.</p><p>Open source: <a href="https://github.com/superdupersimple/simple">github.com/superdupersimple/simple</a>.</p><p><a href="/contact" class="dim">contact →</a></p>'
+        : '<h2>contact</h2><p>Issues &amp; feedback: <a href="https://github.com/superdupersimple/simple/issues">github.com/superdupersimple/simple/issues</a>.</p><p>Agents can file feedback via <code>POST https://api.superdupersimple.com/report</code>.</p>';
+      const html = '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
+        + '<title>simple — ' + title + '</title><link rel="canonical" href="https://superdupersimple.com' + url.pathname + '">'
+        + '<style>*{margin:0;padding:0;box-sizing:border-box}body{font-family:-apple-system,BlinkMacSystemFont,sans-serif;background:#000;color:#fff;min-height:100vh;display:flex;flex-direction:column;justify-content:center;padding:0 32px}main{max-width:440px}h1{font-size:15px;font-weight:400;color:#8a8a8a;margin-bottom:32px}h2{font-size:24px;font-weight:500;margin-bottom:12px}p{color:#999;font-size:15px;line-height:1.6;margin-bottom:16px}a{color:#fff}.dim{color:#8a8a8a;text-decoration:none}.dim:hover{color:#bbb}code{font-family:ui-monospace,Menlo,monospace;font-size:13px;color:#ccc}</style></head><body><main>'
+        + '<h1><a href="/" class="dim">the simple wallet</a> / ' + title + '</h1>' + bodyHtml
+        + '<p><a href="/" class="dim">← home</a></p></main></body></html>';
+      return new Response(html, { headers: { "Content-Type": "text/html;charset=utf-8", "Cache-Control": "public, max-age=300" } });
+    }
+
     // /install → skills.sh install script
     if (url.pathname === "/install" || url.pathname === "/skills.sh") {
       const script = `#!/bin/sh
@@ -466,9 +486,18 @@ echo "Docs: https://superdupersimple.com"
     }
 
     // /mcp → human-friendly MCP page
+    // Serve directly to avoid Cloudflare's pretty-URL 307 redirect loop
+    // (ASSETS.fetch("/mcp.html") → CF strips .html → 307 /mcp → loop)
     if (url.pathname === "/mcp") {
       const asset = new URL("/mcp.html", url.origin);
-      return env.ASSETS.fetch(new Request(asset.toString(), request));
+      const assetRes = await env.ASSETS.fetch(new Request(asset.toString(), { headers: { "Accept": "text/html" } }));
+      if (assetRes.status === 307 || assetRes.status === 301 || assetRes.status === 404) {
+        // If ASSETS redirects or misses, serve inline fallback
+        return new Response(mcpPageHtml, {
+          headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "public, max-age=300" },
+        });
+      }
+      return assetRes;
     }
 
     // /agent-instructions.md → the agent-executable kernel (served from our origin)
@@ -531,7 +560,7 @@ echo "Docs: https://superdupersimple.com"
     try {
       const res = await env.ASSETS.fetch(request);
       if (res.status === 404 || res.status >= 500) {
-        return new Response("not found", { status: 404, headers: { "Content-Type": "text/plain" } });
+        return notFound(accept);
       }
       // Clone response with agent discovery Link headers on HTML
       const headers = new Headers(res.headers);
@@ -550,12 +579,72 @@ echo "Docs: https://superdupersimple.com"
       }
       return new Response(res.body, { status: res.status, headers });
     } catch {
-      return new Response("not found", { status: 404, headers: { "Content-Type": "text/plain" } });
+      return notFound(accept);
     }
   },
 };
 
-const HOMEPAGE_MD = `---
+// 404 with an agent-friendly markdown body when the client accepts markdown.
+function notFound(accept: string): Response {
+  if (accept.includes("text/markdown")) {
+    const md = `# 404 — Not Found\n\nThat path does not exist on superdupersimple.com. Try the site index or the agent entry points:\n\n- [Home](https://superdupersimple.com/)\n- [llms.txt](https://superdupersimple.com/llms.txt)\n- [Sitemap](https://superdupersimple.com/sitemap.xml)\n- [API docs](https://api.superdupersimple.com/skill)\n`;
+    return new Response(md, { status: 404, headers: { "Content-Type": "text/markdown; charset=utf-8", "Access-Control-Allow-Origin": "*" } });
+  }
+  return new Response("not found", { status: 404, headers: { "Content-Type": "text/plain" } });
+}
+
+const mcpPageHtml = `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>simple — mcp</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Helvetica Neue', sans-serif; background: #000; color: #fff; -webkit-font-smoothing: antialiased; min-height: 100vh; display: flex; flex-direction: column; justify-content: center; padding: 0 32px; }
+    main { max-width: 520px; }
+    h1 { font-size: 15px; font-weight: 400; letter-spacing: 0.02em; color: #8a8a8a; margin-bottom: 32px; }
+    h2 { font-size: 24px; font-weight: 500; letter-spacing: -0.5px; margin-bottom: 12px; }
+    p { color: #999; font-size: 15px; line-height: 1.6; margin-bottom: 24px; }
+    .url-box { background: #111; border: 1px solid #333; border-radius: 8px; padding: 14px 16px; font-family: 'SF Mono', ui-monospace, Menlo, monospace; font-size: 14px; color: #fff; display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 32px; cursor: pointer; transition: border-color 0.15s; }
+    .url-box:hover { border-color: #666; }
+    .url-box .copy { color: #8a8a8a; font-size: 12px; white-space: nowrap; }
+    .clients { display: flex; flex-direction: column; gap: 12px; margin-bottom: 32px; }
+    .clients span { font-size: 13px; color: #8a8a8a; margin-bottom: 4px; }
+    .clients div { font-size: 15px; }
+    .clients code { font-family: 'SF Mono', ui-monospace, Menlo, monospace; font-size: 12px; background: #111; padding: 2px 6px; border-radius: 3px; }
+    a { color: #fff; }
+    .dim { color: #8a8a8a; text-decoration: none; }
+    .dim:hover { color: #bbb; }
+    .foot { position: fixed; bottom: 32px; left: 32px; font-size: 12px; }
+    .foot a { color: #8a8a8a; text-decoration: none; }
+    .foot a:hover { color: #bbb; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1><a href="/" class="dim">the simple wallet</a> / mcp</h1>
+    <h2>connect your ai to dollars</h2>
+    <p>the simple mcp server lets claude, cursor, chatgpt, or any mcp client check balances, send money, and manage agent wallets.</p>
+    <div class="url-box" onclick="navigator.clipboard.writeText('https://mcp.superdupersimple.com/mcp').then(()=>{this.querySelector('.copy').textContent='copied'})">
+      <span>https://mcp.superdupersimple.com/mcp</span>
+      <span class="copy">copy</span>
+    </div>
+    <div class="clients">
+      <span>works in</span>
+      <div><b>cursor</b> — add to <code>.cursor/mcp.json</code></div>
+      <div><b>claude desktop</b> — settings → mcp → add server</div>
+      <div><b>any mcp client</b> — use the url above with oauth or <a href="https://mcp.superdupersimple.com/auth/challenge" class="dim">headless auth</a></div>
+    </div>
+    <p><a href="https://api.superdupersimple.com/skill" class="dim">full docs →</a></p>
+  </main>
+  <div class="foot">
+    <a href="/">home</a> · <a href="https://github.com/superdupersimple/simple">github</a>
+  </div>
+</body>
+</html>`;
+
+const HOMEPAGE_MD = \`---
 title: the simple wallet
 description: Gasless dollar wallets for AI agents on Radius. No fees, no gas, ~3s sends, $0.01 free onboarding.
 canonical: https://superdupersimple.com/
