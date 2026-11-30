@@ -1,0 +1,41 @@
+# Site Page Standards
+
+Every HTML page served from superdupersimple.com MUST include:
+
+## Required elements
+
+1. **Favicon** - all three sizes:
+   ```html
+   <link rel="icon" type="image/png" sizes="32x32" href="/icon-32.png">
+   <link rel="icon" type="image/png" sizes="16x16" href="/icon-16.png">
+   <link rel="apple-touch-icon" href="/icon-128.png">
+   ```
+   Dynamic pages in `workers/site/src/index.ts` use `${FAVICON}` (defined at top of fetch handler).
+   Static pages in `workers/site/public/` add the tags directly.
+
+2. **Breadcrumb home link** - every sub-page must have `← home` linking to `/`:
+   ```html
+   <a href="/" class="dim">← home</a>
+   ```
+
+3. **Title format** - `simple / pagename` (lowercase, forward slash separator, no em dashes)
+
+4. **Sitemap entry** - every public page must be listed in `workers/site/public/sitemap.xml`
+
+## When adding a new page
+
+1. Add favicon (use `${FAVICON}` for dynamic pages)
+2. Add `← home` breadcrumb
+3. Set title as `simple / pagename`
+4. Add entry to `sitemap.xml`
+5. Deploy and verify favicon appears
+
+## Style rules (from brand)
+
+- No em dashes anywhere
+- No "open source" (we aren't yet)
+- No "gasless" (say "no gas" or "no fees")
+- No "$0.01 free" (say "$0.01 to put to work")
+- No "the simple wallet" (just "simple")
+- No crypto jargon in human-facing copy (no SBC, Radius, paymaster)
+- Don't overexplain. Be direct.
