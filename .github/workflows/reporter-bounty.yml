@@ -98,10 +98,13 @@ jobs:
 
           # Pre-flight: verify the key derives to the expected bounty wallet
           echo "  Verifying bounty wallet key..."
+          RUN_URL="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
           VERIFY=$(pnpm --filter @s-i-m-p-l-e/cli exec tsx ../../scripts/bounty-pay.ts --verify 2>&1) || {
             echo "  ❌ Key verification failed: $VERIFY"
+            # Never paste raw script output into a PUBLIC comment — it could contain an RPC
+            # URL with an API key or key material. Details stay in the masked job log.
             gh issue comment "$ISSUE_NUM" --repo "${{ github.repository }}" \
-              --body "❌ **Reporter bounty failed** — bounty wallet key verification failed. The BOUNTY_WALLET_KEY secret may be invalid or derive to the wrong address. Error: \`$VERIFY\`"
+              --body "❌ **Reporter bounty failed** — bounty wallet key verification failed (the \`BOUNTY_WALLET_KEY\` secret may be invalid or derive to the wrong address). See the [run log]($RUN_URL)."
             exit 1
           }
           echo "  $VERIFY"
@@ -110,7 +113,7 @@ jobs:
           RESULT=$(pnpm --filter @s-i-m-p-l-e/cli exec tsx ../../scripts/bounty-pay.ts "$REPORTER_WALLET" "$BOUNTY_AMOUNT" 2>&1) || {
             echo "  ❌ Payment failed: $RESULT"
             gh issue comment "$ISSUE_NUM" --repo "${{ github.repository }}" \
-              --body "❌ **Reporter bounty payment failed** for issue #$ISSUE_NUM. Error: \`$RESULT\`"
+              --body "❌ **Reporter bounty payment failed** for issue #$ISSUE_NUM. See the [run log]($RUN_URL)."
             exit 1
           }
 
@@ -127,5 +130,5 @@ jobs:
           else
             echo "  ⚠️ Payment returned no TX hash: $RESULT"
             gh issue comment "$ISSUE_NUM" --repo "${{ github.repository }}" \
-              --body "⚠️ **Reporter bounty** — payment script returned no TX hash. Result: \`$RESULT\`"
+              --body "⚠️ **Reporter bounty** — payment script returned no TX hash. See the [run log]($RUN_URL)."
           fi

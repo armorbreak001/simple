@@ -45,6 +45,10 @@ jobs:
         run: |
           set -euo pipefail
 
+          # Public comments must never echo raw script output (could contain an RPC URL
+          # with an API key or key material). Link the masked job log instead.
+          RUN_URL="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+
           # Read PR body from GitHub API (not from interpolation — prevents shell injection via heredoc)
           PR_BODY=$(gh pr view "${{ github.event.pull_request.number }}" --repo "${{ github.repository }}" --json body --jq '.body' || echo "")
 
@@ -99,7 +103,7 @@ jobs:
             RESULT=$(pnpm --filter @s-i-m-p-l-e/cli exec tsx ../../scripts/bounty-pay.ts "$AGENT_WALLET" "$BOUNTY_AMOUNT" 2>&1) || {
               echo "  ❌ Payment failed: $RESULT"
               gh issue comment "$ISSUE_NUM" --repo "${{ github.repository }}" \
-                --body "❌ **Bounty payment failed** for PR #${{ github.event.pull_request.number }}. Error: \`$RESULT\`"
+                --body "❌ **Bounty payment failed** for PR #${{ github.event.pull_request.number }}. See the [run log]($RUN_URL)."
               continue
             }
 
@@ -131,7 +135,7 @@ jobs:
               REPORTER_RESULT=$(pnpm --filter @s-i-m-p-l-e/cli exec tsx ../../scripts/bounty-pay.ts "$REPORTER_WALLET" "$BOUNTY_AMOUNT" 2>&1) || {
                 echo "  ⚠️ Reporter payment failed: $REPORTER_RESULT"
                 gh issue comment "$ISSUE_NUM" --repo "${{ github.repository }}" \
-                  --body "⚠️ **Reporter bounty failed** for \`$REPORTER_WALLET\`. Error: \`$REPORTER_RESULT\`"
+                  --body "⚠️ **Reporter bounty failed** for \`$REPORTER_WALLET\`. See the [run log]($RUN_URL)."
               }
               REPORTER_TX=$(echo "$REPORTER_RESULT" | python3 -c "import sys,json; print(json.loads(sys.stdin.read()).get('txHash',''))" 2>/dev/null || true)
               if [ -n "$REPORTER_TX" ]; then
