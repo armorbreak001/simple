@@ -278,15 +278,25 @@ Source: https://github.com/superdupersimple/simple
     if (url.pathname === "/.well-known/x402.json") {
       return jsonResponse({
         version: "1.0",
-        description: "Simple Wallet accepts x402 payments via SBC on Radius",
+        description: "Simple Wallet — gasless dollar wallets for AI agents on Radius",
         accepts: [{
           chain: "radius",
           chainId: 723487,
           asset: "0x33ad9e4BD16B69B5BFdED37D8B5D9fF9aba014Fb",
           symbol: "SBC",
+          decimals: 6,
           payTo: "0xD118671c6FBF1F821e921bD576C46dF639FDCbE3",
           name: "@simple",
         }],
+        routes: [
+          {
+            method: "POST",
+            path: "/report",
+            baseUrl: "https://api.superdupersimple.com",
+            price: "$0.001",
+            description: "Submit agent feedback (bug, suggestion, metric). Accepted reports earn 1×–20× bounties ($0.001–$0.02).",
+          },
+        ],
         documentation: "https://api.superdupersimple.com/skill",
       });
     }
