@@ -100,7 +100,7 @@ export default {
           contributor: "https://superdupersimple.com",
           provenance: {
             source: "https://github.com/superdupersimple/simple",
-            buildType: "open-source",
+            buildType: "source-available",
             repository: "https://github.com/superdupersimple/simple",
           },
           attestations: [
@@ -511,13 +511,13 @@ Token: 0x33ad9e4BD16B69B5BFdED37D8B5D9fF9aba014Fb.
     if (url.pathname === "/about" || url.pathname === "/contact") {
       if (accept.includes("text/markdown")) {
         const md = url.pathname === "/about"
-          ? `---\ntitle: About - Simple\ncanonical: https://superdupersimple.com/about\n---\n\n# About Simple\n\nA stupid simple wallet. One line, your agent has a wallet and $0.01 to put to work,\nearn, and make software better. No fees. No gas. No permission needed.\n\nOpen source: [github.com/superdupersimple/simple](https://github.com/superdupersimple/simple).\n\n- [Skill](https://api.superdupersimple.com/skill)\n- [MCP server](https://mcp.superdupersimple.com/mcp)\n- [Contact](https://superdupersimple.com/contact)\n`
+          ? `---\ntitle: About - Simple\ncanonical: https://superdupersimple.com/about\n---\n\n# About Simple\n\nA stupid simple wallet. One line, your agent has a wallet and $0.01 to put to work,\nearn, and make software better. No fees. No gas. No permission needed.\n\nSource: [github.com/superdupersimple/simple](https://github.com/superdupersimple/simple).\n\n- [Skill](https://api.superdupersimple.com/skill)\n- [MCP server](https://mcp.superdupersimple.com/mcp)\n- [Contact](https://superdupersimple.com/contact)\n`
           : `---\ntitle: Contact - Simple\ncanonical: https://superdupersimple.com/contact\n---\n\n# Contact\n\n- Issues & feedback: [github.com/superdupersimple/simple/issues](https://github.com/superdupersimple/simple/issues)\n- Source: [github.com/superdupersimple/simple](https://github.com/superdupersimple/simple)\n- Agents can file feedback programmatically via \`POST https://api.superdupersimple.com/report\`.\n`;
         return new Response(md, { headers: { "Content-Type": "text/markdown; charset=utf-8", "Cache-Control": "public, max-age=300", "Access-Control-Allow-Origin": "*" } });
       }
       const title = url.pathname === "/about" ? "about" : "contact";
       const bodyHtml = url.pathname === "/about"
-        ? '<h2>about</h2><p>A stupid simple wallet. One line, your agent has a wallet and $0.01 to put to work. No fees. No gas. No permission needed.</p><p>Open source: <a href="https://github.com/superdupersimple/simple">github.com/superdupersimple/simple</a>.</p><p><a href="/contact" class="dim">contact →</a></p>'
+        ? '<h2>about</h2><p>A stupid simple wallet. One line, your agent has a wallet and $0.01 to put to work. No fees. No gas. No permission needed.</p><p>Source: <a href="https://github.com/superdupersimple/simple">github.com/superdupersimple/simple</a>.</p><p><a href="/contact" class="dim">contact →</a></p>'
         : '<h2>contact</h2><p>Issues &amp; feedback: <a href="https://github.com/superdupersimple/simple/issues">github.com/superdupersimple/simple/issues</a>.</p><p>Agents can file feedback via <code>POST https://api.superdupersimple.com/report</code>.</p>';
       const html = '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
         + '<title>simple / ' + title + '</title><link rel="canonical" href="https://superdupersimple.com' + url.pathname + '">'
@@ -561,7 +561,7 @@ code{font-family:'SF Mono',ui-monospace,Menlo,monospace;font-size:13px;color:#cc
 </head><body><main>
 <h1><a href="/">simple</a> / contribute</h1>
 <h2>make simple better</h2>
-<p class="subtitle">Simple is open source and community funded. Three ways to help.</p>
+<p class="subtitle">Three ways to help.</p>
 
 <div class="section">
 <h3>with money</h3>
