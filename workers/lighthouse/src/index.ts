@@ -232,7 +232,14 @@ class DOKVProxy {
       } catch { /* KV fallback is best-effort */ }
     }
 
-    return { keys: keys.map(name => ({ name })), list_complete: true };
+    // Sort lexicographically ascending and apply the limit. The DO and KV sources
+    // are each individually sorted, but the merge is not — without this, ordered
+    // indexes (idx: oldest-first, ridx: newest-first) return wrong order and limit
+    // is not honored across the two sources (#85).
+    keys.sort();
+    const limited = opts?.limit && opts.limit > 0 ? keys.slice(0, opts.limit) : keys;
+
+    return { keys: limited.map(name => ({ name })), list_complete: true };
   }
 }
 
@@ -4227,8 +4234,7 @@ app.post("/reports/reindex", async (c) => {
   if (!bearer) return c.json({ ok: false, reason: "auth_required" }, 403);
   if (!(await reportsReadAuthorized(bearer, c.env))) return c.json({ ok: false, reason: "unauthorized" }, 403);
 
-  const cursor = c.req.query("cursor") || undefined;
-  const list = await c.env.REPORTS.list({ prefix: "idx:", limit: 1000, cursor });
+  const list = await c.env.REPORTS.list({ prefix: "idx:", limit: 100000 });
 
   let written = 0;
   for (const key of list.keys) {
@@ -4243,8 +4249,7 @@ app.post("/reports/reindex", async (c) => {
     written++;
   }
 
-  const done = (list as { list_complete?: boolean }).list_complete !== false && !(list as { cursor?: string }).cursor;
-  return c.json({ ok: true, scanned: list.keys.length, written, cursor: (list as { cursor?: string }).cursor ?? null, done });
+  return c.json({ ok: true, scanned: list.keys.length, written, done: true });
 });
 
 // Human approves a report → agent earns bounty

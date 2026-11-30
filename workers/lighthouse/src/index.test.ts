@@ -158,8 +158,10 @@ function createMockKV() {
       return Promise.resolve();
     }),
     list: vi.fn(({ prefix, limit }: { prefix?: string; limit?: number } = {}) => {
+      // Real Cloudflare KV / DO storage list returns keys in ascending UTF-8 order.
       const matching = [...store.keys()]
         .filter((k) => !prefix || k.startsWith(prefix))
+        .sort()
         .slice(0, limit ?? 100)
         .map((name) => ({ name }));
       return Promise.resolve({ keys: matching });
@@ -967,6 +969,30 @@ describe("Lighthouse /report", () => {
     const { id } = await submit.json() as { id: string };
     const keys = [...reportsKV._store.keys()];
     expect(keys.some((k) => k.startsWith("ridx:suggestion:") && k.endsWith(id))).toBe(true);
+  });
+
+  it("GET /reports?order=desc returns newest reports first (#85)", async () => {
+    const env = { ...makeEnv(), REPORTS_READ_TOKEN: "ro-token-85" };
+    const agent = "0xABCDEF1234567890abcdef1234567890ABCDEF12";
+    // Submit three in order; each gets a later timestamp.
+    const ids: string[] = [];
+    for (const msg of ["oldest", "middle", "newest"]) {
+      const r = await app.fetch(new Request("http://localhost/report", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ agent, type: "error", message: msg }),
+      }), env as never);
+      ids.push((await r.json() as { id: string }).id);
+      await new Promise((res) => setTimeout(res, 2)); // ensure distinct ms
+    }
+
+    const res = await app.fetch(new Request("http://localhost/reports?type=error&order=desc&limit=3", {
+      headers: { Authorization: "Bearer ro-token-85" },
+    }), env as never);
+    expect(res.status).toBe(200);
+    const body = await res.json() as { reports: { message: string }[] };
+    expect(body.reports[0].message).toBe("newest");
+    expect(body.reports[body.reports.length - 1].message).toBe("oldest");
   });
 
   it("POST /reports/reindex backfills ridx from legacy idx keys (#85)", async () => {
