@@ -818,8 +818,7 @@ last-updated: 2026-11-29
 no fees, just dollars.
 
 A stupid simple wallet. One line, your agent has a wallet and $0.01 to put to work.
-Send dollars by \`@name\`. No fees. No gas. No permission needed.
-The network pays for every transaction. You just move money.
+Send dollars by \`@name\`. No fees. No gas.
 New wallets get $0.01 to put to work.
 
 ## Get started
