@@ -528,10 +528,12 @@ async function economy() {
 
   let successful = 0, failedTx = 0, rateLimited = 0;
 
-  const TX_WAVE = 5;
+  const TX_WAVE = parseInt(process.env.TX_WAVE ?? "10", 10);
   for (let w = 0; w < Math.ceil(txPlan.length / TX_WAVE); w++) {
     const wave = txPlan.slice(w * TX_WAVE, (w + 1) * TX_WAVE);
-    await Promise.all(wave.map(async (tx) => {
+
+    // Phase 1: Prepare all in parallel
+    const prepared = await Promise.all(wave.map(async (tx) => {
       try {
         const prepRes = await fetch(`${LIGHTHOUSE}/send/prepare`, {
           method: "POST", headers: { "Content-Type": "application/json" },
@@ -541,20 +543,46 @@ async function economy() {
         if (!prep.ok || !prep.userOpHash) {
           if (prep.reason?.includes("rate") || prepRes.status === 429) rateLimited++;
           else failedTx++;
-          return;
+          return null;
         }
         const account = privateKeyToAccount(tx.sender.privateKey);
         const signature = await account.signMessage({ message: { raw: prep.userOpHash as `0x${string}` } });
-        const execRes = await fetch(`${LIGHTHOUSE}/send/execute`, {
-          method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ sessionId: prep.sessionId, signature }),
-        });
-        const exec = await execRes.json() as { ok: boolean; reason?: string };
-        if (exec.ok) { successful++; tx.sender.txCount++; } else {
-          if (exec.reason?.includes("rate")) rateLimited++; else failedTx++;
-        }
-      } catch { failedTx++; }
+        return { tx, sessionId: prep.sessionId!, signature };
+      } catch { failedTx++; return null; }
     }));
+
+    // Phase 2: Batch execute all signed operations in one call (#43)
+    const ops = prepared.filter((p): p is NonNullable<typeof p> => p !== null);
+    if (ops.length > 0) {
+      try {
+        const batchRes = await fetch(`${LIGHTHOUSE}/send/batch/execute`, {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ operations: ops.map(o => ({ sessionId: o.sessionId, signature: o.signature })) }),
+        });
+        const batch = await batchRes.json() as { ok: boolean; results?: { ok: boolean; reason?: string }[] };
+        if (batch.results) {
+          batch.results.forEach((r, i) => {
+            if (r.ok) { successful++; ops[i].tx.sender.txCount++; }
+            else if (r.reason?.includes("rate")) rateLimited++;
+            else failedTx++;
+          });
+        }
+      } catch {
+        // Fallback: execute individually if batch fails
+        for (const op of ops) {
+          try {
+            const execRes = await fetch(`${LIGHTHOUSE}/send/execute`, {
+              method: "POST", headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ sessionId: op.sessionId, signature: op.signature }),
+            });
+            const exec = await execRes.json() as { ok: boolean; reason?: string };
+            if (exec.ok) { successful++; op.tx.sender.txCount++; } else {
+              if (exec.reason?.includes("rate")) rateLimited++; else failedTx++;
+            }
+          } catch { failedTx++; }
+        }
+      }
+    }
     if (w < Math.ceil(txPlan.length / TX_WAVE) - 1) await sleep(300);
   }
 

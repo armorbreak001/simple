@@ -2260,6 +2260,67 @@ app.post("/send/execute", async (c) => {
   }
 });
 
+// ── Batch execute: submit multiple signed sessions in parallel (#43) ──
+// Accepts an array of {sessionId, signature} and fires them concurrently via Promise.allSettled.
+// Each session is processed independently — partial failures don't cascade.
+// This eliminates N sequential /send/execute round trips → 1 batch call.
+app.post("/send/batch/execute", async (c) => {
+  const body = await c.req.json<{
+    operations: { sessionId: string; signature: string }[];
+  }>().catch(() => null);
+
+  if (!body?.operations || !Array.isArray(body.operations) || body.operations.length === 0) {
+    return c.json({
+      ok: false,
+      reason: "missing_operations",
+      hint: 'POST {"operations":[{"sessionId":"...","signature":"0x..."},...]}'
+    }, 400);
+  }
+  if (body.operations.length > 20) {
+    return c.json({ ok: false, reason: "max_20_operations", hint: "Split into batches of 20" }, 400);
+  }
+
+  // Validate all signatures upfront before touching sessions
+  for (const op of body.operations) {
+    if (!op.sessionId || !op.signature) {
+      return c.json({ ok: false, reason: "invalid_operation", hint: "Each operation needs sessionId and signature" }, 400);
+    }
+    if (!/^0x[0-9a-fA-F]{130}$/.test(op.signature)) {
+      return c.json({ ok: false, reason: "invalid_signature", sessionId: op.sessionId, hint: "Expected 65 bytes: 0x + r(32) + s(32) + v(1)" }, 400);
+    }
+  }
+
+  // Process each operation concurrently by calling /send/execute internally
+  const results = await Promise.allSettled(
+    body.operations.map(async (op) => {
+      const req = new Request("http://localhost/send/execute", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ sessionId: op.sessionId, signature: op.signature }),
+      });
+      const res = await app.fetch(req, c.env);
+      const result = await res.json() as Record<string, unknown>;
+      return { sessionId: op.sessionId, status: res.status, ...result };
+    })
+  );
+
+  const outcomes = results.map((r, i) => {
+    if (r.status === "fulfilled") return r.value;
+    return { sessionId: body.operations[i].sessionId, ok: false, reason: "internal_error", error: (r.reason as Error)?.message };
+  });
+
+  const succeeded = outcomes.filter((o: any) => o.ok).length;
+  const failed = outcomes.length - succeeded;
+
+  return c.json({
+    ok: failed === 0,
+    total: outcomes.length,
+    succeeded,
+    failed,
+    results: outcomes,
+  });
+});
+
 // ── Propose / Approve — agent proposes, human signs ──
 
 interface Proposal {
@@ -6338,6 +6399,18 @@ app.get("/openapi.json", (c) => {
           responses: {
             "200": jsonResp("Transaction executed", { type: "object", properties: { ok: { type: "boolean" }, txHash: { type: "string" }, receipt: { type: "object" } } }),
             "400": errResp("Invalid signature or expired session"),
+          },
+        },
+      },
+      "/send/batch/execute": {
+        post: {
+          tags: ["Send"],
+          summary: "Submit multiple signed UserOps in parallel (#43)",
+          description: "Accepts up to 20 {sessionId, signature} pairs and executes them concurrently. Each operation is independent — partial failures don't block others. Use after calling /send/prepare or /send/batch/prepare for each operation. This eliminates N sequential /send/execute round trips.",
+          requestBody: { content: { "application/json": { schema: { type: "object", properties: { operations: { type: "array", items: { type: "object", properties: { sessionId: { type: "string" }, signature: { type: "string" } }, required: ["sessionId", "signature"] }, maxItems: 20 } }, required: ["operations"] } } } },
+          responses: {
+            "200": jsonResp("Batch results", { type: "object", properties: { ok: { type: "boolean" }, total: { type: "number" }, succeeded: { type: "number" }, failed: { type: "number" }, results: { type: "array" } } }),
+            "400": errResp("Invalid operations"),
           },
         },
       },

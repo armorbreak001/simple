@@ -3336,3 +3336,87 @@ describe("History — on-chain fallback (#45)", () => {
     expect(typeof body.backfilled).toBe("number");
   });
 });
+
+describe("Batch execute (#43)", () => {
+  let app: any;
+
+  beforeEach(async () => {
+    vi.resetModules();
+    const mod = await import("./index");
+    app = mod.default;
+  });
+
+  function makeEnv() {
+    return {
+      FUNDED: createMockKV() as unknown as KVNamespace,
+      REPORTS: createMockKV() as unknown as KVNamespace,
+      LIGHTHOUSE_KEY: "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80",
+      RADIUS_RPC: "https://rpc.radiustech.xyz",
+      RELAY_URL: "https://relay.test",
+      CLAIM_LOCK: createMockClaimLock(),
+    };
+  }
+
+  it("POST /send/batch/execute rejects empty operations", async () => {
+    const env = makeEnv();
+    const res = await app.fetch(new Request("http://localhost/send/batch/execute", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ operations: [] }),
+    }), env as never);
+    expect(res.status).toBe(400);
+    const body = await res.json() as any;
+    expect(body.reason).toBe("missing_operations");
+  });
+
+  it("POST /send/batch/execute rejects >20 operations", async () => {
+    const env = makeEnv();
+    const ops = Array.from({ length: 21 }, (_, i) => ({
+      sessionId: `s-${i}`,
+      signature: "0x" + "ab".repeat(65),
+    }));
+    const res = await app.fetch(new Request("http://localhost/send/batch/execute", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ operations: ops }),
+    }), env as never);
+    expect(res.status).toBe(400);
+    const body = await res.json() as any;
+    expect(body.reason).toBe("max_20_operations");
+  });
+
+  it("POST /send/batch/execute rejects invalid signature format", async () => {
+    const env = makeEnv();
+    const res = await app.fetch(new Request("http://localhost/send/batch/execute", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ operations: [{ sessionId: "s-1", signature: "0xbad" }] }),
+    }), env as never);
+    expect(res.status).toBe(400);
+    const body = await res.json() as any;
+    expect(body.reason).toBe("invalid_signature");
+  });
+
+  it("POST /send/batch/execute handles expired sessions gracefully", async () => {
+    const env = makeEnv();
+    const validSig = "0x" + "ab".repeat(65);
+    const res = await app.fetch(new Request("http://localhost/send/batch/execute", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ operations: [
+        { sessionId: "expired-1", signature: validSig },
+        { sessionId: "expired-2", signature: validSig },
+      ] }),
+    }), env as never);
+    expect(res.status).toBe(200);
+    const body = await res.json() as any;
+    expect(body.total).toBe(2);
+    expect(body.succeeded).toBe(0);
+    expect(body.failed).toBe(2);
+    // Each result should report the expired session
+    for (const r of body.results) {
+      expect(r.ok).toBe(false);
+      expect(r.reason).toMatch(/session_expired|internal_error/);
+    }
+  });
+});
