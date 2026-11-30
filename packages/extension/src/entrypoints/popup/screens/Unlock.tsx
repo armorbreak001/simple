@@ -1,10 +1,11 @@
 import { useState, useEffect } from "react";
 import { PASSWORD_MIN_LENGTH } from "@simple/core";
 
-export function Unlock({ onUnlocked }: { onUnlocked: () => void }) {
+export function Unlock({ onUnlocked, onReset }: { onUnlocked: () => void; onReset: () => void }) {
   const [password, setPassword] = useState("");
   const [unlocking, setUnlocking] = useState(false);
   const [error, setError] = useState("");
+  const [confirmReset, setConfirmReset] = useState(false);
 
   // Password upgrade flow
   const [upgradeRequired, setUpgradeRequired] = useState(false);
@@ -143,6 +144,39 @@ export function Unlock({ onUnlocked }: { onUnlocked: () => void }) {
     );
   }
 
+  // ── Reset confirmation screen ──
+  if (confirmReset) {
+    return (
+      <div className="flex flex-col h-screen">
+        <div className="flex-1 flex flex-col items-center justify-center px-8 text-center">
+          <div className="w-16 h-16 bg-danger/10 rounded-2xl flex items-center justify-center mb-5">
+            <span className="text-3xl font-bold text-danger">!</span>
+          </div>
+          <h1 className="text-xl font-semibold mb-2">Reset wallet</h1>
+          <p className="text-sm text-text-secondary leading-relaxed mb-6">
+            This will erase your wallet from this device. You will need your 12-word recovery phrase to restore it. Your funds are safe on-chain.
+          </p>
+          <button
+            onClick={() => {
+              chrome.runtime.sendMessage({ type: "SIGN_OUT" }, () => {
+                onReset();
+              });
+            }}
+            className="w-full py-3.5 bg-danger text-white rounded-xl font-medium text-base hover:opacity-90 transition-opacity active:scale-[0.98]"
+          >
+            Erase and Reset
+          </button>
+          <button
+            onClick={() => setConfirmReset(false)}
+            className="mt-3 text-sm text-text-secondary hover:text-text-primary transition-colors"
+          >
+            Cancel
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   // ── Normal unlock screen ──
   return (
     <div className="flex flex-col h-screen">
@@ -179,6 +213,12 @@ export function Unlock({ onUnlocked }: { onUnlocked: () => void }) {
           ) : (
             "Unlock"
           )}
+        </button>
+        <button
+          onClick={() => setConfirmReset(true)}
+          className="mt-4 text-sm text-text-secondary hover:text-text-primary transition-colors"
+        >
+          Forgot password?
         </button>
       </div>
     </div>

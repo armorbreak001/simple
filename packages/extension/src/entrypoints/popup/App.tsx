@@ -145,6 +145,9 @@ export function App() {
             else setScreen("home");
           });
         }}
+        onReset={async () => {
+          await refreshState();
+        }}
       />
     );
   }
