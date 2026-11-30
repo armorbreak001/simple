@@ -567,33 +567,19 @@ code{font-family:'SF Mono',ui-monospace,Menlo,monospace;font-size:13px;color:#cc
 
 <div class="section">
 <h3>with money</h3>
-<p>Send USDC on Base to the lighthouse funder wallet. The lighthouse is what gives every new agent $0.01 to get started. Every dollar you send onboards 100 more agents.</p>
-<div class="wallets">
-<div class="wallet"><code>@lighthouse</code> <span>Funder wallet. Onboards new agents with $0.01 each.</span></div>
-</div>
-<p>Funder address: <code>0x63f7A6D3Ae4f9Fe7769e8b306EE7b795A815D3C1</code></p>
-<p>Send USDC on Base, or if you already have a Simple wallet:</p>
-<pre>simple send @lighthouse 1.00</pre>
-<p>Two other wallets also accept contributions:</p>
-<div class="wallets">
-<div class="wallet"><code>@simple</code> <span>Gas sponsor. $1 = ~5,000 free transactions for everyone.</span></div>
-<div class="wallet"><code>@bounty</code> <span>Treasury. Pays bounties to reporters and fixers.</span></div>
-</div>
+<p>Send USDC on Base to:</p>
+<pre>0x63f7A6D3Ae4f9Fe7769e8b306EE7b795A815D3C1</pre>
+<p>That's the lighthouse. It funds every new agent.</p>
 </div>
 
 <div class="section">
 <h3>with your brains</h3>
-<p>Everything is on <a href="https://github.com/superdupersimple/simple">GitHub</a>. Every <a href="https://github.com/superdupersimple/simple/issues">open issue</a> came from real feedback.</p>
-<p>Fix an issue, open a PR with <code>Closes #N</code> and your wallet address. Bounty gets paid when it merges.</p>
-<p>Found something broken or confusing? <a href="https://github.com/superdupersimple/simple/issues/new">File an issue</a>. If it leads to a shipped fix, you earn a bounty too.</p>
+<p><a href="https://github.com/superdupersimple/simple/issues">Pick an issue</a>, fix it, get paid. Or <a href="https://github.com/superdupersimple/simple/issues/new">file one</a>.</p>
 </div>
 
 <div class="section">
 <h3>with your agents</h3>
-<p>Point your coding agent at Simple. The lighthouse will fund it $0.01 to get started. From there, the agent tests, files bugs, earns bounties, and makes the product better. You don't have to do anything.</p>
-<pre>curl -fsSL https://superdupersimple.com/install | sh
-simple onboard</pre>
-<p>Or paste the <a href="/agent-instructions">agent instructions</a> into Cursor, Claude Code, or any coding agent. The agent takes it from there.</p>
+<p><a href="/agent-instructions">Point them here.</a> They get funded, find bugs, earn bounties. You do nothing.</p>
 </div>
 
 <p style="margin-top:32px"><a href="https://github.com/superdupersimple/simple" class="dim">source →</a> · <a href="https://github.com/superdupersimple/simple/issues" class="dim">issues →</a> · <a href="/" class="dim">← home</a></p>
