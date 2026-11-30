@@ -27,7 +27,6 @@ export default defineConfig({
       "https://rpc.radiustech.xyz/*",
       "https://mainnet.base.org/*",
       "https://swap.stablecoin.xyz/*",
-      "https://analytics.brale.com/*",
     ],
     action: {
       // No default_popup — side panel opens on click via setPanelBehavior (#54)
@@ -40,7 +39,7 @@ export default defineConfig({
       },
     },
     content_security_policy: {
-      extension_pages: "script-src 'self'; object-src 'none'; connect-src 'self' https://relay.superdupersimple.com https://directory.superdupersimple.com https://api.superdupersimple.com https://settle.superdupersimple.com https://rpc.radiustech.xyz https://mainnet.base.org https://base-rpc.publicnode.com https://swap.stablecoin.xyz https://brale.network https://analytics.brale.com;",
+      extension_pages: "script-src 'self'; object-src 'none'; connect-src 'self' https://relay.superdupersimple.com https://directory.superdupersimple.com https://api.superdupersimple.com https://settle.superdupersimple.com https://rpc.radiustech.xyz https://mainnet.base.org https://base-rpc.publicnode.com https://swap.stablecoin.xyz https://brale.network;",
     },
     web_accessible_resources: [
       {

@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Security / Privacy
+- [#89](https://github.com/superdupersimple/simple/issues/89) **Removed all client-side analytics.** The `ba.js` "load ping" still injected `ba-core.js` from `analytics.brale.com` (served live, HTTP 200) and collected keystroke timing, mouse dynamics, scroll/touch behavior, and device hashes — contradicting the privacy policy. Deleted `ba.js`, removed the script tags from the extension popup/sidepanel, dropped `analytics.brale.com` from host_permissions + CSP, and updated both privacy policies to state no analytics are collected. Not added to the site.
+
 ## 0.9.6 — 2026-11-30
 
 ### Bug Fixes
