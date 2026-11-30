@@ -1,0 +1,30 @@
+{
+  "object" : {
+    "artifacts" : [
+
+    ],
+    "dependencies" : [
+      {
+        "basedOn" : null,
+        "packageRef" : {
+          "identity" : "swift-secp256k1",
+          "kind" : "remoteSourceControl",
+          "location" : "https://github.com/21-DOT-DEV/swift-secp256k1",
+          "name" : "swift-secp256k1"
+        },
+        "state" : {
+          "checkoutState" : {
+            "revision" : "ba04e9db3567bf345af7334b8e9be5727a73cc42",
+            "version" : "0.25.1"
+          },
+          "name" : "sourceControlCheckout"
+        },
+        "subpath" : "swift-secp256k1"
+      }
+    ],
+    "prebuilts" : [
+
+    ]
+  },
+  "version" : 7
+}

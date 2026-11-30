@@ -80,7 +80,10 @@ export async function test(args: string[]): Promise<void> {
   let t0 = Date.now();
   if (!creds) {
     if (!json) console.log("\n1️⃣  Onboard — generating wallet...");
-    await onboard(args);
+    // Run onboard as a sub-step: in --json mode onboard's succeed() would
+    // process.exit(0) and kill the whole test after step 1 (#84). exit:false
+    // keeps it silent and non-exiting so steps 2–8 run.
+    await onboard(args, { exit: false });
     creds = loadCredentials(store);
     results.push({
       step: 1,

@@ -9,7 +9,14 @@ import { generateWallet, LIGHTHOUSE_URL } from "@s-i-m-p-l-e/agent";
 import { resolveStore, saveCredentials, walletExists, isFileOnly, storageMode } from "../store.js";
 import { succeed } from "../output.js";
 
-export async function onboard(args: string[]): Promise<void> {
+/**
+ * @param opts.exit  When false, onboard runs as a sub-step: it never calls
+ *   process.exit and, in --json mode, emits no stdout (so a caller like
+ *   `simple test --json` can keep running and print its own single JSON line).
+ *   Defaults to true, preserving standalone-CLI behavior. (#84)
+ */
+export async function onboard(args: string[], opts: { exit?: boolean } = {}): Promise<void> {
+  const exitWhenDone = opts.exit !== false;
   if (args.includes("--help") || args.includes("-h")) {
     console.log(`
   simple onboard [options]
@@ -48,13 +55,17 @@ export async function onboard(args: string[]): Promise<void> {
   // Check for existing wallet
   const existing = walletExists(store);
   if (existing) {
-    succeed(json, { existing: true, eoa: existing.eoa, smartAccount: existing.smartAccount, store });
-    console.log("🤖 Simple Wallet — Onboard\n");
-    console.log("✅ Existing wallet found");
-    console.log(`   EOA: ${existing.eoa}`);
-    console.log(`   SA:  ${existing.smartAccount}`);
-    console.log(`   Store: ${store}`);
-    console.log(`\nRun 'simple balance' to check your funds.`);
+    // In --json mode succeed() prints one line and exits; skip it entirely when
+    // running as a sub-step (exit:false) so the caller keeps control of stdout.
+    if (exitWhenDone) succeed(json, { existing: true, eoa: existing.eoa, smartAccount: existing.smartAccount, store });
+    if (!json) {
+      console.log("🤖 Simple Wallet — Onboard\n");
+      console.log("✅ Existing wallet found");
+      console.log(`   EOA: ${existing.eoa}`);
+      console.log(`   SA:  ${existing.smartAccount}`);
+      console.log(`   Store: ${store}`);
+      console.log(`\nRun 'simple balance' to check your funds.`);
+    }
     return;
   }
 
@@ -101,10 +112,13 @@ export async function onboard(args: string[]): Promise<void> {
   }
 
   const mode = storageMode(store);
-  succeed(json, { existing: false, eoa: creds.eoa, smartAccount: creds.smartAccount, store, storage: mode, funded, fundError });
+  // In --json mode this prints one line and exits; skip it when run as a sub-step.
+  if (exitWhenDone) succeed(json, { existing: false, eoa: creds.eoa, smartAccount: creds.smartAccount, store, storage: mode, funded, fundError });
 
-  console.log(`\n   Store: ${store}`);
-  console.log(`🔑 Private key: ${keychain ? `OS keychain (${mode})` : "wallet.json (0600)"}`);
-  if (!keychain && !forceFile) console.log(`   ℹ️  Using encrypted file storage (wallet.json, 0600) — no OS keychain on this system.`);
-  console.log(`\nRun 'simple balance' to check your funds.`);
+  if (!json) {
+    console.log(`\n   Store: ${store}`);
+    console.log(`🔑 Private key: ${keychain ? `OS keychain (${mode})` : "wallet.json (0600)"}`);
+    if (!keychain && !forceFile) console.log(`   ℹ️  Using encrypted file storage (wallet.json, 0600) — no OS keychain on this system.`);
+    console.log(`\nRun 'simple balance' to check your funds.`);
+  }
 }
