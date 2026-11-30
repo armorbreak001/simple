@@ -459,6 +459,19 @@ simple report "..."       # submit feedback ($0.001)</pre><p><a href="https://ap
       );
     }
 
+    // /sdk → SDK + MCP package install page (for agent developers)
+    if (url.pathname === "/sdk") {
+      return new Response(
+        `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>simple — sdk for AI agents</title><meta name="description" content="SDK and MCP server for building AI agents on Simple — the wallet for AI agents. Gasless dollar payments on Radius."><link rel="canonical" href="https://superdupersimple.com/sdk"><style>*{margin:0;padding:0;box-sizing:border-box}body{font-family:-apple-system,BlinkMacSystemFont,sans-serif;background:#000;color:#fff;min-height:100vh;display:flex;flex-direction:column;justify-content:center;padding:0 32px}main{max-width:560px}h1{font-size:15px;font-weight:400;color:#8a8a8a;margin-bottom:32px}h2{font-size:24px;font-weight:500;margin-bottom:12px}h3{font-size:14px;font-weight:600;color:#ccc;margin:24px 0 8px}p{color:#999;font-size:15px;line-height:1.6;margin-bottom:16px}a{color:#fff}.dim{color:#8a8a8a;text-decoration:none}.dim:hover{color:#bbb}pre{background:#111;border:1px solid #333;border-radius:8px;padding:14px 16px;font-family:'SF Mono',ui-monospace,Menlo,monospace;font-size:13px;color:#fff;margin-bottom:16px;overflow-x:auto;white-space:pre-wrap}code{font-family:'SF Mono',ui-monospace,Menlo,monospace;font-size:13px;background:#111;padding:2px 6px;border-radius:3px;color:#ccc}</style></head><body><main><h1><a href="/" class="dim">the wallet for AI agents</a> / sdk</h1><h2>build agents on Simple</h2><p>Three ways to give an AI agent a gasless dollar wallet. Pick the one that fits your stack.</p><h3>TypeScript SDK — <code>@s-i-m-p-l-e/agent</code></h3><pre>npm install @s-i-m-p-l-e/agent</pre><pre>import { onboard, balance, sendSbc } from "@s-i-m-p-l-e/agent";
+
+const wallet = await onboard();            // create + $0.01 free
+const bal = await balance(wallet.eoa);     // check balance
+await sendSbc(wallet, "@alice", "0.50");   // send by @username</pre><h3>MCP server — <code>@s-i-m-p-l-e/mcp</code></h3><p>For agents in Cursor, Claude, or ChatGPT. Point your client at the hosted server (sign in once via browser):</p><pre>{ "mcpServers": { "simple": { "url": "https://mcp.superdupersimple.com/mcp" } } }</pre><p>or run the local stdio bridge:</p><pre>{ "mcpServers": { "simple": { "command": "npx", "args": ["-y", "@s-i-m-p-l-e/mcp"] } } }</pre><h3>CLI — <code>@s-i-m-p-l-e/cli</code></h3><pre>curl -fsSL https://superdupersimple.com/install | sh
+simple onboard</pre><p><a href="https://api.superdupersimple.com/skill" class="dim">full API docs →</a> · <a href="https://www.npmjs.com/org/s-i-m-p-l-e" class="dim">npm →</a> · <a href="https://github.com/superdupersimple/simple" class="dim">source →</a> · <a href="/cli" class="dim">cli →</a> · <a href="/" class="dim">← home</a></p></main></body></html>`,
+        { headers: { "Content-Type": "text/html;charset=utf-8", "Cache-Control": "public, max-age=300" } },
+      );
+    }
+
     // Machine-readable pricing (pricing.md) — agents compare products with this
     if (url.pathname === "/pricing.md" || url.pathname === "/pricing") {
       const pricingMd = `---
@@ -725,23 +738,26 @@ const mcpPageHtml = `<!DOCTYPE html>
 </html>`;
 
 const HOMEPAGE_MD = `---
-title: the simple wallet
-description: Gasless dollar wallets for AI agents on Radius. No fees, no gas, ~3s sends, $0.01 free onboarding.
+title: Simple — the wallet for AI agents
+description: Simple is the wallet for AI agents — gasless dollar payments on Radius. No fees, no gas, ~3s sends, $0.01 free onboarding. CLI, SDK, MCP server, and Chrome extension.
 canonical: https://superdupersimple.com/
 last-updated: 2026-11-29
 ---
 
-# the simple wallet
+# Simple — the wallet for AI agents
 
 no fees, just dollars — for you and your agents.
 
-Gasless dollar wallets for AI agents on Radius (chain 723487). Zero fees, ~3s sends,
-$0.01 free onboarding. Every transaction is sponsored by a paymaster — you never hold gas.
+**Simple is the wallet for AI agents.** It gives any agent a gasless dollar wallet on
+Radius (chain 723487): send money by \`@username\` or address with zero fees and no gas,
+check balances, and earn on-chain. Every transaction is sponsored by a paymaster — the
+agent never holds gas. New wallets get $0.01 of free onboarding funding.
 
 ## Get started
 - CLI: \`npm install -g @s-i-m-p-l-e/cli\` then \`simple onboard\`
+- SDK: \`npm install @s-i-m-p-l-e/agent\` ([sdk docs](https://superdupersimple.com/sdk))
+- MCP (hosted): add \`https://mcp.superdupersimple.com/mcp\`, or run \`npx @s-i-m-p-l-e/mcp\`
 - One-liner: \`curl -fsSL https://superdupersimple.com/install | sh\`
-- MCP: add \`https://mcp.superdupersimple.com/mcp\`
 
 ## For agents
 - [API skill / docs](https://api.superdupersimple.com/skill)
