@@ -860,6 +860,55 @@ describe("Lighthouse /report", () => {
     expect(body.reports[0].message).toBe("add batch sends");
   });
 
+  it("#92: backfills a legacy report (no agent-idx) once and writes a sentinel", async () => {
+    const env = { ...makeEnv(), MCP_INTERNAL_SECRET: "test-secret-48" };
+    const agent = "0x1234567890abcdef1234567890abcdef12345678";
+    const agentLower = agent.toLowerCase();
+    const id = "1700000000000-legacy1";
+    const ts = "2023-11-14T00:00:00.000Z";
+    // Seed a LEGACY report: report: + idx: entries exist, but NO agent-idx entry
+    // (simulates a report written before the per-agent index existed, pre-#52).
+    await env.REPORTS.put(`report:${id}`, JSON.stringify({ id, agent, type: "suggestion", message: "legacy finding", ts }));
+    await env.REPORTS.put(`idx:suggestion:${ts}:${id}`, id);
+
+    const getReq = new Request(`http://localhost/reports/mine/${agent}`, {
+      headers: { "X-Internal-MCP": "1", "X-MCP-Secret": "test-secret-48" },
+    });
+    const res = await app.fetch(getReq, env as never);
+    expect(res.status).toBe(200);
+    const body = await res.json() as { ok: boolean; total: number; reports: { id: string }[] };
+    // Inline backfill (no ExecutionContext in tests) surfaces the legacy report...
+    expect(body.ok).toBe(true);
+    expect(body.reports.some(r => r.id === id)).toBe(true);
+    // ...migrates it into the per-agent index...
+    const kv = (env.REPORTS as unknown as ReturnType<typeof createMockKV>);
+    expect(await kv.get(`agent-idx:${agentLower}:${ts}:${id}`)).toBe(id);
+    // ...and writes the one-time sentinel so the scan never repeats.
+    expect(await kv.get(`agent-bf:${agentLower}`)).toBe("1");
+  });
+
+  it("#92: sentinel short-circuits the backfill scan on subsequent calls", async () => {
+    const env = { ...makeEnv(), MCP_INTERNAL_SECRET: "test-secret-48" };
+    const agent = "0x1234567890abcdef1234567890abcdef12345678";
+    const agentLower = agent.toLowerCase();
+    const id = "1700000000001-legacy2";
+    const ts = "2023-11-14T00:00:01.000Z";
+    // Legacy report present in type index only (no agent-idx)...
+    await env.REPORTS.put(`report:${id}`, JSON.stringify({ id, agent, type: "suggestion", message: "legacy finding 2", ts }));
+    await env.REPORTS.put(`idx:suggestion:${ts}:${id}`, id);
+    // ...but the sentinel is already set, so the expensive scan must be skipped.
+    await env.REPORTS.put(`agent-bf:${agentLower}`, "1");
+
+    const getReq = new Request(`http://localhost/reports/mine/${agent}`, {
+      headers: { "X-Internal-MCP": "1", "X-MCP-Secret": "test-secret-48" },
+    });
+    const res = await app.fetch(getReq, env as never);
+    expect(res.status).toBe(200);
+    const body = await res.json() as { ok: boolean; total: number };
+    // Scan skipped → the un-indexed legacy report is NOT discovered (fast path only).
+    expect(body.total).toBe(0);
+  });
+
   it("rejects /reports/mine with forged X-Internal-MCP header (no secret) (#48)", async () => {
     const env = { ...makeEnv(), MCP_INTERNAL_SECRET: "real-secret" };
     const agent = "0x1234567890abcdef1234567890abcdef12345678";

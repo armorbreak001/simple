@@ -3873,44 +3873,65 @@ async function fetchAgentReports(
   limit: number,
   ctx?: ExecutionContext,
 ): Promise<Report[]> {
+  // Fast path: per-agent index. All reports written since agent-idx existed (#52)
+  // are indexed at write time, so this returns everything for any modern agent.
+  // Reads are parallelized to keep the DO-backed store from serializing round-trips.
   const agentKeys = await env.REPORTS.list({ prefix: `agent-idx:${agentLower}:`, limit });
-  const myReports: Report[] = [];
-  for (const key of agentKeys.keys) {
-    const reportId = await env.REPORTS.get(key.name);
-    if (reportId) {
+  const fetched = await Promise.all(
+    agentKeys.keys.map(async (key) => {
+      const reportId = await env.REPORTS.get(key.name);
+      if (!reportId) return null;
       const data = await env.REPORTS.get(`report:${reportId}`);
-      if (data) myReports.push(JSON.parse(data));
-    }
-  }
+      return data ? (JSON.parse(data) as Report) : null;
+    }),
+  );
+  const myReports: Report[] = fetched.filter((r): r is Report => r !== null);
 
-  // Backfill: if the per-agent index had fewer than limit results and there
-  // could be older un-indexed reports, scan the type indexes once to find them.
-  // Each discovered report gets an agent-idx entry so this scan only runs once. (#52)
-  if (agentKeys.keys.length < limit) {
-    const backfillTypes = ["error", "suggestion", "metric"];
-    let backfilled = 0;
-    for (const type of backfillTypes) {
-      const typeKeys = await env.REPORTS.list({ prefix: `idx:${type}:`, limit: 200 });
-      for (const key of typeKeys.keys) {
-        const reportId = await env.REPORTS.get(key.name);
-        if (!reportId) continue;
-        const data = await env.REPORTS.get(`report:${reportId}`);
-        if (!data) continue;
-        const report = JSON.parse(data) as Report;
-        if (report.agent?.toLowerCase() !== agentLower) continue;
-        if (myReports.some(r => r.id === report.id)) continue;
-        // Backfill the missing index entry
-        const idxKey = `agent-idx:${agentLower}:${report.ts}:${report.id}`;
-        if (ctx) {
-          ctx.waitUntil(env.REPORTS.put(idxKey, report.id));
-        } else {
-          await env.REPORTS.put(idxKey, report.id);
+  // One-time legacy backfill (#52 / #92): reports written before agent-idx existed
+  // have no per-agent index entry. Scanning the type indexes is expensive (hundreds
+  // of KV reads), so we run it AT MOST ONCE per agent — guarded by a sentinel — and,
+  // when a background context is available, OFF the request path via ctx.waitUntil.
+  // The response returns the fast indexed results immediately; any migrated legacy
+  // reports then show up on the next call. This fixes the 10–66s hang (#92) where the
+  // old `keys.length < limit` guard re-ran the full scan on essentially every request.
+  const bfKey = `agent-bf:${agentLower}`;
+  const alreadyBackfilled = await env.REPORTS.get(bfKey);
+  if (!alreadyBackfilled && agentKeys.keys.length < limit) {
+    const runBackfill = async (): Promise<Report[]> => {
+      const discovered: Report[] = [];
+      const backfillTypes = ["error", "suggestion", "metric"];
+      for (const type of backfillTypes) {
+        const typeKeys = await env.REPORTS.list({ prefix: `idx:${type}:`, limit: 200 });
+        const rows = await Promise.all(
+          typeKeys.keys.map(async (key) => {
+            const reportId = await env.REPORTS.get(key.name);
+            if (!reportId) return null;
+            const data = await env.REPORTS.get(`report:${reportId}`);
+            return data ? (JSON.parse(data) as Report) : null;
+          }),
+        );
+        for (const report of rows) {
+          if (!report) continue;
+          if (report.agent?.toLowerCase() !== agentLower) continue;
+          await env.REPORTS.put(`agent-idx:${agentLower}:${report.ts}:${report.id}`, report.id);
+          discovered.push(report);
         }
-        myReports.push(report);
-        backfilled++;
       }
-    }
-    if (backfilled > 0) {
+      // Mark done so this scan never runs again for this agent.
+      await env.REPORTS.put(bfKey, "1");
+      return discovered;
+    };
+
+    if (ctx) {
+      // Background: return fast now, migrate legacy reports for the next call.
+      ctx.waitUntil(runBackfill());
+    } else {
+      // No background context (e.g. tests): run inline once so legacy reports are
+      // included in THIS response, then the sentinel prevents repeats.
+      const discovered = await runBackfill();
+      for (const r of discovered) {
+        if (!myReports.some(x => x.id === r.id)) myReports.push(r);
+      }
       myReports.sort((a, b) => (a.ts ?? "").localeCompare(b.ts ?? ""));
     }
   }
