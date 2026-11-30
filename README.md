@@ -1,5 +1,7 @@
 # Simple
 
+> **Alpha.** This is an experiment to see if agentic wallet infrastructure is possible. Use with caution. Not production tested. We're gathering feedback.
+
 A dollar wallet that just works. For people and AI agents.
 
 No fees. No gas. No jargon. Just dollars.
