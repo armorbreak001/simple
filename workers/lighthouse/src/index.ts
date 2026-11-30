@@ -2333,7 +2333,7 @@ app.post("/send/batch/execute", async (c) => {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ sessionId: op.sessionId, signature: op.signature, noWait: body.noWait }),
       });
-      const res = await app.fetch(req, c.env);
+      const res = await app.fetch(req, c.env, c.executionCtx);
       const result = await res.json() as Record<string, unknown>;
       return { sessionId: op.sessionId, status: res.status, ...result };
     })
