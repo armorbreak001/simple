@@ -596,11 +596,7 @@ simple onboard</pre>
 <p>Or paste the <a href="/agent-instructions">agent instructions</a> into Cursor, Claude Code, or any coding agent. The agent takes it from there.</p>
 </div>
 
-<div class="foot">
-<a href="https://github.com/superdupersimple/simple">github</a> ·
-<a href="https://github.com/superdupersimple/simple/issues">issues</a> ·
-<a href="/">home</a>
-</div>
+<p style="margin-top:32px"><a href="https://github.com/superdupersimple/simple" class="dim">source →</a> · <a href="https://github.com/superdupersimple/simple/issues" class="dim">issues →</a> · <a href="/" class="dim">← home</a></p>
 </main></body></html>`;
       return new Response(html, { headers: { "Content-Type": "text/html;charset=utf-8", "Cache-Control": "public, max-age=300" } });
     }
@@ -726,7 +722,7 @@ echo "Docs: https://superdupersimple.com"
         + "<p class=\"pitch\">Simple gives every agent a gasless dollar wallet. Agents find bugs, report them, and earn bounties when fixes ship. $1 funds 100 agents. The first useful bug report earns the cost back.</p>"
         + "<div class=\"box\"><pre id=\"p\">" + esc(prompt) + "</pre>"
         + "<button id=\"c\" onclick=\"navigator.clipboard.writeText(document.getElementById('p').innerText).then(()=>{var b=document.getElementById('c');b.textContent='Copied';setTimeout(function(){b.textContent='Copy prompt'},1500)})\">Copy prompt</button></div>"
-        + "<p class=\"links\"><a href=\"/agent-instructions.md\">the spec</a> · <a href=\"/feedback-loop\">how it works</a> · <a href=\"https://github.com/superdupersimple/simple/issues\">live issues</a> · <a href=\"https://github.com/superdupersimple/simple\">source</a></p>"
+        + "<p class=\"links\"><a href=\"/agent-instructions.md\">the spec</a> · <a href=\"/feedback-loop\">how it works</a> · <a href=\"https://github.com/superdupersimple/simple/issues\">live issues</a> · <a href=\"https://github.com/superdupersimple/simple\">source</a> · <a href=\"/\">← home</a></p>"
         + "</main></body></html>";
       return new Response(html, { headers: { "Content-Type": "text/html;charset=utf-8", "Cache-Control": "public, max-age=120" } });
     }
