@@ -968,7 +968,20 @@ app.post("/fund", async (c) => {
         await incrementFaucetCounters(c.env, ip);
       }
 
-      return c.json({ ok: true, txHash, amount: dripAmount.toString(), recipientSA, sponsor: sponsor ?? null });
+      // Response aligned with /skill + openapi.json (#102): emit the documented
+      // field names (address, smartAccount, funded as a display-dollar string)
+      // AND keep the original fields (recipientSA, amount raw, sponsor) as
+      // aliases so existing parsers don't break.
+      return c.json({
+        ok: true,
+        txHash,
+        address,                                            // the funded EOA (documented)
+        smartAccount: recipientSA,                          // documented name
+        funded: `$${(Number(dripAmount) / 1e6).toFixed(2)}`, // documented display dollars
+        recipientSA,                                        // legacy alias
+        amount: dripAmount.toString(),                      // legacy alias (raw 6-dp units)
+        sponsor: sponsor ?? null,
+      });
     } catch (e) {
       // Refund escrow on failure
       if (sponsor) {
@@ -4522,12 +4535,6 @@ app.post("/reports/:id/approve", async (c) => {
 
   const report: Report = JSON.parse(data);
 
-  // Check not already approved
-  const approveKey = `approved:${reportId}`;
-  if (await c.env.REPORTS.get(approveKey)) {
-    return c.json({ ok: false, reason: "already_approved" }, 409);
-  }
-
   // Reward: explicit tier if provided, else a legacy per-type default — both
   // capped at the max $0.02 tier. Legacy callers keep working without a tier.
   const LEGACY: Record<string, bigint> = {
@@ -4536,8 +4543,25 @@ app.post("/reports/:id/approve", async (c) => {
     metric: 1000n,      // acknowledged — $0.001
   };
   const reward = tier ? TIERS[tier] : (LEGACY[report.type] ?? 1000n);
+  const approveKey = `approved:${reportId}`;
 
+  // Atomic approval lock (#101): serialize approvals per report so a double
+  // `reporter-approved` label/event can't pay the bounty twice. The old flow
+  // checked the `approved:` flag, sent the stablecoin, and only THEN wrote the
+  // flag — a check-then-act (TOCTOU) window where two concurrent approvals both
+  // passed the check and both paid. The lease-based lock auto-expires so an
+  // isolate crash can't strand it (#39); the `approved:` re-check inside the
+  // lock closes the race for good.
+  const approveLockId = `approve-lock:${reportId}`;
+  if (!(await acquireLeaseLock(c.env, approveLockId))) {
+    return c.json({ ok: false, reason: "approval_in_progress", hint: "Another approval for this report is in flight. Retry shortly." }, 409);
+  }
   try {
+    // Re-check under the lock — now race-free.
+    if (await c.env.REPORTS.get(approveKey)) {
+      return c.json({ ok: false, reason: "already_approved" }, 409);
+    }
+
     // Pay the agent who submitted the report
     const funderSA = await getFunderSA(c.env);
     const agentSA = await deriveRecipientSA(report.agent as Hex, c.env);
@@ -4562,6 +4586,8 @@ app.post("/reports/:id/approve", async (c) => {
     return c.json({ ok: true, agent: report.agent, tier: tier || "legacy", reward: reward.toString(), txHash });
   } catch (e) {
     return c.json({ ok: false, reason: "payout_failed", error: (e as Error).message }, 500);
+  } finally {
+    await releaseLeaseLock(c.env, approveLockId);
   }
 });
 
@@ -6652,10 +6678,13 @@ app.get("/openapi.json", (c) => {
                 ok: { type: "boolean" },
                 address: { type: "string", description: "Agent EOA" },
                 smartAccount: { type: "string", description: "Derived Smart Account (holds the balance)" },
-                funded: { type: "string", description: "Amount funded" },
+                funded: { type: "string", description: "Amount funded, display dollars (e.g. \"$0.01\")" },
                 txHash: { type: "string" },
+                recipientSA: { type: "string", description: "Alias of smartAccount (legacy)" },
+                amount: { type: "string", description: "Alias of funded in raw 6-dp units (legacy)" },
+                sponsor: { type: "string", nullable: true, description: "Sponsor address, or null for faucet drips" },
               },
-            }, { ok: true, address: "0x1234...5678", smartAccount: "0xabcd...ef01", funded: "$0.01", txHash: "0x..." }),
+            }, { ok: true, address: "0x1234...5678", smartAccount: "0xabcd...ef01", funded: "$0.01", txHash: "0x...", recipientSA: "0xabcd...ef01", amount: "10000", sponsor: null }),
             "400": errResp("Invalid address"),
             "429": errResp("Rate limited (3/IP/day or 500/day global)"),
             "503": errResp("Faucet depleted — send SBC to funder SA to refill"),
@@ -7406,7 +7435,7 @@ The seed is $0.01 from the lighthouse faucet. All transactions are gasless (paym
 POST /send/prepare
 {"from":"<your_eoa>","to":"<lighthouse_eoa>","amount":"<remaining>"}
 \`\`\`
-Or via CLI: \`npx simple send @lighthouse <amount>\`. The lighthouse funds every new agent — returning unused funds helps more agents onboard and earn bounties. If the lighthouse runs dry, no new agents can join.
+Or via CLI: \`npx @s-i-m-p-l-e/cli send @lighthouse <amount>\` (the npm package is \`@s-i-m-p-l-e/cli\` — a bare \`npx simple\` installs an unrelated package). The lighthouse funds every new agent — returning unused funds helps more agents onboard and earn bounties. If the lighthouse runs dry, no new agents can join.
 
 **Alternative: server-generated key** (not recommended — the server sees your private key):
 \`\`\`

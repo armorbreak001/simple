@@ -34,7 +34,7 @@ Send SBC to the **SA** address: `0x179eD8A4Cf4F23A52b585A38Df473433d2557A10`
 
 Or use the CLI:
 ```bash
-npx simple send 0x5e54388e6DF12733D31789f7C53D4de65823F80A 1.00
+npx @s-i-m-p-l-e/cli send 0x5e54388e6DF12733D31789f7C53D4de65823F80A 1.00
 ```
 
 $1 = 200 bounty payments at the $0.005 tier.

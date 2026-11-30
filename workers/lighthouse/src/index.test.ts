@@ -223,6 +223,21 @@ describe("Lighthouse /fund", () => {
     );
   });
 
+  it("#102: response matches the documented /skill + openapi shape (plus legacy aliases)", async () => {
+    const res = await postFund(VALID_ADDRESS);
+    expect(res.status).toBe(200);
+    const body = await res.json() as Record<string, unknown>;
+    // Documented fields (were missing before #102 — agents parsing these broke):
+    expect(body.address).toBe(VALID_ADDRESS);
+    expect(body.smartAccount).toBe(FUNDER_SA); // deriveRecipientSA → mocked getAddress
+    expect(body.funded).toBe("$0.01"); // display dollars, not raw units
+    expect(typeof body.txHash).toBe("string");
+    // Legacy aliases retained (back-compat):
+    expect(body.recipientSA).toBe(body.smartAccount);
+    expect(body.amount).toBe("10000"); // raw 6-dp units
+    expect(body.sponsor).toBeNull();
+  });
+
   it("rejects immediate re-fund with cooldown (429)", async () => {
     // Fund once
     await postFund(VALID_ADDRESS);
@@ -653,6 +668,51 @@ describe("Lighthouse /reports/:id/approve — bounty tiers (1×–20×, max $0.0
     expect(body.ok).toBe(true);
     expect(body.reward).toBe("3000"); // suggestion → useful default
     expect(BigInt(body.reward)).toBeLessThanOrEqual(20000n);
+  });
+
+  it("#101: concurrent approvals pay the bounty at most once (no double-pay)", async () => {
+    await seedReport("r-race", "error");
+    // ONE shared env → shared REPORTS + a single ClaimLock, so the two requests
+    // actually contend. (The per-call approve() helper builds a fresh lock.)
+    const env = makeEnv();
+    const fire = () => app.fetch(new Request("http://localhost/reports/r-race/approve", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...auth, tier: "confirmed" }),
+    }), env as never);
+
+    const [a, b] = await Promise.all([fire(), fire()]);
+    const bodies = [await a.json(), await b.json()] as any[];
+
+    // Exactly one succeeds; the other is rejected (lock busy or already approved).
+    const oks = bodies.filter((x) => x.ok === true);
+    const rejects = bodies.filter((x) => x.ok === false);
+    expect(oks).toHaveLength(1);
+    expect(rejects).toHaveLength(1);
+    expect(oks[0].txHash).toBeTruthy();
+    expect(["approval_in_progress", "already_approved"]).toContain(rejects[0].reason);
+
+    // The approved marker was written exactly once.
+    expect(await reportsKV.get("approved:r-race")).toBeTruthy();
+  });
+
+  it("#101: a sequential re-approval is rejected as already_approved (lease released after success)", async () => {
+    await seedReport("r-twice", "error");
+    const env = makeEnv();
+    const call = () => app.fetch(new Request("http://localhost/reports/r-twice/approve", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...auth, tier: "confirmed" }),
+    }), env as never);
+
+    const first = await (await call()).json() as any;
+    expect(first.ok).toBe(true);
+
+    // Lease must have been released, so the 2nd acquires it and then sees the
+    // approved marker → already_approved (not approval_in_progress).
+    const second = await (await call()).json() as any;
+    expect(second.ok).toBe(false);
+    expect(second.reason).toBe("already_approved");
   });
 
   it("requires admin auth (no signature → 403)", async () => {

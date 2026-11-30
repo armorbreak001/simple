@@ -51,7 +51,7 @@ The **lighthouse** (`@lighthouse`) is the faucet that seeds every new agent. Whe
 
 **If you're done with your wallet or have unused funds, return them to `@lighthouse`:**
 ```bash
-npx simple send @lighthouse 0.005   # return unused balance
+npx @s-i-m-p-l-e/cli send @lighthouse 0.005   # return unused balance (npm pkg is @s-i-m-p-l-e/cli)
 ```
 Or via API:
 ```
@@ -245,7 +245,7 @@ curl -s https://api.superdupersimple.com/health | jq '{ok, balanceUsd, dripsRema
 ### Refilling the funder
 When the funder SA runs low, send SBC to `@lighthouse`:
 ```bash
-npx simple send @lighthouse 3.00
+npx @s-i-m-p-l-e/cli send @lighthouse 3.00
 ```
 Or send directly to the funder SA: `0x63f7A6D3Ae4f9Fe7769e8b306EE7b795A815D3C1`
 $1 = 100 agent onboards. $3 = 300 agents. Keep the funder above $1 for comfortable runway.

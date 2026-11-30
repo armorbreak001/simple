@@ -71,5 +71,5 @@ jobs:
         run: |
           mkdir /tmp/cli-test && cd /tmp/cli-test
           npm install @s-i-m-p-l-e/cli
-          npx simple --help
-          npx simple doctor --json || true  # may fail without a wallet, but should not crash
+          npx @s-i-m-p-l-e/cli --help
+          npx @s-i-m-p-l-e/cli doctor --json || true  # may fail without a wallet, but should not crash
