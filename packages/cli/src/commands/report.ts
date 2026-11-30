@@ -3,9 +3,42 @@
  */
 import { parseArgs } from "node:util";
 import { createRadiusFetch } from "radius-sdk/client";
-import { LIGHTHOUSE_URL } from "@s-i-m-p-l-e/agent";
+import { LIGHTHOUSE_URL, type AgentCredentials } from "@s-i-m-p-l-e/agent";
 import { resolveStore, loadCredentials } from "../store.js";
 import { fail, succeed } from "../output.js";
+
+// x402 pays via EIP-3009 transferWithAuthorization, which signs from the EOA — but
+// faucet funds land in the Smart Account (SA). Keep a small SBC float in the EOA for
+// submission costs and replenish it from the SA on demand, so a freshly-onboarded
+// agent can `simple report` end-to-end without manual key-shuffling. (#53)
+const X402_EOA_FLOAT = "0.005"; // ~5 reports; topped up from the SA when the EOA runs dry
+
+/** Pay the $0.001 /report gate from the EOA via x402. Returns the Response, or null if settlement threw (e.g. empty EOA). */
+async function payReport(creds: AgentCredentials, body: string): Promise<Response | null> {
+  try {
+    const doFetch = createRadiusFetch({ signer: creds.privateKey, network: "mainnet", maxPerRequest: "$0.01" });
+    return await doFetch(`${LIGHTHOUSE_URL}/report`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body,
+    });
+  } catch {
+    return null;
+  }
+}
+
+/** Move a small x402 float from the Smart Account to the EOA (gasless UserOp). Returns true once it settles. */
+async function topUpEoaFloat(creds: AgentCredentials): Promise<boolean> {
+  try {
+    const { sendSbc } = await import("@s-i-m-p-l-e/agent");
+    const micro = BigInt(Math.round(Number(X402_EOA_FLOAT) * 1e6));
+    // Send to the raw EOA (not its SA) — x402 draws from the EOA balance.
+    const result = await sendSbc(creds, creds.eoa, micro);
+    return result.confirmed || !!result.txHash;
+  } catch {
+    return false;
+  }
+}
 
 export async function report(args: string[]): Promise<void> {
   if (args.includes("--help") || args.includes("-h")) {
@@ -72,23 +105,29 @@ export async function report(args: string[]): Promise<void> {
     return;
   }
 
-  // If the server gates with x402, retry with the payment-aware fetch
+  // Server gates with x402 ($0.001). Pay from the EOA; if the EOA is empty, top it
+  // up from the Smart Account (where the faucet lands) and retry once. (#53)
   if (res.status === 402 && creds?.privateKey) {
-    try {
-      const doFetch = createRadiusFetch({ signer: creds.privateKey, network: "mainnet", maxPerRequest: "$0.01" });
-      res = await doFetch(`${LIGHTHOUSE_URL}/report`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: reportBody,
-      });
-    } catch (err) {
-      fail(json, `Report payment failed: ${err instanceof Error ? err.message : String(err)}`);
-      return;
+    if (!json) console.log("💸 Report costs $0.001 — paying via x402...");
+    const paid = await payReport(creds, reportBody);
+    if (paid && paid.status !== 402) {
+      res = paid;
+    } else {
+      if (!json) console.log("   ↻ EOA float empty — topping up from your balance...");
+      const topped = await topUpEoaFloat(creds);
+      if (topped) {
+        const retry = await payReport(creds, reportBody);
+        if (retry) res = retry;
+      }
     }
   }
 
   if (res.status === 402) {
-    fail(json, "Report requires a $0.001 payment but the wallet could not pay (fund your EOA with SBC and retry).");
+    fail(
+      json,
+      "Report requires a $0.001 payment but the wallet could not pay. Run 'simple onboard' to get funded, " +
+        "then retry — or add an x402 float with 'simple send <your-eoa> 0.005 --to-eoa'.",
+    );
     return;
   }
 
