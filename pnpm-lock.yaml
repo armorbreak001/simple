@@ -27,6 +27,9 @@ importers:
       permissionless:
         specifier: ^0.3.7
         version: 0.3.7(viem@2.58.7(bufferutil@4.2.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(zod@4.6.7))
+      radius-sdk:
+        specifier: ^0.8.0
+        version: 0.8.0(@x402/core@2.32.0)(@x402/evm@2.32.0(bufferutil@4.2.0)(typescript@5.9.3)(utf-8-validate@5.0.10))(hono@4.13.21)(viem@2.58.7(bufferutil@4.2.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(zod@4.6.7))
       viem:
         specifier: ^2.55.0
         version: 2.58.7(bufferutil@4.2.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(zod@4.6.7)
