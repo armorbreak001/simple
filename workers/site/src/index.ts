@@ -62,22 +62,7 @@ export default {
 
     // MCP Server Card (SEP-1649 / SEP-2127)
     if (url.pathname === "/.well-known/mcp/server-card.json") {
-      return jsonResponse({
-        $schema: "https://modelcontextprotocol.io/schemas/server-card.json",
-        name: "Simple Wallet",
-        description: "Gasless dollar wallets for AI agents on Radius — send, receive, check balance, submit feedback, and claim bounties.",
-        version: "1.0.0",
-        serverInfo: { name: "Simple Wallet", version: "1.0.0" },
-        transport: { type: "streamable-http", endpoint: "https://mcp.superdupersimple.com/mcp" },
-        capabilities: {
-          tools: ["send_money", "check_balance", "submit_report", "claim_bounty", "list_reports"],
-        },
-        authentication: {
-          type: "oauth2",
-          authorization_server: "https://auth.superdupersimple.com",
-        },
-        documentation: "https://api.superdupersimple.com/skill",
-      });
+      return jsonResponse(mcpServerCard());
     }
 
     // Agent Skills discovery index (Agent Skills Discovery RFC v0.2.0)
@@ -105,11 +90,7 @@ export default {
     if (url.pathname === "/.well-known/ai-catalog.json") {
       const trustManifests = [
         {
-          contributor: {
-            name: "Simple Wallet",
-            domain: "superdupersimple.com",
-            url: "https://superdupersimple.com",
-          },
+          contributor: "https://superdupersimple.com",
           provenance: {
             source: "https://github.com/superdupersimple/simple",
             buildType: "open-source",
@@ -171,22 +152,7 @@ export default {
     // MCP Server Card (standard path — SEP-2127 format)
     // Also serves /.well-known/mcp.json for scanners that check the root path
     if (url.pathname === "/.well-known/mcp.json") {
-      return jsonResponse({
-        $schema: "https://modelcontextprotocol.io/schemas/server-card.json",
-        name: "Simple Wallet",
-        description: "Gasless dollar wallets for AI agents on Radius — send, receive, check balance, submit feedback, and claim bounties.",
-        version: "1.0.0",
-        serverInfo: { name: "Simple Wallet", version: "1.0.0" },
-        transport: { type: "streamable-http", endpoint: "https://mcp.superdupersimple.com/mcp" },
-        capabilities: {
-          tools: ["send_money", "check_balance", "submit_report", "claim_bounty", "list_reports"],
-        },
-        authentication: {
-          type: "oauth2",
-          authorization_server: "https://auth.superdupersimple.com",
-        },
-        documentation: "https://api.superdupersimple.com/skill",
-      });
+      return jsonResponse(mcpServerCard());
     }
 
     // Agent Skills (agentskills.io)
@@ -406,10 +372,10 @@ EIP-191 signed requests (bring your own key), and OAuth 2.1 for the MCP server.
       });
     }
 
-    // /extension → placeholder
+    // /extension → download page with link to latest release
     if (url.pathname === "/extension") {
       return new Response(
-        '<!DOCTYPE html><html><head><meta charset="utf-8"><title>simple — extension</title><style>*{margin:0;padding:0;box-sizing:border-box}body{font-family:-apple-system,BlinkMacSystemFont,sans-serif;background:#000;color:#fff;min-height:100vh;display:flex;flex-direction:column;justify-content:center;padding:0 32px}main{max-width:440px}h1{font-size:15px;font-weight:400;color:#8a8a8a;margin-bottom:32px}h2{font-size:24px;font-weight:500;margin-bottom:12px}p{color:#999;font-size:15px;line-height:1.6;margin-bottom:24px}a{color:#fff}.dim{color:#8a8a8a;text-decoration:none}.dim:hover{color:#bbb}</style></head><body><main><h1><a href="/" class="dim">the simple wallet</a> / extension</h1><h2>coming soon</h2><p>the chrome extension is in review. check back shortly, or <a href="https://github.com/superdupersimple/simple">build from source</a>.</p><p><a href="/" class="dim">← home</a></p></main></body></html>',
+        `<!DOCTYPE html><html><head><meta charset="utf-8"><title>simple — extension</title><style>*{margin:0;padding:0;box-sizing:border-box}body{font-family:-apple-system,BlinkMacSystemFont,sans-serif;background:#000;color:#fff;min-height:100vh;display:flex;flex-direction:column;justify-content:center;padding:0 32px}main{max-width:520px}h1{font-size:15px;font-weight:400;color:#8a8a8a;margin-bottom:32px}h2{font-size:24px;font-weight:500;margin-bottom:12px}p{color:#999;font-size:15px;line-height:1.6;margin-bottom:24px}a{color:#fff}.dim{color:#8a8a8a;text-decoration:none}.dim:hover{color:#bbb}.dl{display:inline-block;background:#fff;color:#000;padding:12px 24px;border-radius:8px;text-decoration:none;font-weight:500;font-size:15px;margin-bottom:24px}.dl:hover{background:#ddd}ol{color:#999;font-size:14px;line-height:2;padding-left:20px;margin-bottom:24px}</style></head><body><main><h1><a href="/" class="dim">the simple wallet</a> / extension</h1><h2>chrome extension v0.9.1</h2><p>gasless dollar wallets for humans. send, receive, and manage SBC on Radius — right from your browser.</p><a class="dl" href="https://github.com/superdupersimple/simple/releases/latest/download/simpleextension-0.9.1-chrome.zip">⬇ download extension (.zip)</a><p style="margin-top:24px;font-size:13px;color:#666">install manually:</p><ol><li>download the zip above</li><li>go to <code>chrome://extensions</code></li><li>enable <b>Developer Mode</b> (top right)</li><li>drag and drop the zip file</li></ol><p><a href="https://github.com/superdupersimple/simple/releases" class="dim">all releases →</a> · <a href="/" class="dim">← home</a></p></main></body></html>`,
         { headers: { "Content-Type": "text/html;charset=utf-8" } },
       );
     }
@@ -676,6 +642,29 @@ Teach your agents to earn by improving your product: [agent instructions](https:
 
 Source: [github.com/superdupersimple/simple](https://github.com/superdupersimple/simple)
 `;
+
+function mcpServerCard() {
+  return {
+    $schema: "https://modelcontextprotocol.io/schemas/draft/server-card.json",
+    name: "Simple Wallet",
+    description: "Gasless dollar wallets for AI agents on Radius — send, receive, check balance, submit feedback, and claim bounties.",
+    version: "1.0.0",
+    websiteUrl: "https://superdupersimple.com",
+    icons: [{ src: "https://superdupersimple.com/icon-128.png", sizes: "128x128", mimeType: "image/png" }],
+    serverUrl: "https://mcp.superdupersimple.com/mcp",
+    remotes: [{ url: "https://mcp.superdupersimple.com/mcp", transport: "streamable-http" }],
+    serverInfo: { name: "Simple Wallet", version: "1.0.0" },
+    transport: { type: "streamable-http", endpoint: "https://mcp.superdupersimple.com/mcp" },
+    capabilities: {
+      tools: ["send_money", "check_balance", "submit_report", "claim_bounty", "list_reports"],
+    },
+    authentication: {
+      type: "oauth2",
+      authorization_server: "https://auth.superdupersimple.com",
+    },
+    documentation: "https://api.superdupersimple.com/skill",
+  };
+}
 
 function jsonResponse(data: any): Response {
   return new Response(JSON.stringify(data, null, 2), {
