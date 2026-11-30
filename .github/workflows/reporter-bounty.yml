@@ -87,6 +87,16 @@ jobs:
             exit 1
           fi
 
+          # Pre-flight: verify the key derives to the expected bounty wallet
+          echo "  Verifying bounty wallet key..."
+          VERIFY=$(pnpm --filter @s-i-m-p-l-e/cli exec tsx ../../scripts/bounty-pay.ts --verify 2>&1) || {
+            echo "  ❌ Key verification failed: $VERIFY"
+            gh issue comment "$ISSUE_NUM" --repo "${{ github.repository }}" \
+              --body "❌ **Reporter bounty failed** — bounty wallet key verification failed. The BOUNTY_WALLET_KEY secret may be invalid or derive to the wrong address. Error: \`$VERIFY\`"
+            exit 1
+          }
+          echo "  $VERIFY"
+
           echo "  Paying..."
           RESULT=$(pnpm --filter @s-i-m-p-l-e/cli exec tsx ../../scripts/bounty-pay.ts "$REPORTER_WALLET" "$BOUNTY_AMOUNT" 2>&1) || {
             echo "  ❌ Payment failed: $RESULT"

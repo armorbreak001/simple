@@ -1,20 +1,30 @@
 /**
  * Pay a bounty from the @bounty wallet to an agent.
  *
- * Usage: npx tsx scripts/bounty-pay.ts <agent_wallet> <amount>
+ * Usage:
+ *   npx tsx scripts/bounty-pay.ts <agent_wallet> <amount>
+ *   npx tsx scripts/bounty-pay.ts --verify          # just derive + check balance
  *
  * Requires BOUNTY_WALLET_KEY env var (private key of the @bounty wallet).
  * Uses the lighthouse prepare/execute flow — gasless, on-chain.
+ *
+ * EXPECTED BOUNTY EOA: 0x5e54388e6DF12733D31789f7C53D4de65823F80A
+ * If the key derives to a different address, this script refuses to send.
+ * Update the constant below when rotating the bounty wallet.
  */
 import { privateKeyToAccount } from "viem/accounts";
 
 const LIGHTHOUSE = process.env.LIGHTHOUSE_URL ?? "https://api.superdupersimple.com";
 
-async function main() {
-  const [agentWallet, amount] = process.argv.slice(2);
+const EXPECTED_BOUNTY_EOA = "0x5e54388e6DF12733D31789f7C53D4de65823F80A".toLowerCase();
 
-  if (!agentWallet || !amount) {
+async function main() {
+  const args = process.argv.slice(2);
+  const verifyOnly = args.includes("--verify");
+
+  if (!verifyOnly && args.length < 2) {
     console.error("Usage: npx tsx scripts/bounty-pay.ts <agent_wallet> <amount>");
+    console.error("       npx tsx scripts/bounty-pay.ts --verify");
     process.exit(1);
   }
 
@@ -27,6 +37,34 @@ async function main() {
   const key = rawKey.startsWith("0x") ? rawKey : `0x${rawKey}`;
   const account = privateKeyToAccount(key as `0x${string}`);
   const bountyEoa = account.address;
+
+  // Safety check: refuse to send if key derives to unexpected address
+  if (bountyEoa.toLowerCase() !== EXPECTED_BOUNTY_EOA) {
+    console.error(JSON.stringify({
+      ok: false,
+      error: "BOUNTY_WALLET_KEY derives to wrong address",
+      derived: bountyEoa,
+      expected: EXPECTED_BOUNTY_EOA,
+      action: "Re-set BOUNTY_WALLET_KEY or update EXPECTED_BOUNTY_EOA in bounty-pay.ts",
+    }));
+    process.exit(1);
+  }
+
+  // --verify: just check the key is valid and show balance
+  if (verifyOnly) {
+    const balRes = await fetch(`${LIGHTHOUSE}/balance/${bountyEoa}`);
+    const bal = await balRes.json() as { displayTotal?: string; sa?: string };
+    console.log(JSON.stringify({
+      ok: true,
+      mode: "verify",
+      eoa: bountyEoa,
+      sa: (bal as any).sa,
+      balance: (bal as any).displayTotal,
+    }));
+    return;
+  }
+
+  const [agentWallet, amount] = args;
 
   // Step 1: Prepare
   const prepRes = await fetch(`${LIGHTHOUSE}/send/prepare`, {
