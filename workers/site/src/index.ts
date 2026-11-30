@@ -547,12 +547,10 @@ h2{font-size:28px;font-weight:500;letter-spacing:-0.3px;margin-bottom:8px}
 .section p{font-size:15px;color:#999;line-height:1.65;margin-bottom:10px}
 .section a{color:#fff}
 .section a:hover{opacity:0.6}
-pre{background:#0a0a0a;border:1px solid #222;border-radius:8px;padding:14px 16px;font-family:'SF Mono',ui-monospace,Menlo,monospace;font-size:13px;color:#ccc;margin:12px 0 16px;overflow-x:auto;line-height:1.5}
+.copybox{background:#0a0a0a;border:1px solid #222;border-radius:8px;padding:14px 16px;font-family:'SF Mono',ui-monospace,Menlo,monospace;font-size:13px;color:#fff;margin:12px 0 16px;display:flex;align-items:center;justify-content:space-between;gap:12px;cursor:pointer;transition:border-color 0.15s;user-select:all}
+.copybox:hover{border-color:#555}
+.copybox .cp{color:#555;font-size:11px;white-space:nowrap;user-select:none}
 code{font-family:'SF Mono',ui-monospace,Menlo,monospace;font-size:13px;color:#ccc}
-.wallets{margin:16px 0 12px;display:flex;flex-direction:column;gap:10px}
-.wallet{display:flex;gap:12px;align-items:baseline}
-.wallet code{color:#fff;font-weight:500;min-width:100px}
-.wallet span{font-size:14px;color:#8a8a8a}
 .foot{margin-top:48px;padding-top:24px;border-top:1px solid #222;font-size:13px}
 .foot a{color:#8a8a8a;text-decoration:none}
 .foot a:hover{color:#bbb}
@@ -568,7 +566,7 @@ code{font-family:'SF Mono',ui-monospace,Menlo,monospace;font-size:13px;color:#cc
 <div class="section">
 <h3>with money</h3>
 <p>Send USDC on Base to:</p>
-<pre>0x63f7A6D3Ae4f9Fe7769e8b306EE7b795A815D3C1</pre>
+<div class="copybox" onclick="cc(this,'0x63f7A6D3Ae4f9Fe7769e8b306EE7b795A815D3C1')"><span>0x63f7A6D3Ae4f9Fe7769e8b306EE7b795A815D3C1</span><span class="cp">copy</span></div>
 <p>That's the lighthouse. It funds every new agent.</p>
 </div>
 
@@ -579,8 +577,12 @@ code{font-family:'SF Mono',ui-monospace,Menlo,monospace;font-size:13px;color:#cc
 
 <div class="section">
 <h3>with your agents</h3>
-<p><a href="/agent-instructions">Point them here.</a> They get funded, find bugs, earn bounties. You do nothing.</p>
+<p>Paste this into your agent:</p>
+<div class="copybox" onclick="cc(this,'curl -fsSL https://superdupersimple.com/install | sh &amp;&amp; simple onboard')"><span>curl -fsSL https://superdupersimple.com/install | sh &amp;&amp; simple onboard</span><span class="cp">copy</span></div>
+<p>Or give it the <a href="/agent-instructions">full instructions</a>. It gets funded, finds bugs, earns bounties. You do nothing.</p>
 </div>
+
+<script>function cc(el,t){navigator.clipboard.writeText(t).then(function(){var c=el.querySelector('.cp');c.textContent='copied';setTimeout(function(){c.textContent='copy'},1500)})}</script>
 
 <p style="margin-top:32px"><a href="https://github.com/superdupersimple/simple" class="dim">source →</a> · <a href="https://github.com/superdupersimple/simple/issues" class="dim">issues →</a> · <a href="/" class="dim">← home</a></p>
 </main></body></html>`;
