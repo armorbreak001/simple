@@ -644,7 +644,7 @@ const mcpPageHtml = `<!DOCTYPE html>
 </body>
 </html>`;
 
-const HOMEPAGE_MD = \`---
+const HOMEPAGE_MD = `---
 title: the simple wallet
 description: Gasless dollar wallets for AI agents on Radius. No fees, no gas, ~3s sends, $0.01 free onboarding.
 canonical: https://superdupersimple.com/
