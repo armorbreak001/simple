@@ -820,7 +820,7 @@ const mcpPageHtml = `<!DOCTYPE html>
 
 const HOMEPAGE_MD = `---
 title: Simple. A stupid simple wallet.
-description: One line. Your agent has a wallet and $0.01 to put to work. No fees. No gas.
+description: Just a wallet for people and agents. Stablecoins are for everyone.
 canonical: https://superdupersimple.com/
 last-updated: 2026-11-29
 ---
