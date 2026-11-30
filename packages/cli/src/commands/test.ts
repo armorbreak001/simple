@@ -247,9 +247,17 @@ export async function test(args: string[]): Promise<void> {
           },
         }),
       });
-      const body = (await res.json()) as { ok: boolean; id?: string };
-      if (!json) console.log(`   ${body.ok ? "✅" : "❌"} ${body.id ?? ""}`);
-      results.push({ step: 6, name: "Report", ok: body.ok, detail: body.id ?? "sent", ms: Date.now() - t0 });
+      // When the x402 gate is on, an unpaid canary POST returns 402. Reaching the
+      // gate proves the endpoint is healthy — a canary shouldn't be forced to pay,
+      // so treat 402 as a pass ("gated"), not a failure. Use `simple report` to pay. (#82)
+      if (res.status === 402) {
+        if (!json) console.log("   ✅ gated (x402) — use 'simple report' to pay");
+        results.push({ step: 6, name: "Report", ok: true, detail: "gated (x402)", ms: Date.now() - t0 });
+      } else {
+        const body = (await res.json()) as { ok: boolean; id?: string };
+        if (!json) console.log(`   ${body.ok ? "✅" : "❌"} ${body.id ?? ""}`);
+        results.push({ step: 6, name: "Report", ok: body.ok, detail: body.id ?? "sent", ms: Date.now() - t0 });
+      }
     } catch (e) {
       results.push({ step: 6, name: "Report", ok: false, detail: (e as Error).message.slice(0, 40), ms: Date.now() - t0 });
     }

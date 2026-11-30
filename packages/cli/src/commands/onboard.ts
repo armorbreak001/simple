@@ -105,6 +105,6 @@ export async function onboard(args: string[]): Promise<void> {
 
   console.log(`\n   Store: ${store}`);
   console.log(`🔑 Private key: ${keychain ? `OS keychain (${mode})` : "wallet.json (0600)"}`);
-  if (!keychain && !forceFile) console.log(`   ⚠️  Keychain unavailable — using file fallback.`);
+  if (!keychain && !forceFile) console.log(`   ℹ️  Using encrypted file storage (wallet.json, 0600) — no OS keychain on this system.`);
   console.log(`\nRun 'simple balance' to check your funds.`);
 }

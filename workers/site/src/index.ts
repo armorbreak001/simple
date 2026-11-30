@@ -615,26 +615,30 @@ if [ "$NODE_VERSION" -lt 18 ]; then
   exit 1
 fi
 echo "Installing @s-i-m-p-l-e/cli..."
-npm install -g @s-i-m-p-l-e/cli 2>/dev/null || {
-  echo "Global install failed. Try: npx @s-i-m-p-l-e/cli onboard"
-  exit 0
-}
-echo ""
-echo "✅ Installed!"
+# Try a global install, but the npm global bin is not guaranteed to be on PATH
+# (common on Linux / nvm / non-login shells). Probe for the command and fall
+# back to npx so onboarding never fails at the install step. (#81)
+if npm install -g @s-i-m-p-l-e/cli >/dev/null 2>&1 && command -v simple >/dev/null 2>&1; then
+  RUN="simple"
+  echo "✅ Installed (global)."
+else
+  RUN="npx -y @s-i-m-p-l-e/cli"
+  echo "✅ Ready via npx (global bin not on PATH)."
+fi
 echo ""
 if [ ! -d "$HOME/.simple" ] && [ -z "$SIMPLE_STORE" ]; then
   echo "Creating your wallet..."
   echo ""
-  simple onboard
+  $RUN onboard || echo "Onboard didn't finish — run '$RUN onboard' manually."
 else
-  echo "Wallet exists. Run 'simple balance' to check."
+  echo "Wallet exists. Run '$RUN balance' to check."
 fi
 echo ""
 echo "Quick start:"
-echo "  simple balance          Check your balance"
-echo "  simple send @alice 0.50 Send dollars"
-echo "  simple report \\"...\\"     Submit feedback (earn bounties)"
-echo "  simple --help           All commands"
+echo "  $RUN balance          Check your balance"
+echo "  $RUN send @alice 0.50 Send dollars"
+echo "  $RUN report \\"...\\"     Submit feedback (earn bounties)"
+echo "  $RUN --help           All commands"
 echo ""
 echo "Docs: https://superdupersimple.com"
 `;

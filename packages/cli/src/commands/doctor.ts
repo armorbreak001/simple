@@ -57,13 +57,15 @@ export async function doctor(args: string[]): Promise<void> {
     checks.push({ name: "Wallet", ok: false, detail: "No wallet. Run 'simple onboard'.", ms: 0 });
   }
 
-  // 1b. Keychain
+  // 1b. Keychain — informational only. An OS keychain is optional; the encrypted
+  // file store (wallet.json, 0600) is a fully-supported fallback, so keychain being
+  // unavailable must NOT fail doctor on headless/CI systems. (#83)
   const mode = storageMode(store);
   const kcAvail = keychainAvailable();
   checks.push({
     name: "Keychain",
-    ok: kcAvail,
-    detail: kcAvail ? `${keychainBackend()} — storing: ${mode}` : `Unavailable — ${mode}`,
+    ok: true,
+    detail: kcAvail ? `${keychainBackend()} — storing: ${mode}` : `file fallback (keychain unavailable) — storing: ${mode}`,
     ms: 0,
   });
 
