@@ -1,0 +1,14 @@
+name = "simple-heartbeat"
+main = "src/index.ts"
+compatibility_date = "2024-12-01"
+
+# Hourly heartbeat: creates volume, tests the API, files feedback
+[triggers]
+crons = ["0 * * * *"]
+
+[vars]
+LIGHTHOUSE_URL = "https://api.superdupersimple.com"
+DIRECTORY_URL = "https://directory.superdupersimple.com"
+
+# Secrets (set via `wrangler secret put`):
+#   HEARTBEAT_KEY — EOA private key for the heartbeat wallet
