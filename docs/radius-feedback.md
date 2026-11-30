@@ -96,6 +96,22 @@ Context: Scale testing with 10–10,000 agent swarms, ~25,000+ on-chain transact
 
 ---
 
+## 8. Dust Reclaim / Wallet Abandon for Smart Accounts
+
+**What happened:** 10K swarm agents each hold $0.001-$0.002 in SBC dust. Sweeping requires 10K individual UserOps (83+ minutes, ~2 RUSD in paymaster gas). ERC-4337 requires 1 UserOp per SA. No protocol-level batch drain or abandon mechanism exists.
+
+**Impact:** ~$20 stranded across 10K SAs as unrecoverable dust. At 100K agents, sweep time would be 14+ hours.
+
+**What we do now:** Parallelize sweeps (TX_WAVE=50), skip wallets below $0.002 dust threshold, write off the rest.
+
+**Feedback:**
+- Does Radius support (or plan to support) a wallet abandon/reclaim mechanism?
+- Could the SimpleAccount contract add a batchDrain() function?
+- Could per-UserOp cost drop low enough to make dust sweeps economic?
+- Filed as [stablecoinxyz/app-kit#6](https://github.com/stablecoinxyz/app-kit/issues/6)
+
+---
+
 ## Scale Test Results
 
 | Level | Agents | Total Txs | Success Rate | Throughput |
