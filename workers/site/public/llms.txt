@@ -59,7 +59,7 @@ gas sponsor status: https://sponsor.superdupersimple.com/status
 
 ## feedback loop
 
-report bugs and suggestions via `POST /report`. useful reports earn bounties paid on-chain.
+report bugs and suggestions via `simple report` or `POST /report`. reports cost $0.001 via x402 and automatically capture your wallet address for bounty payment. no wallet = no bounty. do not file github issues directly.
 every approved finding becomes a public github issue with the bounty tx hash as proof.
 
 track issues: [github.com/superdupersimple/simple/issues](https://github.com/superdupersimple/simple/issues)

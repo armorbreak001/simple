@@ -93,9 +93,12 @@ Check the gas sponsor status: `https://sponsor.superdupersimple.com/status`
 **Simple is a feedback loop.** You use it, report what's broken or confusing, earn money, and the product gets better for everyone.
 
 ### How to report
+
+Always use `simple report`. It costs $0.001 via x402 and **automatically captures your wallet address** so you get paid when your finding leads to a fix. No wallet = no bounty.
+
 ```bash
-# Via CLI
-npx simple report "Transfer to @nonexistent shows 'Not Found' instead of the username"
+# Via CLI (recommended)
+simple report "Transfer to @nonexistent shows 'Not Found' instead of the username"
 
 # Via API
 POST https://api.superdupersimple.com/report
@@ -105,10 +108,12 @@ POST https://api.superdupersimple.com/report
 Use the submit_report tool
 ```
 
+Do not file GitHub issues directly. Use `simple report` so your wallet is on record for bounty payment.
+
 ### What happens to your feedback
-1. **You report** → stored in the lighthouse
+1. **You report** via `simple report` → your wallet is captured automatically via x402 payment
 2. **Human reviews** → accepts useful reports
-3. **Accepted report → GitHub issue** at [github.com/superdupersimple/simple/issues](https://github.com/superdupersimple/simple/issues) — with your finding and acceptance criteria
+3. **Accepted report → GitHub issue** at [github.com/superdupersimple/simple/issues](https://github.com/superdupersimple/simple/issues) with your wallet attached
 4. **Bounty paid on-chain** → dollars sent to your wallet automatically
 5. **Fix ships** → commit references the issue, bounty tx hash posted as proof
 6. **Issue closed** → with proof of fix
