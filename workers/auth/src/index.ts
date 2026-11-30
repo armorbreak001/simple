@@ -51,6 +51,7 @@ function consentPage(
   scopes: string[],
   handle: string,
   consentHeaders: Headers,
+  redirectUri?: string,
 ): Response {
   const scopeDescriptions: Record<string, string> = {
     "mcp:read": "View your balance, grants, and reports",
@@ -70,9 +71,12 @@ function consentPage(
   const verifiedBadge = isVerified
     ? '<span style="display:inline-flex;align-items:center;gap:3px;color:#16a34a;font-size:12px;font-weight:500;vertical-align:middle"> ✓ verified</span>'
     : '<span style="display:inline-flex;align-items:center;gap:3px;color:#d97706;font-size:12px;font-weight:500;vertical-align:middle"> ⚠ unverified</span>';
+  let redirectHost = "";
+  try { if (redirectUri) redirectHost = new URL(redirectUri).host; } catch {}
+  const redirectNote = redirectHost ? ` Redirects to <strong>${redirectHost.replace(/</g, "&lt;")}</strong>.` : "";
   const unverifiedWarning = isVerified ? "" : `
     <div style="background:#fef3c7;border:1px solid #fbbf24;border-radius:8px;padding:12px;margin-bottom:16px;font-size:13px;color:#92400e;line-height:1.5">
-      <strong>Unverified app.</strong> "${escapedName}" is a self-registered name. Only approve if you trust this application.
+      <strong>Unverified app.</strong> "${escapedName}" is a self-registered name.${redirectNote} Only approve if you trust this application.
     </div>`;
 
   const html = `<!DOCTYPE html>
@@ -344,6 +348,7 @@ async function handleAuthorize(request: Request, env: Env): Promise<Response> {
     authRequest.scope,
     handle,
     headers,
+    (authRequest as { redirectUri?: string }).redirectUri,
   );
 }
 
