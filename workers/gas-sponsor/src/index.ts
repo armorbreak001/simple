@@ -1,5 +1,5 @@
 /**
- * Gas Sponsor Worker — @simple wallet
+ * Gas Sponsor Worker — the @simple gas sponsor
  *
  * Runs on a cron trigger every 5 minutes:
  * 1. Checks @simple SA balance for incoming SBC donations

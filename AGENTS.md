@@ -159,7 +159,7 @@ workers/
   mcp/          MCP server — tools for AI agents (send, balance, claim, pay)
   directory/    Username registry + service marketplace
   auth/         OAuth for MCP
-  gas-sponsor/  @simple wallet — auto-converts donations to gas
+  gas-sponsor/  the @simple gas sponsor — auto-converts donations to gas
   site/         Landing page (superdupersimple.com)
   agent/        AI-powered issue grooming + fixing (GitHub Actions)
 ```

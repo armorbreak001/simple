@@ -54,7 +54,7 @@
 
 ### @simple Gas Sponsor
 - **New worker** (`workers/gas-sponsor/`) — community-funded gas sponsorship
-- **@simple wallet** registered in directory (EOA `0xF0bc94b9CA262ad34b93eE400220EFB5182eC88b`)
+- **@simple** gas sponsor registered in directory (EOA `0xF0bc94b9CA262ad34b93eE400220EFB5182eC88b`)
 - Cron every 5 min: checks SA for donations → converts SBC to RUSD → deposits to paymaster
 - Live at `sponsor.superdupersimple.com` with `/status` endpoint
 - Anyone can fund gas for the ecosystem: `simple send @simple 1.00`

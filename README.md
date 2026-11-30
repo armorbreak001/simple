@@ -72,7 +72,7 @@ workers/
   mcp/          MCP server for AI agents
   directory/    @username registry + service marketplace
   auth/         OAuth consent screen
-  gas-sponsor/  @simple wallet — auto-converts donations to gas
+  gas-sponsor/  the @simple gas sponsor — auto-converts donations to gas
   site/         Landing page
   agent/        AI-powered issue grooming + fixing (GitHub Actions)
 ```
