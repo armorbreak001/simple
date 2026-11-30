@@ -2072,6 +2072,7 @@ app.post("/send/execute", async (c) => {
   const body = await c.req.json<{
     sessionId: string;
     signature: string; // 65-byte EIP-191 signature (0x + r + s + v)
+    noWait?: boolean;  // Skip receipt polling — return immediately after bundler accepts (#43)
   }>().catch(() => null);
 
   if (!body?.sessionId || !body?.signature) {
@@ -2184,7 +2185,40 @@ app.post("/send/execute", async (c) => {
 
     const opHash = result.result;
 
-    // Wait for receipt
+    // noWait mode (#43): return immediately after bundler accepts the UserOp.
+    // The agent gets the opHash to track confirmation themselves.
+    // Grant debit, relay counting, and history logging happen in waitUntil (background).
+    if (body.noWait) {
+      // Background: poll for receipt and do bookkeeping
+      c.executionCtx.waitUntil((async () => {
+        try {
+          const { createPublicClient: cpc, http: h } = await import("viem");
+          const { createBundlerClient: cbc } = await import("viem/account-abstraction");
+          const pc = cpc({ transport: h(c.env.RADIUS_RPC) });
+          const bc = cbc({ client: pc, transport: h(c.env.RELAY_URL, { fetchFn: signedFetch }) });
+          const receipt = await bc.waitForUserOperationReceipt({ hash: opHash as Hex, timeout: 30_000, pollingInterval: 500 });
+          if (sessionAgent) await incrementRelayCounters(c.env, sessionAgent);
+          if (sessionAgent) {
+            const txRecord = JSON.stringify({
+              txHash: receipt.receipt.transactionHash, from: sessionAgent,
+              to: "SA", amount: sessionAmount ?? "0",
+              timestamp: new Date().toISOString(), isSelfTransfer: !!isSelfTransfer,
+            });
+            await c.env.FUNDED.put(`tx:${sessionAgent}:${Date.now()}`, txRecord, { expirationTtl: 86400 * 30 });
+          }
+        } catch { /* background bookkeeping failure — non-critical */ }
+      })());
+
+      return c.json({
+        ok: true,
+        submitted: true,
+        userOpHash: opHash,
+        status: "pending",
+        hint: "Operation submitted to bundler. Poll GET /send/status/:opHash for confirmation.",
+      });
+    }
+
+    // Wait for receipt (default: synchronous confirmation)
     const { createPublicClient, http } = await import("viem");
     const { createBundlerClient } = await import("viem/account-abstraction");
     const publicClient = createPublicClient({ transport: http(c.env.RADIUS_RPC) });
@@ -2267,6 +2301,7 @@ app.post("/send/execute", async (c) => {
 app.post("/send/batch/execute", async (c) => {
   const body = await c.req.json<{
     operations: { sessionId: string; signature: string }[];
+    noWait?: boolean; // Skip receipt polling for all operations (#43)
   }>().catch(() => null);
 
   if (!body?.operations || !Array.isArray(body.operations) || body.operations.length === 0) {
@@ -2296,7 +2331,7 @@ app.post("/send/batch/execute", async (c) => {
       const req = new Request("http://localhost/send/execute", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ sessionId: op.sessionId, signature: op.signature }),
+        body: JSON.stringify({ sessionId: op.sessionId, signature: op.signature, noWait: body.noWait }),
       });
       const res = await app.fetch(req, c.env);
       const result = await res.json() as Record<string, unknown>;
